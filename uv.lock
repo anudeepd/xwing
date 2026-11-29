@@ -484,7 +484,7 @@ wheels = [
 
 [[package]]
 name = "ldapgate"
-version = "0.2.0"
+version = "0.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -500,9 +500,9 @@ dependencies = [
     { name = "starlette" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/29/ec45e223a8e58c41fbc76a945e1e1bdd92d8b6ea408019bc352130052be0/ldapgate-0.2.0.tar.gz", hash = "sha256:923dc957ecd7981b2ab12f55e2fbab92d52f43682781e8e5e0e4e2c122b47614", size = 159376, upload-time = "2026-11-18T17:33:45.709Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/6d/0510b47b552c709a8c841c46205bcb6434d620f9f6cb1fa1e8472bdbebff/ldapgate-0.2.1.tar.gz", hash = "sha256:cb7fbabb9f66f65767f27c57068d15dd705e30a5e00f6c4e5717397cbcca949d", size = 178228, upload-time = "2026-11-28T07:21:55.22Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/0f/0a2022959e701e02301e6d474e7605088568cb3ea24b9411f96bc8a956b4/ldapgate-0.2.0-py3-none-any.whl", hash = "sha256:1bda23a3418826a5ede68cfc2107dbd2e1e330876fa4d5ea09a0cac0042bdf2c", size = 146133, upload-time = "2026-11-18T17:33:44.185Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/59/9c185a9f1acecb0cf97c39bf5cb1e2596c658231aad17e33d88c06962fce/ldapgate-0.2.1-py3-none-any.whl", hash = "sha256:59d2c4775b1140c1f051ff168bcd88fb3d8ad0015120e78c920d0047aa0d0bde", size = 146058, upload-time = "2026-11-28T07:21:53.852Z" },
 ]
 
 [[package]]
@@ -1300,7 +1300,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.111.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.0" },
-    { name = "ldapgate", marker = "extra == 'ldap'", specifier = ">=0.2.0,<0.3" },
+    { name = "ldapgate", marker = "extra == 'ldap'", specifier = ">=0.2.1,<0.3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },

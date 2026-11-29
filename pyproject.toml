@@ -38,7 +38,7 @@ dev = [
     "pytest-cov>=6.0",
     "httpx>=0.28.1",
 ]
-ldap = ["ldapgate>=0.2.0,<0.3"]
+ldap = ["ldapgate>=0.2.1,<0.3"]
 
 [project.urls]
 Homepage = "https://github.com/anudeepd/xwing"
