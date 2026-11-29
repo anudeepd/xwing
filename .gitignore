@@ -13,6 +13,7 @@ node_modules/
 package-lock.json
 scripts/node_modules/
 !scripts/package-lock.json
+!xwing/frontend/package-lock.json
 # Test coverage reports.
 coverage/
 coverage-e2e/
