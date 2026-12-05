@@ -125,6 +125,17 @@ editor, delete/restore, WebDAV, resumable binary and multipart uploads,
 permission hot reload, traversal rejection, admin users/metrics, trash restart,
 and sendfile-backed files over 64 KiB.
 
+An optional browser smoke against a running instance:
+
+```bash
+PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
+  BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice \
+  node scripts/ui-smoke.mjs
+```
+
+`benchmark/verify.sh` checks full-file and range bytes, gzip listing, and a small
+download against the release binary.
+
 ## License
 
 MIT, same as X-wing.
