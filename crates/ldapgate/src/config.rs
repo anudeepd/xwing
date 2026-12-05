@@ -77,13 +77,12 @@ pub enum ConfigError {
         #[source]
         source: std::io::Error,
     },
-    #[error("ldap.follow_referrals is not supported by the embedded client")]
-    Referrals,
     #[error("{0}")]
     Invalid(String),
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub ldap: LdapConfig,
     pub proxy: ProxyConfig,
@@ -120,6 +119,7 @@ impl Config {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LdapConfig {
     pub url: String,
     #[serde(default)]
@@ -181,7 +181,7 @@ impl std::fmt::Debug for LdapConfig {
 }
 
 impl LdapConfig {
-    fn validate(&self) -> Result<(), ConfigError> {
+    pub fn validate(&self) -> Result<(), ConfigError> {
         if !(self.url.starts_with("ldap://") || self.url.starts_with("ldaps://")) {
             return Err(ConfigError::LdapUrl);
         }
@@ -222,8 +222,14 @@ impl LdapConfig {
         {
             return Err(ConfigError::NoAuthorizationRule);
         }
-        if self.follow_referrals {
-            return Err(ConfigError::Referrals);
+        if self.follow_referrals
+            && self.referral_allowed_hosts.is_empty()
+            && self.block_unrestricted_referrals
+        {
+            return Err(ConfigError::Invalid(
+                "follow_referrals needs referral_allowed_hosts or block_unrestricted_referrals: false"
+                    .to_string(),
+            ));
         }
         if let Some(path) = &self.tls_ca_cert_file
             && !path.is_file()
@@ -290,6 +296,7 @@ impl LdapConfig {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProxyConfig {
     pub secret_key: String,
     #[serde(default = "default_session_ttl")]
@@ -325,6 +332,10 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub trusted_proxies: Vec<String>,
     #[serde(default)]
+    pub revocation_path: Option<PathBuf>,
+    #[serde(default)]
+    pub rate_limit_state_path: Option<PathBuf>,
+    #[serde(default)]
     pub trusted_hosts: Vec<String>,
     #[serde(default = "default_samesite")]
     pub cookie_samesite: String,
@@ -334,6 +345,22 @@ pub struct ProxyConfig {
     pub max_sessions_per_user: usize,
     #[serde(default = "default_true")]
     pub mask_usernames_in_logs: bool,
+    /// Let the host application rewrite `ldap.allowed_users` from its admin
+    /// user list. The host owns the LDAP YAML and applies changes live.
+    #[serde(default = "default_true")]
+    pub manage_ldap_allowlist: bool,
+    // Standalone LDAPGate fields. They are accepted so an existing file can be
+    // reused, but the embedded layer does not proxy bytes and ignores them.
+    #[serde(default)]
+    pub listen_host: Option<String>,
+    #[serde(default)]
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub backend_url: Option<String>,
+    #[serde(default)]
+    pub max_body_size: Option<u64>,
+    #[serde(default)]
+    pub max_response_size: Option<u64>,
 }
 
 impl std::fmt::Debug for ProxyConfig {
@@ -351,6 +378,9 @@ impl std::fmt::Debug for ProxyConfig {
             .field("session_cookie_name", &self.session_cookie_name)
             .field("static_paths", &self.static_paths)
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("revocation_path", &self.revocation_path)
+            .field("rate_limit_state_path", &self.rate_limit_state_path)
+            .field("manage_ldap_allowlist", &self.manage_ldap_allowlist)
             .finish_non_exhaustive()
     }
 }
@@ -395,6 +425,20 @@ impl ProxyConfig {
                 "proxy.cookie_samesite must be lax or strict".to_string(),
             ));
         }
+        if self.session_cookie_name.trim().is_empty()
+            || !self.session_cookie_name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(character)
+            })
+        {
+            return Err(ConfigError::Invalid(
+                "proxy.session_cookie_name must be a valid cookie name".to_string(),
+            ));
+        }
+        if self.session_cookie_name.starts_with("__Host-") && !self.secure_cookies {
+            return Err(ConfigError::Invalid(
+                "a __Host- cookie name requires secure_cookies: true".to_string(),
+            ));
+        }
         for proxy in &self.trusted_proxies {
             parse_proxy(proxy)?;
         }
@@ -421,7 +465,7 @@ impl ProxyConfig {
                 )));
             }
         }
-        if axum::http::HeaderName::from_bytes(self.user_header.as_bytes()).is_err() {
+        if http::HeaderName::from_bytes(self.user_header.as_bytes()).is_err() {
             return Err(ConfigError::Invalid(format!(
                 "proxy.user_header is not a valid header name: {:?}",
                 self.user_header
@@ -601,6 +645,39 @@ proxy:
     }
 
     #[test]
+    fn from_path_reports_read_yaml_and_validation_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.yaml");
+        assert!(matches!(
+            Config::from_path(&missing),
+            Err(ConfigError::Read { .. })
+        ));
+        let invalid = dir.path().join("invalid.yaml");
+        std::fs::write(&invalid, "ldap: [").unwrap();
+        assert!(matches!(
+            Config::from_path(&invalid),
+            Err(ConfigError::Yaml { .. })
+        ));
+        let invalid_value = dir.path().join("invalid-value.yaml");
+        std::fs::write(&invalid_value, yaml("", "")).unwrap();
+        std::fs::write(
+            &invalid_value,
+            yaml("", "allowed_users: []").replace("allowed_users: [alice]", "allowed_users: []"),
+        )
+        .unwrap();
+        assert!(Config::from_path(&invalid_value).is_err());
+    }
+
+    #[test]
+    fn empty_allow_entries_are_rejected() {
+        let body = yaml("", "").replace("allowed_users: [alice]", "allowed_users: [\"\"]");
+        assert!(matches!(
+            Config::from_yaml(&body),
+            Err(ConfigError::EmptyAllowedUser)
+        ));
+    }
+
+    #[test]
     fn minimal_config_parses_and_validates() {
         let config = Config::from_yaml(&yaml("", "")).unwrap();
         assert_eq!(config.proxy.secure_cookie_name(), "ldapgate_session");
@@ -702,12 +779,116 @@ proxy:
     }
 
     #[test]
-    fn referral_chasing_is_explicitly_rejected() {
+    fn referral_chasing_needs_an_allowlist() {
         let body = yaml("", "follow_referrals: true");
-        assert!(matches!(
-            Config::from_yaml(&body),
-            Err(ConfigError::Referrals)
-        ));
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml(
+            "",
+            "follow_referrals: true\n  referral_allowed_hosts: [dc2.example.com]",
+        );
+        assert!(Config::from_yaml(&body).is_ok());
+        let body = yaml(
+            "",
+            "follow_referrals: true\n  block_unrestricted_referrals: false",
+        );
+        assert!(Config::from_yaml(&body).is_ok());
+    }
+
+    #[test]
+    fn every_validation_branch_rejects_a_bad_value() {
+        let cases = [
+            ("url: http://example.com", "url"),
+            (r#"user_filter: "(uid=alice)""#, "filter"),
+            (r#"allowed_users: [alice, ""]"#, "empty allowed"),
+            ("tls_validate: MAYBE", "tls"),
+            ("tls_validate: NONE", "tls none"),
+            ("timeout: 0", "timeout"),
+            ("pool_size: 0", "pool low"),
+            ("pool_size: 65", "pool high"),
+            ("tls_ca_cert_file: /definitely/missing.pem", "ca"),
+            (
+                "tls_client_cert_file: /definitely/missing.pem",
+                "client cert",
+            ),
+        ];
+        for (setting, label) in cases {
+            let body = if setting.starts_with("url:") {
+                yaml("", "").replace("  url: ldap://127.0.0.1:1389", &format!("  {setting}"))
+            } else if setting.starts_with("user_filter:") {
+                yaml("", "").replace("user_filter: \"(uid={username})\"", setting)
+            } else {
+                yaml("", setting)
+            };
+            assert!(Config::from_yaml(&body).is_err(), "{label}: {body}");
+        }
+        let body = yaml("session_ttl: 0", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("", "").replace(
+            "  url: ldap://127.0.0.1:1389",
+            "  url: ldaps://127.0.0.1:636\n  use_starttls: true",
+        );
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("login_path: login", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("logout_path: logout", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("logout_path: /_auth/login", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("cookie_samesite: none", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("session_cookie_name: \"bad name\"", "");
+        assert!(Config::from_yaml(&body).is_err(), "{body}");
+        let body = yaml("session_cookie_name: __Host-x", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("static_paths: [static]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("static_paths: [\"/\"]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("static_paths: [\"/_auth\"]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("trusted_hosts: [\"bad/host\"]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("user_header: \"bad header\"", "");
+        assert!(Config::from_yaml(&body).is_err());
+    }
+
+    #[test]
+    fn debug_output_redacts_secrets() {
+        let config = Config::from_yaml(&yaml("", "")).unwrap();
+        let text = format!("{config:?}");
+        assert!(text.contains("bind_password"));
+        assert!(!text.contains("service-password"));
+        assert!(text.contains("secret_key"));
+        assert!(!text.contains(SECRET));
+    }
+
+    #[test]
+    fn defaults_and_path_helpers_are_exercised() {
+        let body = yaml("static_paths: [\"/static/\"]", "")
+            .replace("  user_filter: \"(uid={username})\"", "");
+        let config = Config::from_yaml(&body).unwrap();
+        assert_eq!(config.ldap.user_filter, DEFAULT_USER_FILTER);
+        assert_eq!(config.ldap.timeout, 10);
+        assert_eq!(config.ldap.pool_size, 1);
+        assert_eq!(config.ldap.tls_validate, "REQUIRED");
+        assert!(config.proxy.is_public("/static/app.js"));
+        assert!(!config.proxy.is_public("/staticity"));
+        assert_eq!(config.ldap.allowed_set().len(), 1);
+        assert!(is_safe_host("files.example.com:443"));
+        assert!(!is_safe_host(""));
+        assert!(!is_safe_host("a".repeat(256).as_str()));
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected_but_standalone_fields_are_accepted() {
+        let body = yaml("unknown_setting: true", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml(
+            "listen_host: 0.0.0.0\n  listen_port: 9000\n  backend_url: http://127.0.0.1:8989\n  max_body_size: 1024\n  max_response_size: 2048",
+            "",
+        );
+        let config = Config::from_yaml(&body).unwrap();
+        assert_eq!(config.proxy.max_body_size, Some(1024));
     }
 
     #[test]

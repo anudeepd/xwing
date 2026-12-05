@@ -77,7 +77,7 @@ struct ServeArgs {
     #[arg(long = "trusted-auth-proxy")]
     trusted_auth_proxies: Vec<String>,
     /// LDAPGate-compatible YAML config. Authentication runs in-process.
-    #[arg(long)]
+    #[arg(long, env = "XWING_LDAP_CONFIG")]
     ldap_config: Option<PathBuf>,
     /// Frontend session idle timeout in seconds. Overrides the value read from
     /// --ldap-config.
@@ -389,4 +389,50 @@ async fn audit(args: AuditArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_brackets_cover_ipv4_and_ipv6() {
+        assert_eq!(bracket_host("127.0.0.1"), "127.0.0.1");
+        assert_eq!(bracket_host("[::1]"), "[::1]");
+        assert_eq!(bracket_host("::1"), "[::1]");
+    }
+
+    #[test]
+    fn logging_initializes_with_and_without_a_file() {
+        init_logging(None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs/xwing.log");
+        init_logging(Some(&path)).unwrap();
+        assert!(path.exists());
+    }
+
+    #[tokio::test]
+    async fn audit_reads_and_purges_an_empty_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("audit.db");
+        let args = AuditArgs {
+            audit_db: Some(db.clone()),
+            user: None,
+            since: None,
+            limit: 10,
+            command: None,
+        };
+        audit(args).await.unwrap();
+        let args = AuditArgs {
+            audit_db: Some(db.clone()),
+            user: None,
+            since: None,
+            limit: 10,
+            command: Some(AuditCommand::Purge {
+                older_than: 1,
+                audit_db: None,
+            }),
+        };
+        audit(args).await.unwrap();
+    }
 }

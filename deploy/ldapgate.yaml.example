@@ -16,6 +16,9 @@ ldap:
   tls_validate: REQUIRED
   # Bounded pool of service-account connections. Raise for login bursts.
   pool_size: 4
+  # Set follow_referrals true and list allowed hosts for a multi-domain forest.
+  follow_referrals: false
+  # referral_allowed_hosts: [dc2.example.com]
 
 proxy:
   # Generate with: openssl rand -base64 48
@@ -27,5 +30,10 @@ proxy:
   # an address listed below.
   secure_cookies: true
   trusted_proxies: ["127.0.0.1/32"]
+  # The admin user list becomes ldap.allowed_users. Set false for group-only.
+  manage_ldap_allowlist: true
+  # Optional shared state for multiple processes.
+  # revocation_path: /var/lib/xwing/revoked.json
+  # rate_limit_state_path: /var/lib/xwing/rate.json
   # Optional: lock the Host header used for login Origin/Referer checks.
   # trusted_hosts: ["files.example.com"]

@@ -75,3 +75,29 @@ impl Drop for ActiveGuard<'_> {
         self.0.active.fetch_sub(1, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_status_bucket_and_snapshot_field_is_covered() {
+        let metrics = Metrics::default();
+        for status in [200, 301, 404, 503, 0] {
+            metrics.observe_status(status);
+        }
+        assert_eq!(metrics.status_2xx.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.status_3xx.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.status_4xx.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.status_5xx.load(Ordering::Relaxed), 1);
+        let snapshot = metrics.snapshot(0);
+        assert_eq!(snapshot["responses_2xx"], 1);
+        let text = metrics.prometheus(0);
+        assert!(text.contains("xwing_requests_total"));
+        assert!(text.contains("xwing_responses_5xx"));
+        let guard = ActiveGuard(&metrics);
+        metrics.active.fetch_add(1, Ordering::Relaxed);
+        drop(guard);
+        assert_eq!(metrics.active.load(Ordering::Relaxed), 0);
+    }
+}

@@ -31,6 +31,8 @@ ldap:
   timeout: 10
   tls_validate: REQUIRED
   pool_size: 4
+  follow_referrals: false
+  # referral_allowed_hosts: ["dc2.example.com"]
 
 proxy:
   # Generate with: openssl rand -base64 48
@@ -39,6 +41,11 @@ proxy:
   idle_timeout: 900
   secure_cookies: true
   trusted_proxies: ["127.0.0.1/32"]
+  # Optional shared state for multiple xwing processes.
+  revocation_path: /var/lib/xwing/revoked.json
+  rate_limit_state_path: /var/lib/xwing/rate.json
+  # The admin user list becomes ldap.allowed_users. Set false for group-only.
+  manage_ldap_allowlist: true
 ```
 
 A fill-in file is in
@@ -66,6 +73,15 @@ The embedded middleware:
 - Strips client-supplied user headers, `Authorization`, and `X-Forwarded-*`
   before setting the authenticated identity.
 - Adds a per-IP and per-username login/Basic failure lockout.
+- Can follow LDAP referrals. Set `follow_referrals: true` and list the allowed
+  referral hosts. Referrals to other hosts, unsafe schemes, or URLs with
+  credentials are rejected.
+- Shares logout revocation and rate-limit state through small JSON files when
+  `revocation_path` and `rate_limit_state_path` are set. File writes use a lock,
+  mode `0600`, and atomic rename.
+- Rewrites `ldap.allowed_users` from the admin user list unless
+  `manage_ldap_allowlist` is false. The write is validated, applied live, and
+  rolled back on error.
 
 Set `secure_cookies: false` only for plain-HTTP development. When it is true,
 every request must arrive with `X-Forwarded-Proto: https` from a peer in
@@ -75,16 +91,14 @@ trusted proxy that sets the forwarded scheme header.
 
 `--auth-idle-timeout` overrides `proxy.idle_timeout` for both the embedded
 session and the browser inactivity timer. The value must not exceed
-`proxy.session_ttl`.
+`proxy.session_ttl`. `XWING_LDAP_CONFIG` is the environment fallback for
+`--ldap-config`.
 
-The Rust client rejects `follow_referrals: true` rather than following
-attacker-controlled referrals. Point `base_dn` at a directory view that returns
-complete results. Plain `ldap://` without STARTTLS and `tls_validate: NONE` are
-refused by default; disable `block_plaintext_ldap` or `block_tls_verify_none`
-only for a local test. LDAP config changes require a restart; `users.yaml`
-permissions still hot-reload. The admin user API edits `users.yaml` and revokes
-the removed user's sessions, but it does not rewrite `ldap.allowed_users`. Use
-`group_dn`, or edit the LDAP config, for directory-side authorization.
+Plain `ldap://` without STARTTLS and `tls_validate: NONE` are refused by
+default; disable `block_plaintext_ldap` or `block_tls_verify_none` only for a
+local test. LDAP config changes require a restart; `users.yaml` permissions and
+admin allowlist changes still hot-reload. The admin user API writes both files
+atomically and revokes the removed user's sessions.
 
 ### Reverse proxy sketch
 
@@ -244,6 +258,9 @@ send `SIGHUP`-free restarts, or log to stdout/journald and let journald rotate.
   not include the proxy's source address, or `--user-header` does not match.
 - **403 after login with embedded LDAP**: the user is outside `allowed_users` or
   `group_dn`, or the sandbox test directory cannot bind the user DN.
+- **A removed user can still sign in**: check `manage_ldap_allowlist`. If it is
+  false, the admin console does not change `ldap.allowed_users`. Remove the user
+  from the LDAP group or enable allowlist management.
 - **Large download is slower than expected**: confirm the file is at least
   64 KiB, the connection is HTTP/1.1, and `sendfile` is available on the platform.
 - **Admin console 403**: it requires embedded LDAP or a trusted proxy, a

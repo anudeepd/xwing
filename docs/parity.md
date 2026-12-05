@@ -31,7 +31,7 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Permission hot reload | Yes | One-second mtime check; invalid edits keep last good |
 | Trusted auth proxy | Yes | Direct peer IP/CIDR only, same trust rule |
 | Admin page | Yes | Same bundle and bootstrap |
-| Admin users API | Partial | Reads/writes YAML and applies live; no `ldap.allowed_users` sync |
+| Admin users API | Yes | Reads/writes YAML, rewrites `ldap.allowed_users`, applies live, and rolls back on error |
 | Admin trash API | Yes | List, restore one, restore many, delete one, empty |
 | Admin metrics | Yes | Storage scan cached 30 s |
 | Admin activity | Yes | Same SQLite schema, filters, summaries, purge |
@@ -46,12 +46,15 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Styled error page | Yes | Same template, with node, process, mode, and access details |
 | Generic audit request bodies | Yes | Bounded JSON/text capture, 16 KiB cap, password/token redaction |
 | Embedded LDAP authentication | Yes | `--ldap-config`: login, logout, sessions, Basic auth, allowlist/group checks, rate limiting, idle timeout, header stripping |
-| LDAP user/session sync | Partial | Logout and per-user revocation exist in the crate; the admin console does not rewrite `ldap.allowed_users` |
-| LDAP referrals | No | `follow_referrals: true` is rejected; use a complete directory view |
+| LDAP admin allowlist sync | Yes | Atomic `users.yaml` plus `ldap.allowed_users` write, live apply, rollback, and session revocation |
+| LDAP referrals | Yes | Host allowlist, unsafe scheme rejection, TLS check, service bind |
+| Shared LDAP state | Yes | `revocation_path` and `rate_limit_state_path` |
+| LDAP login template | Yes | X-wing login template, custom renderer API, safe error codes |
+| LDAP login details | Partial | Login success uses 303 (correct POST/redirect/GET); directory outage returns 503 instead of invalid credentials |
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 14 live HTTP, 7 CLI, and unit tests for both crates cover the core; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 239 tests cover the core and auth flows; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend
@@ -65,10 +68,7 @@ bytes. No console or page errors were seen.
 
 ## What would make parity stronger
 
-1. Populate the error page's per-node filesystem permission report.
-2. Capture bounded JSON/text request bodies in generic audit.
-3. Implement `ldap.allowed_users` synchronization if the admin console is
-   expected to manage the LDAP allowlist.
-4. Port the remaining Python edge-case tests to HTTP-level Rust tests.
-5. Add `openat2(RESOLVE_BENEATH)` on Linux for race-free confinement.
-6. Add a shared upload-session and trash store before multi-writer scaling.
+1. Add a shared upload-session and trash store before multi-writer scaling.
+2. Port the remaining Python edge-case tests to HTTP-level Rust tests.
+3. Add `openat2(RESOLVE_BENEATH)` on Linux for race-free confinement.
+4. Add continuous 100% line and branch coverage gates for both crates.

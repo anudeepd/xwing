@@ -1,6 +1,6 @@
 //! Axum middleware for embedded LDAP authentication.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,9 +20,9 @@ use crate::config::{Config, ConfigError, ProxyConfig, is_safe_host};
 use crate::directory::{Directory, DirectoryError, LdapDirectory};
 use crate::login::{login_page, safe_redirect};
 use crate::session::{Claims, SessionError, SessionManager, client_binding, parse_cookie};
+use crate::shared::{RateLimiter, RatePolicy};
 
 const LOGIN_BODY_LIMIT: usize = 64 * 1024;
-const MAX_RATE_ENTRIES: usize = 10_000;
 const MAX_BASIC_CACHE_ENTRIES: usize = 10_000;
 
 #[derive(Clone, Debug)]
@@ -39,9 +39,21 @@ pub enum AuthMethod {
     Basic,
 }
 
+pub struct LoginRender<'a> {
+    pub app_name: &'a str,
+    pub action: &'a str,
+    pub csrf: &'a str,
+    pub redirect: &'a str,
+    pub error: Option<&'a str>,
+    pub nonce: &'a str,
+}
+
+pub type LoginRenderer = Arc<dyn Fn(&LoginRender<'_>) -> String + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AuthState {
     inner: Arc<Inner>,
+    login_renderer: LoginRenderer,
 }
 
 struct Inner {
@@ -49,7 +61,7 @@ struct Inner {
     sessions: SessionManager,
     directory: Arc<dyn Directory>,
     basic_cache: DashMap<String, BasicCacheEntry>,
-    rate: DashMap<String, Attempts>,
+    rate: RateLimiter,
     header_name: HeaderName,
     trusted_proxies: Vec<IpNet>,
 }
@@ -60,12 +72,6 @@ struct BasicCacheEntry {
     expires: Instant,
 }
 
-#[derive(Clone, Debug)]
-struct Attempts {
-    failures: VecDeque<Instant>,
-    locked_until: Option<Instant>,
-}
-
 impl AuthState {
     pub fn new(config: Config, directory: Arc<dyn Directory>) -> Result<Self, ConfigError> {
         config.validate()?;
@@ -73,16 +79,25 @@ impl AuthState {
         let header_name = HeaderName::from_bytes(config.proxy.user_header.as_bytes())
             .map_err(|_| ConfigError::Invalid("proxy.user_header is invalid".to_string()))?;
         let trusted_proxies = config.proxy.trusted_proxy_networks();
+        let rate = RateLimiter::new(
+            config.proxy.rate_limit_state_path.clone(),
+            RatePolicy {
+                max_failures: config.proxy.rate_limit_max_failures,
+                window_seconds: config.proxy.rate_limit_window_seconds,
+                lockout_seconds: config.proxy.rate_limit_lockout_seconds,
+            },
+        );
         Ok(Self {
             inner: Arc::new(Inner {
                 config,
                 sessions,
                 directory,
                 basic_cache: DashMap::new(),
-                rate: DashMap::new(),
+                rate,
                 header_name,
                 trusted_proxies,
             }),
+            login_renderer: Arc::new(default_login_render),
         })
     }
 
@@ -106,6 +121,17 @@ impl AuthState {
 
     pub fn user_header(&self) -> &HeaderName {
         &self.inner.header_name
+    }
+
+    #[must_use]
+    pub fn with_login_renderer(mut self, renderer: LoginRenderer) -> Self {
+        self.login_renderer = renderer;
+        self
+    }
+
+    /// Apply a new local allowlist to the directory without a restart.
+    pub fn replace_allowed_users(&self, users: &[String]) -> Result<(), DirectoryError> {
+        self.inner.directory.replace_allowed_users(users)
     }
 }
 
@@ -235,14 +261,9 @@ async fn authenticated_request(
     inject_forwarded_headers(state, &mut request, client, scheme);
 
     let mut response = next.run(request).await;
-    if let Some((token, claims)) = refresh {
-        if let Ok(value) =
+    if let Some((token, claims)) = refresh
+        && let Ok(value) =
             HeaderValue::from_str(&state.inner.sessions.cookie_header(&token, &claims))
-        {
-            response.headers_mut().append(header::SET_COOKIE, value);
-        }
-    } else if clear_session
-        && let Ok(value) = HeaderValue::from_str(&state.inner.sessions.clear_cookie())
     {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
@@ -260,7 +281,8 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
                 return redirect(&target);
             }
             let target = redirect_target(request.uri().query(), "/");
-            login_response(state, StatusCode::OK, &target, None, &binding)
+            let error = query_error(request.uri().query());
+            login_response(state, StatusCode::OK, &target, error, &binding)
         }
         Method::POST => {
             if !same_origin(&state.inner.config.proxy, request.headers()) {
@@ -314,7 +336,7 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
                     &binding,
                 );
             }
-            if rate_locked(&state.inner.rate, &client.ip, username).is_err() {
+            if state.inner.rate.check(&client.ip, username).is_err() {
                 warn!(ip = %client.ip, "login locked out");
                 return login_response(
                     state,
@@ -329,12 +351,7 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
                 || username.len() > 256
                 || password.len() > 1024
             {
-                record_failure(
-                    &state.inner.rate,
-                    &state.inner.config.proxy,
-                    &client.ip,
-                    username,
-                );
+                state.inner.rate.record_failure(&client.ip, username);
                 return login_response(
                     state,
                     StatusCode::OK,
@@ -345,7 +362,7 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
             }
             match state.inner.directory.authenticate(username, password).await {
                 Ok(user) => {
-                    record_success(&state.inner.rate, &client.ip, username);
+                    state.inner.rate.record_success(&client.ip, username);
                     if let Some(old) = old_session.as_deref() {
                         state.inner.sessions.revoke_token(old);
                     }
@@ -383,12 +400,7 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
                         ip = %client.ip,
                         "login failed"
                     );
-                    record_failure(
-                        &state.inner.rate,
-                        &state.inner.config.proxy,
-                        &client.ip,
-                        username,
-                    );
+                    state.inner.rate.record_failure(&client.ip, username);
                     login_response(
                         state,
                         StatusCode::OK,
@@ -462,24 +474,19 @@ async fn basic_auth(
     if username.is_empty() || password.is_empty() || username.len() > 256 || password.len() > 1024 {
         return Err(DirectoryError::InvalidCredentials);
     }
-    if rate_locked(&state.inner.rate, &client.ip, username).is_err() {
+    if state.inner.rate.check(&client.ip, username).is_err() {
         return Err(DirectoryError::InvalidCredentials);
     }
     let user = match state.inner.directory.authenticate(username, password).await {
         Ok(user) => user,
         Err(error) => {
             if matches!(error, DirectoryError::InvalidCredentials) {
-                record_failure(
-                    &state.inner.rate,
-                    &state.inner.config.proxy,
-                    &client.ip,
-                    username,
-                );
+                state.inner.rate.record_failure(&client.ip, username);
             }
             return Err(error);
         }
     };
-    record_success(&state.inner.rate, &client.ip, username);
+    state.inner.rate.record_success(&client.ip, username);
     let auth_user = AuthUser {
         username: user.username,
         display_name: user.display_name,
@@ -500,6 +507,17 @@ async fn basic_auth(
     Ok(auth_user)
 }
 
+fn default_login_render(context: &LoginRender<'_>) -> String {
+    login_page(
+        context.app_name,
+        context.action,
+        context.csrf,
+        context.redirect,
+        context.error,
+        context.nonce,
+    )
+}
+
 fn login_response(
     state: &AuthState,
     status: StatusCode,
@@ -512,16 +530,16 @@ fn login_response(
         binding,
     );
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let page = login_page(
-        &state.inner.config.proxy.app_name,
-        &state.inner.config.proxy.login_path,
-        &csrf,
-        redirect_to,
+    let page = (state.login_renderer)(&LoginRender {
+        app_name: &state.inner.config.proxy.app_name,
+        action: &state.inner.config.proxy.login_path,
+        csrf: &csrf,
+        redirect: redirect_to,
         error,
-        &nonce,
-    );
+        nonce: &nonce,
+    });
     let csp = format!(
-        "default-src 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; font-src 'self' data:"
+        "default-src 'self'; form-action 'self'; script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src 'self' data:; font-src 'self' data:"
     );
     let mut response = (status, Html(page)).into_response();
     response
@@ -584,6 +602,21 @@ fn wants_html(headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_ascii_lowercase().contains("text/html"))
         .unwrap_or(false)
+}
+
+fn query_error(query: Option<&str>) -> Option<&'static str> {
+    let query = query?;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if key == "error" {
+            return match value.as_ref() {
+                "invalid" => Some("Invalid username or password."),
+                "required" => Some("Username and password required."),
+                "locked" => Some("Too many failed attempts. Please try again later."),
+                _ => None,
+            };
+        }
+    }
+    None
 }
 
 fn redirect_target(query: Option<&str>, fallback: &str) -> String {
@@ -794,95 +827,19 @@ fn url_matches_host(value: &str, host: &str) -> bool {
     if !url_host.eq_ignore_ascii_case(&host_name) {
         return false;
     }
-    let url_port = url.port().or_else(|| match url.scheme() {
-        "https" => Some(443),
-        "http" => Some(80),
-        _ => None,
-    });
-    match (host_port, url_port) {
-        (Some(host_port), Some(url_port)) => host_port == url_port,
-        (Some(host_port), None) => host_port == 80 || host_port == 443,
-        (None, Some(url_port)) => url_port == 80 || url_port == 443,
-        (None, None) => true,
+    let url_port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    match host_port {
+        Some(host_port) => host_port == url_port,
+        None => url_port == 80 || url_port == 443,
     }
 }
 
 fn host_parts(host: &str) -> Option<(String, Option<u16>)> {
-    let url = url::Url::parse(&format!("http://{host}")).ok()?;
+    // A custom scheme keeps an explicit ":80" from being normalized away.
+    let url = url::Url::parse(&format!("x://{host}")).ok()?;
     Some((url.host_str()?.to_string(), url.port()))
-}
-
-fn rate_key(prefix: &str, value: &str) -> String {
-    format!("{prefix}:{}", value.to_ascii_lowercase())
-}
-
-fn rate_locked(rate: &DashMap<String, Attempts>, ip: &str, username: &str) -> Result<(), u64> {
-    let now = Instant::now();
-    for key in [rate_key("ip", ip), rate_key("user", username)] {
-        if let Some(entry) = rate.get(&key)
-            && let Some(locked) = entry.locked_until
-            && locked > now
-        {
-            return Err(locked.duration_since(now).as_secs().max(1));
-        }
-    }
-    Ok(())
-}
-
-fn record_failure(
-    rate: &DashMap<String, Attempts>,
-    config: &ProxyConfig,
-    ip: &str,
-    username: &str,
-) {
-    let now = Instant::now();
-    cap_rate_map(rate, now);
-    let keys = if username.trim().is_empty() {
-        vec![rate_key("ip", ip)]
-    } else {
-        vec![rate_key("ip", ip), rate_key("user", username)]
-    };
-    for key in keys {
-        let mut entry = rate.entry(key).or_insert_with(|| Attempts {
-            failures: VecDeque::new(),
-            locked_until: None,
-        });
-        while entry.failures.front().is_some_and(|first| {
-            now.duration_since(*first).as_secs() >= config.rate_limit_window_seconds
-        }) {
-            entry.failures.pop_front();
-        }
-        entry.failures.push_back(now);
-        if entry.failures.len() >= config.rate_limit_max_failures.max(1) as usize {
-            entry.locked_until =
-                Some(now + Duration::from_secs(config.rate_limit_lockout_seconds.max(1)));
-            entry.failures.clear();
-        }
-    }
-}
-
-fn cap_rate_map(rate: &DashMap<String, Attempts>, now: Instant) {
-    if rate.len() <= MAX_RATE_ENTRIES {
-        return;
-    }
-    let mut entries = rate
-        .iter()
-        .map(|entry| {
-            let last = entry
-                .value()
-                .failures
-                .back()
-                .copied()
-                .or(entry.value().locked_until)
-                .unwrap_or(now);
-            (entry.key().clone(), last)
-        })
-        .collect::<Vec<_>>();
-    entries.sort_by_key(|(_, last)| *last);
-    let remove = rate.len() - MAX_RATE_ENTRIES / 2;
-    for (key, _) in entries.into_iter().take(remove) {
-        rate.remove(&key);
-    }
 }
 
 fn cap_basic_cache(cache: &DashMap<String, BasicCacheEntry>) {
@@ -902,13 +859,6 @@ fn cap_basic_cache(cache: &DashMap<String, BasicCacheEntry>) {
     let remove = cache.len() - MAX_BASIC_CACHE_ENTRIES / 2;
     for (key, _) in entries.into_iter().take(remove) {
         cache.remove(&key);
-    }
-}
-
-fn record_success(rate: &DashMap<String, Attempts>, ip: &str, username: &str) {
-    rate.remove(&rate_key("ip", ip));
-    if !username.trim().is_empty() {
-        rate.remove(&rate_key("user", username));
     }
 }
 
@@ -1030,6 +980,214 @@ mod tests {
             HeaderValue::from_static("https://evil.example:8443"),
         );
         assert!(!same_origin(&config, &headers));
+    }
+
+    #[test]
+    fn query_errors_are_limited_to_known_codes() {
+        assert_eq!(
+            query_error(Some("error=invalid")),
+            Some("Invalid username or password.")
+        );
+        assert_eq!(
+            query_error(Some("error=required")),
+            Some("Username and password required.")
+        );
+        assert_eq!(
+            query_error(Some("error=locked")),
+            Some("Too many failed attempts. Please try again later.")
+        );
+        assert_eq!(query_error(Some("error=unknown")), None);
+        assert_eq!(query_error(Some("other=1")), None);
+        assert_eq!(query_error(None), None);
+    }
+
+    #[test]
+    fn username_log_masks_and_unmasks() {
+        let mut config: ProxyConfig = serde_yaml::from_str(
+            "secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\nsecure_cookies: false\n",
+        )
+        .unwrap();
+        let masked = username_log(&config, "alice");
+        assert!(masked.starts_with("a***"));
+        config.mask_usernames_in_logs = false;
+        assert_eq!(username_log(&config, "alice\r\n"), "alice");
+    }
+
+    #[test]
+    fn basic_cache_and_cookie_name_helpers_are_capped() {
+        let cache = DashMap::new();
+        let expires = Instant::now() + Duration::from_secs(60);
+        for index in 0..10_001 {
+            cache.insert(
+                format!("key{index}"),
+                BasicCacheEntry {
+                    user: AuthUser {
+                        username: format!("user{index}"),
+                        display_name: None,
+                        groups: Vec::new(),
+                        method: AuthMethod::Basic,
+                    },
+                    expires,
+                },
+            );
+        }
+        cap_basic_cache(&cache);
+        assert!(cache.len() <= 5_000);
+    }
+
+    #[test]
+    fn origin_and_host_helpers_cover_edge_cases() {
+        let mut config: ProxyConfig = serde_yaml::from_str(
+            "secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\nsecure_cookies: false\ntrusted_hosts: [\"files.example\"]\n",
+        )
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("files.example"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://files.example"),
+        );
+        headers.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://files.example/login"),
+        );
+        assert!(same_origin(&config, &headers));
+        headers.insert(header::HOST, HeaderValue::from_static("other.example"));
+        assert!(!same_origin(&config, &headers));
+        config.trusted_hosts.clear();
+        headers.insert(header::HOST, HeaderValue::from_static("files.example:80"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://files.example"),
+        );
+        assert!(!same_origin(&config, &headers));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("ftp://files.example"),
+        );
+        assert!(!same_origin(&config, &headers));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://files.example:443"),
+        );
+        headers.insert(header::HOST, HeaderValue::from_static("files.example"));
+        assert!(same_origin(&config, &headers));
+        assert!(host_parts("bad host").is_none());
+        assert!(!url_matches_host("https:///path", "host"));
+        assert!(url_matches_host("http://host", "host"));
+        headers.insert(header::HOST, HeaderValue::from_static("bad/host"));
+        assert!(!same_origin(&config, &headers));
+    }
+
+    #[test]
+    fn state_accessors_and_constructors_are_exercised() {
+        let directory = Arc::new(crate::directory::StaticDirectory::new());
+        let state = AuthState::new(
+            crate::config::Config::from_yaml(
+                "ldap:\n  url: ldap://127.0.0.1:1\n  base_dn: dc=example,dc=com\n  user_filter: \"(uid={username})\"\n  allowed_users: [alice]\n  block_plaintext_ldap: false\nproxy:\n  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\n  secure_cookies: false\n",
+            )
+            .unwrap(),
+            directory,
+        )
+        .unwrap();
+        assert_eq!(state.config().proxy.app_name, "ldapgate");
+        assert_eq!(state.user_header().as_str(), "x-forwarded-user");
+        assert!(!state.sessions().cookie_name().is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ldap.yaml");
+        std::fs::write(
+            &path,
+            "ldap:\n  url: ldap://127.0.0.1:1\n  base_dn: dc=example,dc=com\n  user_filter: \"(uid={username})\"\n  allowed_users: [alice]\n  block_plaintext_ldap: false\nproxy:\n  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\n  secure_cookies: false\n",
+        )
+        .unwrap();
+        let state = AuthState::from_path(&path).unwrap();
+        assert!(!state.config().proxy.secure_cookies);
+        let _ = AuthState::from_config(state.config().clone()).unwrap();
+
+        let cache = DashMap::new();
+        cap_basic_cache(&cache);
+        let expired = Instant::now() - Duration::from_secs(1);
+        for index in 0..10_001 {
+            cache.insert(
+                format!("expired{index}"),
+                BasicCacheEntry {
+                    user: AuthUser {
+                        username: "user".to_string(),
+                        display_name: None,
+                        groups: Vec::new(),
+                        method: AuthMethod::Basic,
+                    },
+                    expires: expired,
+                },
+            );
+        }
+        cap_basic_cache(&cache);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn client_info_and_scheme_helpers_cover_proxy_chains() {
+        let directory = Arc::new(crate::directory::StaticDirectory::new());
+        let state = AuthState::new(
+            crate::config::Config::from_yaml(
+                "ldap:\n  url: ldap://127.0.0.1:1\n  base_dn: dc=example,dc=com\n  user_filter: \"(uid={username})\"\n  allowed_users: [alice]\n  block_plaintext_ldap: false\nproxy:\n  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\n  secure_cookies: false\n  trusted_proxies: [\"127.0.0.1/32\"]\n",
+            )
+            .unwrap(),
+            directory,
+        )
+        .unwrap();
+        let mut request = Request::builder()
+            .uri("/")
+            .header(header::USER_AGENT, "ua")
+            .header("x-forwarded-for", "203.0.113.1, 127.0.0.1")
+            .header("x-forwarded-proto", "https")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "203.0.113.1");
+        assert_eq!(effective_scheme(&state, &request), "https");
+        let request = Request::builder()
+            .uri("/")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(effective_scheme(&state, &request), "http");
+        state.replace_allowed_users(&["alice".to_string()]).unwrap();
+    }
+
+    #[test]
+    fn url_and_redirect_helpers_cover_rejections() {
+        assert_eq!(redirect_target(Some("x=1"), "/"), "/");
+        assert_eq!(basic_credentials("Basic"), None);
+        assert!(!url_matches_host("not a url", "host"));
+        assert!(!url_matches_host("ftp://host", "host"));
+        assert!(!url_matches_host("https://host", "bad host"));
+        assert!(!url_matches_host("https://host", "other"));
+        assert!(url_matches_host("https://host:443", "host"));
+        assert!(url_matches_host("https://host", "host:443"));
+        assert!(url_matches_host("https://host", "host"));
+        assert!(!url_matches_host("https://host:444", "host"));
+        let mut config: ProxyConfig = serde_yaml::from_str(
+            "secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\nsecure_cookies: false\n",
+        )
+        .unwrap();
+        let headers = HeaderMap::new();
+        assert!(!same_origin(&config, &headers));
+        config.trusted_hosts = vec!["files.example".to_string()];
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("files.example"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://files.example"),
+        );
+        headers.insert(
+            header::REFERER,
+            HeaderValue::from_static("https://files.example/x"),
+        );
+        assert!(same_origin(&config, &headers));
     }
 
     #[test]

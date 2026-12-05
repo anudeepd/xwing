@@ -123,7 +123,7 @@ mod tests {
             "/_auth/login",
             "csrf",
             "/x?a=1&b=2",
-            Some("<bad>"),
+            Some("<bad>\"'"),
             "nonce",
         );
         assert!(page.contains("&lt;app&gt;"));

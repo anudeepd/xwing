@@ -270,6 +270,120 @@ mod tests {
     }
 
     #[test]
+    fn optional_auth_without_a_header_is_anonymous() {
+        let settings = settings();
+        let identity = identity(&HeaderMap::new(), &settings, None, None).unwrap();
+        assert_eq!(identity.user, "anonymous");
+        assert!(!identity.authenticated);
+    }
+
+    #[test]
+    fn required_auth_without_a_header_is_rejected() {
+        let mut settings = settings();
+        settings.require_auth = true;
+        assert!(identity(&HeaderMap::new(), &settings, None, None).is_err());
+    }
+
+    #[test]
+    fn empty_and_invalid_headers_are_rejected_when_required() {
+        let mut settings = settings();
+        settings.require_auth = true;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-user", HeaderValue::from_static(""));
+        assert!(
+            identity(
+                &headers,
+                &settings,
+                Some(SocketAddr::from(([127, 0, 0, 1], 1))),
+                None
+            )
+            .is_err()
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-user",
+            HeaderValue::from_bytes(b"bad\xff").unwrap(),
+        );
+        assert!(
+            identity(
+                &headers,
+                &settings,
+                Some(SocketAddr::from(([127, 0, 0, 1], 1))),
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_peer_can_come_from_a_test_header() {
+        let settings = settings();
+        let mut headers = headers("alice");
+        headers.insert("x-xwing-peer-ip", HeaderValue::from_static("127.0.0.1"));
+        let identity = identity(&headers, &settings, None, None).unwrap();
+        assert_eq!(identity.user, "alice");
+    }
+
+    #[test]
+    fn embedded_anonymous_is_rejected_with_ldap_configured() {
+        let mut settings = settings();
+        settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
+        let user = ldapgate::AuthUser {
+            username: "anonymous".to_string(),
+            display_name: None,
+            groups: Vec::new(),
+            method: ldapgate::AuthMethod::Session,
+        };
+        assert!(identity(&HeaderMap::new(), &settings, None, Some(&user)).is_err());
+    }
+
+    #[test]
+    fn permission_checks_cover_every_operation() {
+        let mut identity = Identity::anonymous();
+        identity.perms = UserPerms {
+            read: false,
+            write: false,
+            delete: false,
+        };
+        assert!(require(&identity, &settings(), Operation::Read).is_err());
+        identity.perms = UserPerms {
+            read: true,
+            write: true,
+            delete: true,
+        };
+        require(&identity, &settings(), Operation::Read).unwrap();
+        require(&identity, &settings(), Operation::Write).unwrap();
+        require(&identity, &settings(), Operation::Delete).unwrap();
+    }
+
+    #[test]
+    fn admin_identity_rejects_each_missing_condition() {
+        let mut settings = settings();
+        settings.trusted_auth_proxies.clear();
+        assert!(admin_identity(&Identity::anonymous(), &settings).is_err());
+        settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
+        assert!(admin_identity(&Identity::anonymous(), &settings).is_err());
+        let mut identity = Identity {
+            user: "alice".to_string(),
+            authenticated: true,
+            trusted_header: true,
+            perms: UserPerms::default(),
+        };
+        assert!(admin_identity(&identity, &settings).is_err());
+        settings.admin_users.insert("alice".to_string());
+        admin_identity(&identity, &settings).unwrap();
+        identity.user = "bob".to_string();
+        assert!(admin_identity(&identity, &settings).is_err());
+    }
+
+    #[test]
+    fn request_meta_records_the_start_time() {
+        let meta = RequestMeta::new(Identity::anonymous(), None, None, "id".to_string());
+        assert_eq!(meta.request_id, "id");
+        assert!(meta.started.elapsed().as_secs() < 1);
+    }
+
+    #[test]
     fn ldap_config_without_the_middleware_fails_closed() {
         let mut settings = settings();
         settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));

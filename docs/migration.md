@@ -77,12 +77,12 @@ Unsupported or changed settings:
 
 - `proxy.backend_url`, `listen_host`, `listen_port`, `max_body_size`, and
   `max_response_size` are accepted but ignored; X-wing is not proxying bytes.
-- `follow_referrals: true` is rejected. Use a directory view that returns
-  complete results from `base_dn`.
+- `follow_referrals` is supported. Set `referral_allowed_hosts` unless you
+  explicitly disable `block_unrestricted_referrals`.
 - `secure_cookies: true` requires `X-Forwarded-Proto: https` from a trusted
   proxy. Set it false only for plain HTTP development.
-- The admin user API edits `users.yaml` only. It does not rewrite
-  `ldap.allowed_users`; use `group_dn` or edit the LDAP config.
+- The admin user API rewrites `ldap.allowed_users` from the admin user list and
+  applies it live. Set `manage_ldap_allowlist: false` for group-only behavior.
 
 ## Rollback
 

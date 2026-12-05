@@ -354,4 +354,62 @@ mod tests {
         let _ = AppError::from(serde_json::from_str::<serde_json::Value>("{").unwrap_err());
         let _ = AppError::from(serde_yaml::from_str::<serde_yaml::Value>(":").unwrap_err());
     }
+    #[test]
+    fn conversions_and_unknown_fallback_are_covered() {
+        let config_error = crate::config::ConfigError::InvalidRoot(std::path::PathBuf::from("/x"));
+        assert_eq!(
+            AppError::from(config_error).status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        for text in ["", "{", "{\"a\":1}"] {
+            if let Err(error) = serde_json::from_str::<serde_json::Value>(text) {
+                let app = AppError::from(error);
+                assert!(
+                    app.status == StatusCode::BAD_REQUEST
+                        || app.status == StatusCode::INTERNAL_SERVER_ERROR
+                );
+            }
+        }
+        let io_error = serde_json::Error::io(std::io::Error::other("io"));
+        assert_eq!(
+            AppError::from(io_error).status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let join = runtime
+            .block_on(async { tokio::task::spawn_blocking(|| panic!("boom")).await })
+            .unwrap_err();
+        assert_eq!(
+            AppError::from(join).status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn every_filesystem_fallback_is_covered() {
+        for (code, fallback, status) in [
+            (libc::ENOSPC, "", StatusCode::INSUFFICIENT_STORAGE),
+            (libc::EFBIG, "", StatusCode::PAYLOAD_TOO_LARGE),
+            (libc::ENAMETOOLONG, "", StatusCode::BAD_REQUEST),
+            (libc::ELOOP, "", StatusCode::BAD_REQUEST),
+            (libc::EBUSY, "", StatusCode::CONFLICT),
+            (libc::EIO, "Write failed", StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                libc::EIO,
+                "Upload failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                libc::EIO,
+                "Delete failed",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (libc::EIO, "Copy failed", StatusCode::INTERNAL_SERVER_ERROR),
+            (libc::EIO, "Move failed", StatusCode::INTERNAL_SERVER_ERROR),
+            (libc::EIO, "other", StatusCode::INTERNAL_SERVER_ERROR),
+        ] {
+            let error = std::io::Error::from_raw_os_error(code);
+            assert_eq!(filesystem_failure(&error, fallback).0, status);
+        }
+    }
 }

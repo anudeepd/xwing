@@ -42,16 +42,25 @@ pub trait Directory: Send + Sync {
         username: &str,
         password: &str,
     ) -> Result<AuthenticatedUser, DirectoryError>;
+
+    /// Replace the local allowlist without a restart. The default keeps the
+    /// directory unchanged for custom backends.
+    fn replace_allowed_users(&self, _users: &[String]) -> Result<(), DirectoryError> {
+        Ok(())
+    }
 }
 
 pub struct LdapDirectory {
     config: LdapConfig,
-    allowed: Option<std::collections::HashSet<String>>,
+    allowed: std::sync::RwLock<Option<std::collections::HashSet<String>>>,
     pool: ServicePool,
 }
 
 impl LdapDirectory {
     pub fn new(config: LdapConfig) -> Result<Self, DirectoryError> {
+        config
+            .validate()
+            .map_err(|error| DirectoryError::Configuration(error.to_string()))?;
         let settings = build_settings(&config)?;
         let pool = ServicePool {
             config: config.clone(),
@@ -66,9 +75,52 @@ impl LdapDirectory {
         };
         Ok(Self {
             config,
-            allowed,
+            allowed: std::sync::RwLock::new(allowed),
             pool,
         })
+    }
+
+    async fn search_service(
+        &self,
+        base: &str,
+        filter: &str,
+        attributes: Vec<&str>,
+    ) -> Result<
+        (
+            Vec<ldap3::ResultEntry>,
+            ldap3::LdapResult,
+            ServiceConnection<'_>,
+        ),
+        DirectoryError,
+    > {
+        let mut last_error = None;
+        for attempt in 0..2 {
+            let mut service = self.pool.acquire().await?;
+            let result = service
+                .ldap_mut()
+                .search(base, Scope::Subtree, filter, attributes.clone())
+                .await;
+            match result {
+                Ok(result) => match result.success() {
+                    Ok((entries, result)) => return Ok((entries, result, service)),
+                    Err(error) => {
+                        last_error = Some(error.to_string());
+                        service.mark_broken();
+                    }
+                },
+                Err(error) => {
+                    last_error = Some(error.to_string());
+                    service.mark_broken();
+                }
+            }
+            service.release(false).await;
+            if attempt == 1 {
+                break;
+            }
+        }
+        Err(DirectoryError::Unavailable(
+            last_error.expect("search error"),
+        ))
     }
 
     async fn authenticate_inner(
@@ -86,45 +138,45 @@ impl LdapDirectory {
             return Err(reject(started).await);
         }
         let normalized = username.to_ascii_lowercase();
-        if self
+        let denied_by_allowlist = self
             .allowed
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .is_some_and(|allowed| !allowed.contains(&normalized))
-        {
+            .is_some_and(|allowed| !allowed.contains(&normalized));
+        if denied_by_allowlist {
             debug!("user is not in the LDAPGate allowlist");
             return Err(reject(started).await);
         }
 
-        let mut service = self.pool.acquire().await?;
         let filter = self
             .config
             .user_filter
             .replace("{username}", &escape_filter(username));
-        let search = match service.ldap_mut() {
-            Some(ldap) => {
-                ldap.search(
+        let (mut entries, result, mut service) = self
+            .search_service(
+                &self.config.base_dn,
+                &filter,
+                vec!["cn", "displayName", "memberOf"],
+            )
+            .await?;
+        if entries.is_empty() && self.config.follow_referrals {
+            for referral in &result.refs {
+                if let Some(followed) = follow_referral(
+                    &self.config,
+                    &self.pool.settings,
                     &self.config.base_dn,
-                    Scope::Subtree,
                     &filter,
-                    vec!["cn", "displayName", "memberOf"],
+                    &["cn", "displayName", "memberOf"],
+                    referral,
                 )
                 .await
-            }
-            None => return Err(DirectoryError::Unavailable("LDAP connection closed".into())),
-        };
-        let entries = match search {
-            Ok(result) => match result.success() {
-                Ok((entries, _)) => entries,
-                Err(error) => {
-                    service.mark_broken();
-                    return Err(DirectoryError::Unavailable(error.to_string()));
+                {
+                    entries = followed;
+                    break;
                 }
-            },
-            Err(error) => {
-                service.mark_broken();
-                return Err(DirectoryError::Unavailable(error.to_string()));
             }
-        };
+        }
         if entries.len() != 1 {
             service.release(true).await;
             if entries.len() > 1 {
@@ -161,10 +213,14 @@ impl LdapDirectory {
             .as_deref()
             .filter(|value| !value.trim().is_empty())
         {
-            let member = match service.ldap_mut() {
-                Some(ldap) => group_contains(ldap, group_dn, &user_dn).await,
-                None => Ok(false),
-            };
+            let member = group_contains(
+                service.ldap_mut(),
+                &self.config,
+                &self.pool.settings,
+                group_dn,
+                &user_dn,
+            )
+            .await;
             match member {
                 Ok(true) => {}
                 Ok(false) => {
@@ -190,8 +246,27 @@ impl LdapDirectory {
     }
 }
 
+impl LdapDirectory {
+    fn set_allowed_users(&self, users: &[String]) {
+        let set = users
+            .iter()
+            .map(|user| user.trim().to_ascii_lowercase())
+            .filter(|user| !user.is_empty())
+            .collect::<std::collections::HashSet<_>>();
+        *self
+            .allowed
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (!set.is_empty()).then_some(set);
+    }
+}
+
 #[async_trait]
 impl Directory for LdapDirectory {
+    fn replace_allowed_users(&self, users: &[String]) -> Result<(), DirectoryError> {
+        self.set_allowed_users(users);
+        Ok(())
+    }
+
     async fn authenticate(
         &self,
         username: &str,
@@ -273,8 +348,8 @@ impl ServicePool {
 }
 
 impl ServiceConnection<'_> {
-    fn ldap_mut(&mut self) -> Option<&mut Ldap> {
-        self.ldap.as_mut()
+    fn ldap_mut(&mut self) -> &mut Ldap {
+        self.ldap.as_mut().expect("live connection")
     }
 
     fn mark_broken(&mut self) {
@@ -282,9 +357,7 @@ impl ServiceConnection<'_> {
     }
 
     async fn release(mut self, reusable: bool) {
-        let Some(mut ldap) = self.ldap.take() else {
-            return;
-        };
+        let mut ldap = self.ldap.take().expect("connection");
         if reusable && self.reusable && !ldap.is_closed() {
             self.pool.idle.lock().await.push(IdleConnection {
                 ldap,
@@ -295,6 +368,72 @@ impl ServiceConnection<'_> {
         }
         drop(self.permit.take());
     }
+}
+
+async fn follow_referral(
+    config: &LdapConfig,
+    settings: &LdapConnSettings,
+    fallback_base: &str,
+    filter: &str,
+    attributes: &[&str],
+    referral: &str,
+) -> Option<Vec<ldap3::ResultEntry>> {
+    let (url, base) = referral_target(config, referral, fallback_base)?;
+    let mut ldap = connect(settings, &url, &config.bind_dn, &config.bind_password)
+        .await
+        .ok()?;
+    let result = ldap
+        .search(&base, Scope::Subtree, filter, attributes.to_vec())
+        .await
+        .ok()?
+        .success()
+        .ok()?
+        .0;
+    let _ = ldap.unbind().await;
+    (!result.is_empty()).then_some(result)
+}
+
+fn referral_target(
+    config: &LdapConfig,
+    referral: &str,
+    fallback_base: &str,
+) -> Option<(String, String)> {
+    let parsed = url::Url::parse(referral).ok()?;
+    if !matches!(parsed.scheme(), "ldap" | "ldaps") {
+        return None;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if config.url.starts_with("ldaps://") && parsed.scheme() == "ldap" {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if config.referral_allowed_hosts.is_empty() {
+        if config.block_unrestricted_referrals {
+            return None;
+        }
+    } else if !config
+        .referral_allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        return None;
+    }
+    let origin = match parsed.port() {
+        Some(port) => format!("{}://{}:{port}", parsed.scheme(), host),
+        None => format!("{}://{}", parsed.scheme(), host),
+    };
+    let decoded = percent_encoding::percent_decode_str(parsed.path())
+        .decode_utf8_lossy()
+        .trim_start_matches('/')
+        .to_string();
+    let base = if decoded.is_empty() {
+        fallback_base.to_string()
+    } else {
+        decoded
+    };
+    Some((origin, base))
 }
 
 async fn connect(
@@ -345,12 +484,41 @@ async fn bind_as(
 
 async fn group_contains(
     ldap: &mut Ldap,
+    config: &LdapConfig,
+    settings: &LdapConnSettings,
     group_dn: &str,
     user_dn: &str,
 ) -> Result<bool, DirectoryError> {
-    let mut entries = search_group(ldap, group_dn, "(objectClass=groupOfNames)").await?;
+    let (mut entries, result) = search_group(ldap, group_dn, "(objectClass=groupOfNames)").await?;
+    if entries.is_empty()
+        && config.follow_referrals
+        && let Some(followed) = follow_group_referral(
+            config,
+            settings,
+            group_dn,
+            "(objectClass=groupOfNames)",
+            &result,
+        )
+        .await
+    {
+        entries = followed;
+    }
     if entries.is_empty() {
-        entries = search_group(ldap, group_dn, "(objectClass=*)").await?;
+        let (mut fallback, result) = search_group(ldap, group_dn, "(objectClass=*)").await?;
+        if fallback.is_empty()
+            && config.follow_referrals
+            && let Some(followed) = follow_group_referral(
+                config,
+                settings,
+                group_dn,
+                "(objectClass=groupOfNames)",
+                &result,
+            )
+            .await
+        {
+            fallback = followed;
+        }
+        entries = fallback;
     }
     let Some(entry) = entries.into_iter().next() else {
         return Ok(false);
@@ -374,7 +542,7 @@ async fn search_group(
     ldap: &mut Ldap,
     group_dn: &str,
     filter: &str,
-) -> Result<Vec<ldap3::ResultEntry>, DirectoryError> {
+) -> Result<(Vec<ldap3::ResultEntry>, ldap3::LdapResult), DirectoryError> {
     match ldap
         .search(
             group_dn,
@@ -385,12 +553,45 @@ async fn search_group(
         .await
     {
         Ok(result) => match result.success() {
-            Ok((entries, _)) => Ok(entries),
-            Err(error) if missing_entry(&error) => Ok(Vec::new()),
+            Ok(entries) => Ok(entries),
+            Err(error) if missing_entry(&error) => Ok((
+                Vec::new(),
+                ldap3::LdapResult {
+                    rc: 0,
+                    matched: String::new(),
+                    text: String::new(),
+                    refs: Vec::new(),
+                    ctrls: Vec::new(),
+                },
+            )),
             Err(error) => Err(DirectoryError::Unavailable(error.to_string())),
         },
         Err(error) => Err(DirectoryError::Unavailable(error.to_string())),
     }
+}
+
+async fn follow_group_referral(
+    config: &LdapConfig,
+    settings: &LdapConnSettings,
+    fallback_base: &str,
+    filter: &str,
+    result: &ldap3::LdapResult,
+) -> Option<Vec<ldap3::ResultEntry>> {
+    for referral in &result.refs {
+        if let Some(entries) = follow_referral(
+            config,
+            settings,
+            fallback_base,
+            filter,
+            &["member", "uniqueMember"],
+            referral,
+        )
+        .await
+        {
+            return Some(entries);
+        }
+    }
+    None
 }
 
 fn missing_entry(error: &ldap3::LdapError) -> bool {
@@ -635,6 +836,106 @@ mod tests {
             directory.authenticate("alice", "secret").await,
             Err(DirectoryError::Unavailable(_))
         ));
+    }
+
+    #[test]
+    fn referral_targets_enforce_scheme_host_and_tls() {
+        let mut config: LdapConfig = serde_yaml::from_str(
+            r#"
+url: ldaps://dc1.example.com
+base_dn: dc=example,dc=com
+user_filter: "(uid={username})"
+allowed_users: [alice]
+tls_validate: REQUIRED
+referral_allowed_hosts: [dc2.example.com]
+follow_referrals: true
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            referral_target(
+                &config,
+                "ldaps://dc2.example.com/ou=users,dc=example,dc=com",
+                "dc=example,dc=com"
+            ),
+            Some((
+                "ldaps://dc2.example.com".to_string(),
+                "ou=users,dc=example,dc=com".to_string()
+            ))
+        );
+        assert!(referral_target(&config, "ldap://dc2.example.com", "dc=example,dc=com").is_none());
+        assert!(
+            referral_target(&config, "ldaps://evil.example.com", "dc=example,dc=com").is_none()
+        );
+        assert!(
+            referral_target(&config, "ldaps://user@dc2.example.com", "dc=example,dc=com").is_none()
+        );
+        assert!(referral_target(&config, "http://dc2.example.com", "dc=example,dc=com").is_none());
+        config.referral_allowed_hosts.clear();
+        assert!(referral_target(&config, "ldaps://dc3.example.com", "dc=example,dc=com").is_none());
+        config.block_unrestricted_referrals = false;
+        assert!(referral_target(&config, "ldaps://dc3.example.com", "dc=example,dc=com").is_some());
+    }
+
+    #[test]
+    fn tls_builder_covers_every_file_error_and_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config: LdapConfig = serde_yaml::from_str(
+            "url: ldaps://localhost\nbase_dn: dc=example,dc=com\nuser_filter: \"(uid={username})\"\nallowed_users: [alice]\ntls_validate: REQUIRED\n",
+        )
+        .unwrap();
+        assert!(build_tls_config(&config).is_ok());
+        config.tls_ca_cert_file = Some(dir.path().join("missing.pem"));
+        assert!(build_tls_config(&config).is_err());
+
+        let invalid = dir.path().join("invalid.pem");
+        std::fs::write(
+            &invalid,
+            b"-----BEGIN CERTIFICATE-----\nnotbase64!\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        config.tls_ca_cert_file = Some(invalid.clone());
+        assert!(build_tls_config(&config).is_err());
+
+        config.tls_ca_cert_file = None;
+        config.tls_client_cert_file = Some(invalid.clone());
+        config.tls_client_key_file = Some(dir.path().join("missing-key.pem"));
+        assert!(build_tls_config(&config).is_err());
+
+        let invalid_key = dir.path().join("invalid-key.pem");
+        std::fs::write(&invalid_key, b"not a key").unwrap();
+        config.tls_client_key_file = Some(invalid_key);
+        assert!(build_tls_config(&config).is_err());
+
+        config.tls_client_cert_file = Some(dir.path().join("missing-cert.pem"));
+        config.tls_client_key_file = Some(invalid.clone());
+        assert!(build_tls_config(&config).is_err());
+
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert = dir.path().join("cert.pem");
+        let key = dir.path().join("key.pem");
+        std::fs::write(&cert, certified.cert.pem()).unwrap();
+        std::fs::write(&key, certified.signing_key.serialize_pem()).unwrap();
+        config.tls_client_cert_file = Some(invalid.clone());
+        config.tls_client_key_file = Some(key.clone());
+        assert!(build_tls_config(&config).is_err());
+        config.tls_client_cert_file = Some(cert.clone());
+        config.tls_client_key_file = Some(dir.path().join("missing-key.pem"));
+        assert!(build_tls_config(&config).is_err());
+        config.tls_client_cert_file = Some(cert.clone());
+        config.tls_client_key_file = Some(invalid.clone());
+        assert!(build_tls_config(&config).is_err());
+        config.tls_ca_cert_file = Some(cert.clone());
+        config.tls_client_cert_file = Some(cert.clone());
+        config.tls_client_key_file = Some(key.clone());
+        assert!(build_tls_config(&config).is_ok());
+
+        let other = rcgen::generate_simple_self_signed(vec!["other".to_string()]).unwrap();
+        let other_key = dir.path().join("other-key.pem");
+        std::fs::write(&other_key, other.signing_key.serialize_pem()).unwrap();
+        config.tls_client_cert_file = Some(cert);
+        config.tls_client_key_file = Some(other_key);
+        assert!(build_tls_config(&config).is_err());
     }
 
     #[test]

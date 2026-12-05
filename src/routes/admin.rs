@@ -23,12 +23,10 @@ pub async fn page(
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
-    // The Rust admin API edits users.yaml only. It does not rewrite
-    // ldap.allowed_users, so the bundle must not claim live LDAP sync.
     let html = crate::templates::render_admin(
         &state.templates,
         &meta.identity.user,
-        false,
+        crate::ldap_admin::enabled(&state),
         state.settings.auth_idle_timeout,
     )?;
     Ok(Html(html).into_response())
@@ -107,8 +105,9 @@ pub async fn upsert_user(
         serde_yaml::Value::String(username.clone()),
         perms_value(payload.permissions.into()),
     );
-    document.write()?;
-    state.permissions.replace(&document.path)?;
+    let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
+    crate::ldap_admin::commit(&state, &document.path, &document.render()?, ldap.as_ref())?;
+    let ldap_synced = ldap.is_some();
     let revoked_sessions = if original != username {
         state
             .auth
@@ -124,7 +123,7 @@ pub async fn upsert_user(
         "/api/admin/users",
         Some(json!({
             "username": username,
-            "ldap_synced": false,
+            "ldap_synced": ldap_synced,
             "revoked_sessions": revoked_sessions,
         })),
         200,
@@ -134,6 +133,7 @@ pub async fn upsert_user(
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
     map.insert("restart_required".to_string(), json!(false));
+    map.insert("ldap_synced".to_string(), json!(ldap_synced));
     map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
     let _ = actor;
     Ok(Json(response).into_response())
@@ -160,8 +160,9 @@ pub async fn delete_user(
         return Err(AppError::not_found("User not found"));
     };
     document.entries.remove(&key);
-    document.write()?;
-    state.permissions.replace(&document.path)?;
+    let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
+    crate::ldap_admin::commit(&state, &document.path, &document.render()?, ldap.as_ref())?;
+    let ldap_synced = ldap.is_some();
     let revoked_sessions = state
         .auth
         .as_ref()
@@ -173,7 +174,7 @@ pub async fn delete_user(
         &format!("/api/admin/users/{username}"),
         Some(json!({
             "username": username,
-            "ldap_synced": false,
+            "ldap_synced": ldap_synced,
             "revoked_sessions": revoked_sessions,
         })),
         200,
@@ -183,6 +184,7 @@ pub async fn delete_user(
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
     map.insert("restart_required".to_string(), json!(false));
+    map.insert("ldap_synced".to_string(), json!(ldap_synced));
     map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
     Ok(Json(response).into_response())
 }
@@ -444,7 +446,7 @@ struct UsersDocument {
 }
 
 impl UsersDocument {
-    fn write(&self) -> AppResult<()> {
+    fn render(&self) -> AppResult<String> {
         let mut root = self.document.clone();
         let Some(map) = root.as_mapping_mut() else {
             return Err(AppError::message(
@@ -456,31 +458,12 @@ impl UsersDocument {
             serde_yaml::Value::String("users".to_string()),
             serde_yaml::Value::Mapping(self.entries.clone()),
         );
-        let text = serde_yaml::to_string(&root).map_err(|err| {
+        serde_yaml::to_string(&root).map_err(|err| {
             AppError::message(
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR,
                 &format!("Could not save users config: {err}"),
             )
-        })?;
-        let temp = self.path.with_file_name(format!(
-            ".{}.{}.tmp",
-            self.path.file_name().unwrap_or_default().to_string_lossy(),
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::write(&temp, text)
-            .map_err(|err| AppError::from_io(&err, "Could not save users config"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
-        }
-        let result = std::fs::rename(&temp, &self.path)
-            .map_err(|err| AppError::from_io(&err, "Could not save users config"));
-        if result.is_ok() {
-            crate::fsutil::fsync_dir(self.path.parent().unwrap_or_else(|| Path::new(".")));
-        }
-        let _ = std::fs::remove_file(&temp);
-        result
+        })
     }
 }
 

@@ -133,6 +133,30 @@ pub fn render_admin(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn render_login(
+    env: &Environment<'static>,
+    app_name: &str,
+    login_path: &str,
+    redirect: &str,
+    error: Option<&str>,
+    csrf_token: &str,
+    csrf_nonce: &str,
+) -> AppResult<String> {
+    render(
+        env,
+        "login.html",
+        context! {
+            app_name,
+            login_path,
+            redirect,
+            error => error.unwrap_or(""),
+            csrf_token,
+            csrf_nonce,
+        },
+    )
+}
+
 pub fn render_error(
     env: &Environment<'static>,
     title: &str,
@@ -169,4 +193,100 @@ fn render(env: &Environment<'static>, name: &str, context: minijinja::Value) -> 
             "Internal Server Error",
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_embedded_template_renders() {
+        let env = environment();
+        let index =
+            render_index(&env, &serde_json::json!({"version": 1}), "/", "alice", 60).unwrap();
+        assert!(index.contains("xwing-bootstrap"));
+        assert!(index.contains("alice"));
+        let editor = render_editor(
+            &env,
+            &serde_json::json!({"version": 1}),
+            "/a.txt",
+            "/a.txt",
+            "a.txt",
+            "txt",
+            true,
+            "nonce",
+            60,
+        )
+        .unwrap();
+        assert!(editor.contains("xwing-editor-bootstrap"));
+        let admin = render_admin(&env, "alice", true, 60).unwrap();
+        assert!(admin.contains("admin-bootstrap"));
+        assert!(admin.contains("ldapConfigured"));
+        let login = render_login(
+            &env,
+            "X-wing",
+            "/_auth/login",
+            "/",
+            Some("bad"),
+            "csrf",
+            "nonce",
+        )
+        .unwrap();
+        assert!(login.contains("bad"));
+        assert!(login.contains("csrf"));
+        let login =
+            render_login(&env, "X-wing", "/_auth/login", "", None, "csrf", "nonce").unwrap();
+        assert!(!login.contains("id=\"login-error\""));
+        let error = render_error(
+            &env,
+            "Denied",
+            "No access",
+            Some(&serde_json::json!({
+                "operation": "Read",
+                "requirement": "Read permission",
+                "reason": "Denied",
+                "process": {"user": "alice", "group": "staff", "groups": ["staff"]},
+                "nodes": [{
+                    "role": "Target",
+                    "path": "/x",
+                    "requires": ["read"],
+                    "exists": false
+                }]
+            })),
+        )
+        .unwrap();
+        assert!(error.contains("Denied"));
+        assert!(error.contains("Technical details"));
+        let error = render_error(&env, "Denied", "No access", None).unwrap();
+        assert!(error.contains("No access"));
+    }
+
+    #[test]
+    fn missing_templates_and_render_errors_are_internal_errors() {
+        let env = environment();
+        assert_eq!(
+            render(&env, "missing.html", minijinja::context! {})
+                .unwrap_err()
+                .status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let mut broken = minijinja::Environment::new();
+        broken
+            .add_template("broken.html", "{{ value + \"x\" }}")
+            .unwrap();
+        assert_eq!(
+            render(&broken, "broken.html", minijinja::context! { value => 3 })
+                .unwrap_err()
+                .status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn assets_and_filters_are_available() {
+        let env = environment();
+        let template = env.get_template("index.html").unwrap();
+        let _ = template;
+        assert!(asset("app.js").starts_with("/static/assets/"));
+    }
 }

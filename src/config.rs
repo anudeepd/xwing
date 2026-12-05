@@ -507,6 +507,9 @@ fn absolute_parent(path: &Path) -> Result<PathBuf, ConfigError> {
 }
 
 fn create_private_dir(path: &Path) -> Result<(), ConfigError> {
+    if path.exists() && !path.is_dir() {
+        return Err(ConfigError::Path(path.to_path_buf()));
+    }
     if !path.exists() {
         #[cfg(unix)]
         {
@@ -787,6 +790,90 @@ proxy:
         let mut settings = Settings::new(root);
         settings.ldap_config = Some(ldap);
         assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn settings_reject_each_invalid_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+
+        let mut settings = Settings::new(root.clone());
+        settings.users_config = Some(dir.path().join("missing.yaml"));
+        assert!(settings.validate().is_err());
+
+        let bad_yaml = dir.path().join("bad.yaml");
+        std::fs::write(&bad_yaml, "users: [").unwrap();
+        assert!(PermissionManager::new(Some(&bad_yaml)).is_err());
+
+        let no_users = dir.path().join("nousers.yaml");
+        std::fs::write(&no_users, "not-users: {}").unwrap();
+        assert!(PermissionManager::new(Some(&no_users)).is_err());
+
+        let mut settings = Settings::new(root.clone());
+        settings.trusted_auth_proxies = vec![];
+        settings.user_header = "bad header".to_string();
+        assert!(settings.validate().is_err());
+
+        let mut settings = Settings::new(root.clone());
+        settings.ldap_config = Some(dir.path().join("missing-ldap.yaml"));
+        assert!(settings.validate().is_err());
+
+        let mut settings = Settings::new(root.clone());
+        settings.tmp_dir = dir.path().join("tmp-file");
+        std::fs::write(&settings.tmp_dir, b"x").unwrap();
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn permission_manager_without_a_file_is_read_only() {
+        let manager = PermissionManager::new(None).unwrap();
+        assert!(manager.perms_for("anyone").read);
+        assert!(!manager.perms_for("anyone").write);
+        manager.replace(Path::new("/missing")).unwrap_err();
+    }
+
+    #[test]
+    fn permission_manager_handles_a_removed_file_and_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("users.yaml");
+        std::fs::write(&path, "users:\n  alice: rw\n").unwrap();
+        let manager = PermissionManager::new(Some(&path)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(manager.perms_for("alice").read);
+        let replacement = dir.path().join("replacement.yaml");
+        std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
+        manager.replace(&replacement).unwrap();
+        assert!(manager.perms_for("bob").delete);
+    }
+
+    #[test]
+    fn yaml_kind_names_are_stable() {
+        for (value, name) in [
+            (serde_yaml::Value::Null, "null"),
+            (serde_yaml::Value::Bool(true), "bool"),
+            (serde_yaml::Value::Number(1.into()), "number"),
+            (serde_yaml::Value::String("x".into()), "string"),
+            (serde_yaml::Value::Sequence(vec![]), "list"),
+            (serde_yaml::Value::Mapping(Default::default()), "mapping"),
+        ] {
+            assert_eq!(yaml_kind(&value), name);
+        }
+    }
+
+    #[test]
+    fn internal_entries_and_relative_paths_are_recognized() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root.clone());
+        settings.validate().unwrap();
+        assert!(settings.is_internal_entry(&settings.trash_dir()));
+        assert!(!settings.is_internal_entry(&root.join("ordinary")));
+        assert!(!settings.is_trusted_auth_proxy(None));
+        let relative = absolute_parent(Path::new("relative.db")).unwrap();
+        assert!(relative.is_absolute());
     }
 
     #[test]

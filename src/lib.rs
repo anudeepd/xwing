@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod files;
 pub mod fsutil;
+pub mod ldap_admin;
 pub mod metrics;
 pub mod middleware;
 pub mod paths;

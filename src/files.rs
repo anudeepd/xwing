@@ -253,6 +253,7 @@ mod tests {
         assert_eq!(human_size(1024), "1.0 KB");
         assert_eq!(human_size(1536), "1.5 KB");
         assert_eq!(human_size(1024 * 1024), "1.0 MB");
+        assert_eq!(human_size(1024_u64.pow(5)), "1.0 PB");
     }
 
     #[test]

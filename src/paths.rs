@@ -420,4 +420,29 @@ mod more_tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].rel, "/a");
     }
+    #[test]
+    fn ignored_and_sensitive_checks_skip_non_normal_components() {
+        let root = Path::new("/root");
+        assert!(!is_ignored_path(root, Path::new("/other/.DS_Store")));
+        assert!(!is_sensitive_path(root, Path::new("/other/.env")));
+        assert!(!is_ignored_path(root, Path::new("/root/..")));
+        assert!(!is_sensitive_path(root, Path::new("/root/..")));
+    }
+
+    #[test]
+    fn top_level_dedupe_keeps_the_shortest_path() {
+        let make = |path: &str| ResolvedPath {
+            path: PathBuf::from(path),
+            rel: path.trim_start_matches('/').to_string(),
+        };
+        let result = dedupe_top_level(vec![
+            make("/root/a/b"),
+            make("/root/a"),
+            make("/root/a"),
+            make("/root/c"),
+        ]);
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().any(|item| item.path == Path::new("/root/a")));
+        assert!(result.iter().any(|item| item.path == Path::new("/root/c")));
+    }
 }

@@ -772,6 +772,321 @@ async fn resumable_upload_binary_and_multipart() {
 }
 
 #[tokio::test]
+async fn route_method_matrix_never_panics() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+    let paths = [
+        "/",
+        "/hello.txt",
+        "/sub",
+        "/sub/",
+        "/missing",
+        "/page.html",
+        "/.env",
+        "/%2e%2e/etc/passwd",
+        "/admin",
+        "/api/admin/users",
+        "/api/admin/metrics",
+        "/api/admin/activity",
+        "/api/admin/trash",
+        "/_upload/init",
+        "/_upload/missing",
+        "/_upload/missing/chunk",
+        "/_upload/missing/complete",
+        "/_bulk/zip",
+        "/_bulk/delete",
+        "/api/restore/missing",
+        "/_xwing/metrics",
+        "/_xwing/readyz",
+    ];
+    let methods = [
+        "GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PROPFIND", "MKCOL", "COPY", "MOVE",
+        "LOCK", "UNLOCK",
+    ];
+    for path in paths {
+        for method in methods {
+            let mut request = client.request(
+                Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("{}{path}", server.base),
+            );
+            if matches!(method, "POST" | "PUT") {
+                request = request.body("{}");
+            }
+            if matches!(method, "COPY" | "MOVE") {
+                request = request.header("Destination", "/copied.txt");
+            }
+            let response = auth(request, "alice").send().await.unwrap();
+            assert!(
+                response.status().as_u16() < 500,
+                "{method} {path} returned {}",
+                response.status()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn webdav_error_paths() {
+    let work = Work::new();
+    std::fs::write(work.root.join(".env"), b"SECRET=1").unwrap();
+    std::fs::create_dir(work.root.join("existing")).unwrap();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = auth(
+        client
+            .request(
+                Method::from_bytes(b"PROPFIND").unwrap(),
+                format!("{}/", server.base),
+            )
+            .header("Depth", "bad"),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/existing", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/missing/child", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    for method in ["COPY", "MOVE"] {
+        let response = auth(
+            client.request(
+                Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("{}/hello.txt", server.base),
+            ),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "{method} no dest"
+        );
+
+        let response = auth(
+            client
+                .request(
+                    Method::from_bytes(method.as_bytes()).unwrap(),
+                    format!("{}/hello.txt", server.base),
+                )
+                .header("Destination", "/../outside.txt"),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert!(response.status().is_client_error(), "{method} bad dest");
+
+        let response = auth(
+            client
+                .request(
+                    Method::from_bytes(method.as_bytes()).unwrap(),
+                    format!("{}/missing.txt", server.base),
+                )
+                .header("Destination", "/never.txt"),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} missing");
+    }
+
+    let response = auth(client.delete(format!("{}/.env", server.base)), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = auth(client.get(format!("{}/.env", server.base)), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn upload_protocol_error_paths() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    for body in [
+        json!([1, 2, 3]),
+        json!({"filename": "..", "size": 1, "dir": "/"}),
+        json!({"filename": ".env", "size": 1, "dir": "/"}),
+        json!({"filename": "x.txt", "size": "big", "dir": "/"}),
+    ] {
+        let response = auth(
+            client.post(format!("{}/_upload/init", server.base)),
+            "alice",
+        )
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({"filename": "x.txt", "size": 1, "dir": "/missing"}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({"filename": "x.txt", "size": 1, "dir": "/.xwing-uploads"}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({"filename": "sub", "size": 1, "dir": "/"}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({"filename": "valid.txt", "size": 4, "dir": "/"}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let session = json(response).await["upload_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    for path in [
+        format!("/_upload/{session}"),
+        "/_upload/missing".to_string(),
+    ] {
+        let response = auth(client.get(format!("{}{path}", server.base)), "alice")
+            .send()
+            .await
+            .unwrap();
+        if path.contains("missing") {
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        } else {
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+
+    let response = auth(
+        client.put(format!("{}/_upload/{session}", server.base)),
+        "alice",
+    )
+    .body("x")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::GONE);
+
+    let response = auth(
+        client.post(format!("{}/_upload/{session}/chunk", server.base)),
+        "alice",
+    )
+    .body("x")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{session}/chunk?offset=0&sha256={}&length=0",
+            server.base,
+            sha256_hex(b"")
+        )),
+        "alice",
+    )
+    .body("")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!("{}/_upload/{session}/chunk", server.base)),
+        "alice",
+    )
+    .header("Content-Type", "multipart/form-data; boundary=x")
+    .body("--x--\r\n")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!("{}/_upload/missing/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.delete(format!("{}/_upload/missing", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.get(format!("{}/_upload/diagnostics", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn security_boundaries_and_require_auth() {
     let work = Work::new();
     std::fs::write(work.root.join(".env"), b"SECRET=1").unwrap();
@@ -1529,6 +1844,140 @@ async fn zip_copy_overwrite_and_diagnostics() {
     }
 }
 
+#[tokio::test]
+async fn admin_validation_and_empty_state_paths() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = auth(
+        client.get(format!("{}/api/admin/users", server.base)),
+        "bob",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .header("Content-Type", "application/json")
+    .body("not json")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .json(&json!({"username": "bad/name", "permissions": {}}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .json(&json!({"username": "new-user", "permissions": {"read": true}}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.post(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .json(&json!({
+        "username": "renamed",
+        "original_username": "new-user",
+        "permissions": {"read": true, "write": true},
+    }))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = json(response).await;
+    assert_eq!(payload["ldap_synced"], false);
+
+    let response = auth(
+        client.delete(format!("{}/api/admin/users/missing", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/trash/restore", server.base)),
+        "alice",
+    )
+    .json(&json!({"transaction_ids": []}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.delete(format!("{}/api/admin/trash/missing", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/trash/missing/restore", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    for query in ["scope=bad", "limit=bad"] {
+        let response = auth(
+            client.get(format!("{}/api/admin/activity?{query}", server.base)),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+    }
+
+    let response = auth(
+        client.delete(format!(
+            "{}/api/admin/activity?older_than_days=0",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.delete(format!(
+            "{}/api/admin/activity?older_than_days=36500",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
 #[test]
 fn require_auth_without_a_trusted_proxy_fails_closed() {
     let work = Work::new();
@@ -2031,6 +2480,20 @@ async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
         .unwrap()
         .to_string();
     let response = client
+        .get(format!("{}/admin", server.base))
+        .header("Cookie", &admin_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let admin_html = response.text().await.unwrap();
+    assert!(
+        admin_html.contains("\"ldapConfigured\":true")
+            || admin_html.contains("\"ldapConfigured\": true"),
+        "admin bootstrap must report live LDAP sync"
+    );
+
+    let response = client
         .delete(format!("{}/api/admin/users/dave", server.base))
         .header("Cookie", &admin_cookie)
         .send()
@@ -2039,6 +2502,48 @@ async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
     assert_eq!(response.status(), StatusCode::OK);
     let deleted = json(response).await;
     assert_eq!(deleted["revoked_sessions"], 1);
+    assert_eq!(deleted["ldap_synced"], true);
+    let ldap_document: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    let allowed = ldap_document["ldap"]["allowed_users"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .filter_map(serde_yaml::Value::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(allowed, vec!["alice", "bob"]);
+
+    let (response, _) = login_form(&client, &server.base, "dave", "dave-secret").await;
+    let status = response.status();
+    let html = response.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Invalid username or password"));
+
+    let response = client
+        .post(format!("{}/api/admin/users", server.base))
+        .header("Cookie", &admin_cookie)
+        .json(&json!({
+            "username": "carol",
+            "permissions": {"read": true, "write": false, "delete": false},
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let upserted = json(response).await;
+    assert_eq!(upserted["ldap_synced"], true);
+    let ldap_document: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    let allowed = ldap_document["ldap"]["allowed_users"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .filter_map(serde_yaml::Value::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(allowed, vec!["alice", "bob", "carol"]);
+    let (response, _) = login_form(&client, &server.base, "carol", "carol-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+
     let response = client
         .get(format!("{}/", server.base))
         .header("Cookie", &dave_cookie)
@@ -2172,6 +2677,7 @@ async fn embedded_ldap_secure_cookies_require_forwarded_https() {
         .to_string();
     assert!(set_cookie.starts_with("__Host-xwing_session="));
     assert!(set_cookie.contains("Secure"));
+    assert!(set_cookie.contains("Partitioned"));
     let cookie = set_cookie.split(';').next().unwrap().to_string();
 
     let response = client

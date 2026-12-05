@@ -25,7 +25,8 @@ original README is preserved as [`README.python.md`](README.python.md).
 - Optional zero-copy `sendfile(2)` on Linux, macOS, iOS, and FreeBSD
 - Embedded frontend assets and templates: one binary, no runtime asset path
 - Embedded LDAP authentication: login form, signed sessions, WebDAV Basic auth,
-  allowlist/group checks, idle timeout, and header stripping
+  allowlist/group checks, referral chasing, shared revocation and rate state,
+  idle timeout, and header stripping
 - Graceful shutdown, connection cap, health/readiness, Prometheus metrics
 
 ## Build and run
@@ -72,6 +73,9 @@ proxy:
   secure_cookies: true
   trusted_proxies: ["127.0.0.1/32"]
   static_paths: ["/static", "/favicon.svg", "/favicon.ico"]
+  # Optional shared state for multiple xwing processes.
+  revocation_path: /var/lib/xwing/revoked.json
+  rate_limit_state_path: /var/lib/xwing/rate.json
 ```
 
 ```bash
@@ -84,7 +88,8 @@ Browsers get the login form and a signed session cookie. WebDAV clients get a
 `401` Basic challenge and use LDAP credentials. The middleware strips any
 client-supplied user header, `Authorization`, and `X-Forwarded-*` before it
 forwards the authenticated username. Set `secure_cookies: false` only for plain
-HTTP development.
+HTTP development. The admin user API rewrites `ldap.allowed_users` atomically
+and applies the change live unless `manage_ldap_allowlist: false` is set.
 
 `--trusted-auth-proxy` remains available for deployments where another proxy
 already authenticated the user. Do not combine the two header-trust paths; the
@@ -100,7 +105,8 @@ The common `xwing serve` flags are supported:
 `--user-header`, `--trusted-auth-proxy`, `--ldap-config`,
 `--auth-idle-timeout`, `--audit-db`, `--log-file`. With `--ldap-config`, the
 LDAP session idle timeout comes from `proxy.idle_timeout` unless
-`--auth-idle-timeout` overrides it.
+`--auth-idle-timeout` overrides it. `XWING_LDAP_CONFIG` is the environment
+fallback for `--ldap-config`.
 
 `xwing audit` and `xwing audit purge` read and purge the same SQLite schema as
 Python X-wing.
@@ -145,12 +151,12 @@ are substantially faster.
 - A single process cannot serve millions of authenticated users by itself. The
   measured numbers are an origin node, not a capacity promise. Scale with a
   load balancer, read replicas, and a CDN; see [`docs/operations.md`](docs/operations.md).
-- LDAP authentication is embedded, but LDAP referrals are rejected rather than
-  followed. Keep `follow_referrals: false` or use a directory view that returns
-  complete results from the configured base DN.
-- The admin users API edits `users.yaml`. It does not rewrite
-  `ldap.allowed_users`; manage directory authorization with `group_dn` or edit
-  the LDAP config directly.
+- Unknown LDAPGate YAML keys are rejected. Standalone-only fields
+  (`backend_url`, `listen_host`, `max_body_size`, and similar) are accepted and
+  ignored so an existing file can be reused.
+- When `manage_ldap_allowlist` is true, the admin user list is the source of
+  truth for `ldap.allowed_users`. With `group_dn`, the allowlist is an additional
+  restriction. Set it false to keep group-only authorization.
 - Upload sessions and the trash index are node-local. Writes need a single owner
   per storage root, or a shared session/trash store that is not part of this
   change.
@@ -160,8 +166,9 @@ are substantially faster.
   filesystem denials.
 - Generic audit captures bounded JSON/text bodies and redacts password/token
   fields. It does not capture binary request bodies.
-- Some OS failure branches are not line-covered. The measured line coverage and
-  the full behavior matrix are in [`docs/testing.md`](docs/testing.md).
+- Coverage is 90.2% lines and 72.0% branches. The remaining gaps are defensive
+  OS, socket, and cleanup branches. The full behavior matrix is in
+  [`docs/testing.md`](docs/testing.md).
 
 ## Development
 
@@ -171,8 +178,9 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
-The test suite includes unit tests for the server and the embedded auth crate,
-14 live HTTP tests, and 7 CLI process tests. It covers browser JSON/HTML, ranges
+The test suite includes 239 tests: 110 server unit tests, 67 `ldapgate` unit
+tests, 36 `ldapgate` integration tests, 8 CLI process tests, 18 live HTTP tests,
+and two browser smokes. It covers browser JSON/HTML, ranges
 and conditionals, PUT, editor, delete/restore, WebDAV, resumable binary and
 multipart uploads, permission reload, traversal rejection, admin
 users/metrics/activity/trash, audit body capture, trash restart, sendfile-backed

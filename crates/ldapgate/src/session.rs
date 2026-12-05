@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::config::ProxyConfig;
+use crate::shared::RevocationStore;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -81,8 +82,7 @@ pub struct SessionManager {
     secure_cookies: bool,
     same_site: SameSite,
     max_sessions_per_user: usize,
-    revoked: Arc<DashMap<String, u64>>,
-    revoked_users: Arc<DashMap<String, u64>>,
+    revocation: RevocationStore,
     user_sessions: Arc<DashMap<String, VecDeque<SessionRef>>>,
     csrf_used: Arc<DashMap<String, u64>>,
     refresh_after: u64,
@@ -113,8 +113,7 @@ impl SessionManager {
             secure_cookies: proxy.secure_cookies,
             same_site,
             max_sessions_per_user: proxy.max_sessions_per_user,
-            revoked: Arc::new(DashMap::new()),
-            revoked_users: Arc::new(DashMap::new()),
+            revocation: RevocationStore::new(proxy.revocation_path.clone()),
             user_sessions: Arc::new(DashMap::new()),
             csrf_used: Arc::new(DashMap::new()),
             refresh_after: 30_u64.min(proxy.session_ttl / 2).max(1),
@@ -159,11 +158,7 @@ impl SessionManager {
         if claims.bind != self.binding(client_binding) {
             return Err(SessionError::WrongClient);
         }
-        if self
-            .revoked
-            .get(&claims.sid)
-            .is_some_and(|expiry| *expiry > now)
-        {
+        if self.revocation.contains(&claims.sid, now) {
             return Err(SessionError::Revoked);
         }
         Ok(claims)
@@ -183,24 +178,16 @@ impl SessionManager {
     }
 
     pub fn revoke(&self, session_id: &str) {
-        let now = now();
-        if self.revoked.len() > 10_000 {
-            self.revoked.retain(|_, expiry| *expiry > now);
-        }
-        self.revoked
-            .insert(session_id.to_string(), now.saturating_add(self.ttl));
+        self.revocation
+            .revoke(session_id, now().saturating_add(self.ttl));
     }
 
     /// Revoke the session in a cookie without requiring a valid client binding.
     /// Used on logout and before issuing a replacement cookie at login.
     pub fn revoke_token(&self, token: &str) {
         if let Ok(claims) = self.open(token) {
-            let now = now();
-            if self.revoked.len() > 10_000 {
-                self.revoked.retain(|_, expiry| *expiry > now);
-            }
-            self.revoked
-                .insert(claims.sid, now.saturating_add(self.ttl));
+            self.revocation
+                .revoke(&claims.sid, now().saturating_add(self.ttl));
         }
     }
 
@@ -210,18 +197,15 @@ impl SessionManager {
     pub fn revoke_user(&self, username: &str) -> usize {
         let now = now();
         let username = username.to_ascii_lowercase();
-        if self.revoked_users.len() > 10_000 {
-            self.revoked_users.retain(|_, expiry| *expiry > now);
-        }
-        self.revoked_users
-            .insert(username.clone(), now.saturating_add(self.ttl));
+        self.revocation
+            .revoke_user(&username, now.saturating_add(self.ttl));
         let Some((_, sessions)) = self.user_sessions.remove(&username) else {
             return 0;
         };
         let mut revoked = 0;
         for session in sessions {
-            if session.exp > now && !self.revoked.contains_key(&session.sid) {
-                self.revoked.insert(session.sid, session.exp);
+            if session.exp > now && !self.revocation.contains(&session.sid, now) {
+                self.revocation.revoke(&session.sid, session.exp);
                 revoked += 1;
             }
         }
@@ -229,12 +213,16 @@ impl SessionManager {
     }
 
     pub fn clear_user_revocation(&self, username: &str) {
-        self.revoked_users.remove(&username.to_ascii_lowercase());
+        self.revocation.remove_user(username);
     }
 
     pub fn cookie_header(&self, token: &str, claims: &Claims) -> String {
         let max_age = claims.exp.saturating_sub(now());
-        let secure = if self.secure_cookies { "; Secure" } else { "" };
+        let secure = if self.secure_cookies {
+            "; Secure; Partitioned"
+        } else {
+            ""
+        };
         format!(
             "{}={token}; Path=/; HttpOnly; SameSite={}; Max-Age={max_age}{secure}",
             self.cookie_name,
@@ -243,7 +231,11 @@ impl SessionManager {
     }
 
     pub fn clear_cookie(&self) -> String {
-        let secure = if self.secure_cookies { "; Secure" } else { "" };
+        let secure = if self.secure_cookies {
+            "; Secure; Partitioned"
+        } else {
+            ""
+        };
         format!(
             "{}=; Path=/; HttpOnly; SameSite={}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{secure}",
             self.cookie_name,
@@ -384,11 +376,13 @@ impl SessionManager {
             sid: claims.sid.clone(),
             exp: claims.exp,
         });
-        group_sessions_capped(
-            Some(&self.revoked),
-            &mut sessions,
-            self.max_sessions_per_user,
-        );
+        if self.max_sessions_per_user > 0 && sessions.len() > self.max_sessions_per_user {
+            while sessions.len() > self.max_sessions_per_user {
+                if let Some(oldest) = sessions.pop_front() {
+                    self.revocation.revoke(&oldest.sid, oldest.exp.max(now));
+                }
+            }
+        }
     }
 
     fn cap_csrf_tracking(&self, now: u64) {
@@ -443,26 +437,7 @@ impl SessionManager {
     }
 
     fn user_is_revoked(&self, username: &str, now: u64) -> bool {
-        self.revoked_users
-            .get(&username.to_ascii_lowercase())
-            .is_some_and(|expiry| *expiry > now)
-    }
-}
-
-fn group_sessions_capped(
-    revoked: Option<&DashMap<String, u64>>,
-    sessions: &mut VecDeque<SessionRef>,
-    max_sessions_per_user: usize,
-) {
-    if max_sessions_per_user == 0 {
-        return;
-    }
-    while sessions.len() > max_sessions_per_user {
-        if let Some(oldest) = sessions.pop_front()
-            && let Some(revoked) = revoked
-        {
-            revoked.insert(oldest.sid, oldest.exp);
-        }
+        self.revocation.contains_user(username, now)
     }
 }
 
@@ -585,6 +560,7 @@ secure_cookies: false
         assert!(cookie.starts_with("__Host-ldapgate_session="));
         assert!(cookie.contains("HttpOnly"));
         assert!(cookie.contains("Secure"));
+        assert!(cookie.contains("Partitioned"));
         assert!(cookie.contains("SameSite=Lax"));
         assert!(manager.clear_cookie().contains("Max-Age=0"));
     }
@@ -650,6 +626,166 @@ secure_cookies: false
         );
         assert_eq!(parse_cookie(&headers, "ldapgate_session"), Some("token"));
         assert_eq!(parse_cookie(&headers, "missing"), None);
+    }
+
+    #[test]
+    fn shared_revocation_crosses_session_managers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("revoked.json");
+        let mut config = proxy();
+        config.revocation_path = Some(path);
+        let first = SessionManager::new(&config).unwrap();
+        let second = SessionManager::new(&config).unwrap();
+        let grant = first.issue("alice", "").unwrap();
+        second.verify(&grant.token, "").unwrap();
+        first.revoke(&grant.claims.sid);
+        assert!(matches!(
+            second.verify(&grant.token, ""),
+            Err(SessionError::Revoked)
+        ));
+
+        let grant = first.issue("alice", "").unwrap();
+        second.verify(&grant.token, "").unwrap();
+        assert_eq!(first.revoke_user("alice"), 1);
+        assert!(matches!(
+            second.verify(&grant.token, ""),
+            Err(SessionError::Revoked)
+        ));
+        first.clear_user_revocation("alice");
+        let grant = first.issue("alice", "").unwrap();
+        second.verify(&grant.token, "").unwrap();
+    }
+
+    #[test]
+    fn weak_secrets_and_empty_usernames_are_rejected() {
+        let mut config = proxy();
+        config.secret_key = "short".to_string();
+        assert!(SessionManager::new(&config).is_err());
+        let manager = SessionManager::new(&proxy()).unwrap();
+        assert!(matches!(manager.issue("", ""), Err(SessionError::Username)));
+    }
+
+    #[test]
+    fn refresh_updates_seen_and_strict_cookies_are_supported() {
+        let mut config = proxy();
+        config.cookie_samesite = "strict".to_string();
+        let manager = SessionManager::new(&config).unwrap();
+        let grant = manager.issue("alice", "").unwrap();
+        let mut claims = grant.claims.clone();
+        claims.seen = now().saturating_sub(31);
+        assert!(manager.needs_refresh(&claims));
+        let refreshed = manager.refresh(&claims);
+        assert!(refreshed.claims.seen >= claims.seen);
+        let cookie = manager.cookie_header(&refreshed.token, &refreshed.claims);
+        assert!(cookie.contains("SameSite=Strict"));
+    }
+
+    #[test]
+    fn malformed_claim_shapes_are_rejected() {
+        let manager = SessionManager::new(&proxy()).unwrap();
+        let grant = manager.issue("alice", "").unwrap();
+        let mut claims = grant.claims.clone();
+        claims.v = 2;
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+        let mut claims = grant.claims.clone();
+        claims.sub.clear();
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+        let mut claims = grant.claims.clone();
+        claims.sid.clear();
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+        let mut claims = grant.claims.clone();
+        claims.iat = 10;
+        claims.exp = 5;
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+        let mut claims = grant.claims.clone();
+        claims.seen = now() + 400;
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+    }
+
+    #[test]
+    fn revoking_an_unknown_user_is_a_no_op() {
+        let manager = SessionManager::new(&proxy()).unwrap();
+        assert_eq!(manager.revoke_user("missing"), 0);
+        manager.clear_user_revocation("missing");
+    }
+
+    #[test]
+    fn csrf_wrong_purpose_and_unbound_sessions_are_rejected() {
+        let manager = SessionManager::new(&proxy()).unwrap();
+        let payload = serde_json::json!({
+            "p": "not-csrf",
+            "exp": now() + 60,
+            "nonce": "n",
+            "bind": manager.binding(""),
+        });
+        let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
+        let token = format!(
+            "{encoded}.{}",
+            URL_SAFE_NO_PAD.encode(manager.sign_bytes(encoded.as_bytes()))
+        );
+        assert!(matches!(
+            manager.verify_csrf(&token, ""),
+            Err(SessionError::BadCsrf)
+        ));
+
+        let mut config = proxy();
+        config.bind_client = false;
+        let manager = SessionManager::new(&config).unwrap();
+        let grant = manager.issue("alice", "anything").unwrap();
+        manager.verify(&grant.token, "different").unwrap();
+        let now = now();
+        manager.cap_user_sessions(now);
+        manager.cap_csrf_tracking(now);
+    }
+
+    #[test]
+    fn tracking_maps_are_capped() {
+        let manager = SessionManager::new(&proxy()).unwrap();
+        let now = now();
+        for index in 0..10_001 {
+            manager.user_sessions.insert(
+                format!("user{index}"),
+                VecDeque::from([SessionRef {
+                    sid: format!("sid{index}"),
+                    exp: now + 60,
+                }]),
+            );
+            manager.csrf_used.insert(format!("nonce{index}"), now + 60);
+        }
+        manager.cap_user_sessions(now);
+        manager.cap_csrf_tracking(now);
+        assert!(manager.user_sessions.len() <= 5_000);
+        assert!(manager.csrf_used.len() <= 5_000);
+
+        manager.user_sessions.clear();
+        manager.csrf_used.clear();
+        for index in 0..10_001 {
+            manager.user_sessions.insert(
+                format!("expired{index}"),
+                VecDeque::from([SessionRef {
+                    sid: format!("sid{index}"),
+                    exp: now.saturating_sub(1),
+                }]),
+            );
+            manager
+                .csrf_used
+                .insert(format!("expired{index}"), now.saturating_sub(1));
+        }
+        manager.cap_user_sessions(now);
+        manager.cap_csrf_tracking(now);
+        assert!(manager.user_sessions.is_empty());
+        assert!(manager.csrf_used.is_empty());
+    }
+
+    #[test]
+    fn multiple_cookie_headers_are_searched() {
+        let mut headers = http::HeaderMap::new();
+        headers.append(http::header::COOKIE, "a=1".parse().unwrap());
+        headers.append(
+            http::header::COOKIE,
+            "ldapgate_session=token; b=2".parse().unwrap(),
+        );
+        assert_eq!(parse_cookie(&headers, "ldapgate_session"), Some("token"));
     }
 
     #[test]

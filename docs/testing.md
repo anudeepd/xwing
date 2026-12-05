@@ -11,13 +11,14 @@ matches its source. The behavior matrix is the stronger gate.
 
 Current suite:
 
-- 75 server unit tests
-- 33 `ldapgate` unit tests
-- 7 `ldapgate` middleware integration tests
-- 5 LDAP directory tests against a real embedded LDAP server
-- 7 CLI process tests
-- 14 live HTTP tests
+- 110 server unit tests (107 library, 3 binary)
+- 67 `ldapgate` unit tests
+- 22 `ldapgate` middleware integration tests
+- 14 LDAP directory tests against a real embedded LDAP server
+- 8 CLI process tests
+- 18 live HTTP tests
 - 1 browser smoke with optional upload
+- 1 login-template browser smoke (password reveal, error focus)
 
 All tests pass on macOS in the current run. Run the same commands in the Linux VM before release.
 
@@ -52,31 +53,36 @@ All tests pass on macOS in the current run. Run the same commands in the Linux V
 | Path traversal, `.env`, OS metadata, hidden internals | `security_boundaries_and_require_auth`, `paths` tests |
 | CLI help, version, audit read, audit purge, flags, invalid config | `tests/cli.rs` |
 | Browser listing, editor, admin, upload | `scripts/ui-smoke.mjs` |
+| Login template password reveal, error focus, visibility | `scripts/ui-login-smoke.mjs` |
 
 ## Coverage
 
 Run:
 
 ```bash
-MIN_LINES=80 ./scripts/coverage.sh
+MIN_LINES=90 MIN_BRANCHES=70 ./scripts/coverage.sh
+RUSTC_BOOTSTRAP=1 cargo llvm-cov --workspace --all-targets --branch
 ```
 
 Measured on the current tree:
 
 | Metric | Coverage |
 | --- | ---: |
-| Lines | 83.7% |
-| Regions | 83.0% |
-| Functions | 78.4% |
+| Lines | 90.2% |
+| Regions | 89.4% |
+| Functions | 85.1% |
+| Branches | 72.0% |
 
 The CI matrix enforces an 80% line floor. The remaining lines are concentrated
 in error-only branches: OS errno mapping, permission fallbacks, cleanup paths,
 CLI process plumbing, and defensive sendfile state errors. They are not
 untested features. They are untriggered failure modes.
 
-A literal 100% line gate would require broad fault injection for syscall
-failures and would still vary by operating system. I did not fake that number
-with exclusions.
+The current tree is at 90.2% lines and 72.0% branches, not the requested 100%.
+The remaining gaps require deterministic fault injection for syscall failures,
+socket failures during `sendfile`, and compiler-generated branch sites. I did
+not hide them with coverage exclusions. The behavior matrix above is the
+primary gate for supported behavior.
 
 ## Commands
 
@@ -88,6 +94,8 @@ cargo test --workspace --release
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \
   node scripts/ui-smoke.mjs
+PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
+  node scripts/ui-login-smoke.mjs
 ```
 
 The Linux VM run uses the same commands with the source tree copied to

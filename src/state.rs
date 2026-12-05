@@ -47,7 +47,29 @@ impl AppState {
         let auth = match settings.embedded_ldap.clone() {
             Some(mut config) => {
                 config.proxy.idle_timeout = settings.auth_idle_timeout;
-                Some(ldapgate::AuthState::from_config(config)?)
+                let environment = crate::templates::environment();
+                let renderer: ldapgate::LoginRenderer = Arc::new(move |context| {
+                    crate::templates::render_login(
+                        &environment,
+                        context.app_name,
+                        context.action,
+                        context.redirect,
+                        context.error,
+                        context.csrf,
+                        context.nonce,
+                    )
+                    .unwrap_or_else(|_| {
+                        ldapgate::login_page(
+                            context.app_name,
+                            context.action,
+                            context.csrf,
+                            context.redirect,
+                            context.error,
+                            context.nonce,
+                        )
+                    })
+                });
+                Some(ldapgate::AuthState::from_config(config)?.with_login_renderer(renderer))
             }
             None => None,
         };

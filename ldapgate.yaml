@@ -21,3 +21,8 @@ proxy:
     secure_cookies: true
     # The TLS-terminating proxy. Needed for X-Forwarded-Proto and client IPs.
     trusted_proxies: ["127.0.0.1/32"]
+  # The admin user list becomes ldap.allowed_users. Set false for group-only.
+  manage_ldap_allowlist: true
+  # Optional shared state for multiple processes.
+  # revocation_path: /var/lib/xwing/revoked.json
+  # rate_limit_state_path: /var/lib/xwing/rate.json

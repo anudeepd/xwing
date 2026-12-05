@@ -28,6 +28,16 @@ fn config(extra_proxy: &str) -> Config {
     } else {
         "secure_cookies: false"
     };
+    let session_ttl = if extra_proxy.contains("session_ttl") {
+        ""
+    } else {
+        "session_ttl: 3600"
+    };
+    let idle_timeout = if extra_proxy.contains("idle_timeout") {
+        ""
+    } else {
+        "idle_timeout: 300"
+    };
     serde_yaml::from_str(&format!(
         r#"
 ldap:
@@ -38,14 +48,16 @@ ldap:
   block_plaintext_ldap: false
 proxy:
   secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
-  session_ttl: 3600
-  idle_timeout: 300
+  {session_ttl}
+  {idle_timeout}
   app_name: Test Gate
   user_header: X-Forwarded-User
   {secure}
   {extra_proxy}
 "#,
-        secure = secure
+        secure = secure,
+        session_ttl = session_ttl,
+        idle_timeout = idle_timeout
     ))
     .unwrap()
 }
@@ -59,6 +71,10 @@ async fn app(extra_proxy: &str) -> Router {
 
 async fn app_with_directory(extra_proxy: &str, directory: Arc<dyn Directory>) -> Router {
     let state = AuthState::new(config(extra_proxy), directory).unwrap();
+    app_with_state(state).await
+}
+
+async fn app_with_state(state: AuthState) -> Router {
     Router::new()
         .route("/", get(whoami))
         .route("/public", get(public_headers))
@@ -502,6 +518,414 @@ async fn secure_cookies_require_https_from_a_trusted_proxy() {
     let (status, headers, _) = read_response(response).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get(header::SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn shared_revocation_crosses_app_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let revoked = dir.path().join("revoked.json");
+    let extra = format!("revocation_path: {:?}", revoked);
+    let first = app(&extra).await;
+    let second = app(&extra).await;
+    let response = login(&first, "alice", "secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let cookie = cookie_from(response.headers());
+
+    let response = second
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut logout = form_request("/_auth/logout", "");
+    logout
+        .headers_mut()
+        .insert(header::COOKIE, cookie.parse().unwrap());
+    let response = second.oneshot(logout).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+
+    let response = first
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, &cookie)
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn shared_rate_limit_crosses_app_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let rate = dir.path().join("rate.json");
+    let extra = format!(
+        "rate_limit_max_failures: 2\n  rate_limit_window_seconds: 60\n  rate_limit_lockout_seconds: 60\n  rate_limit_state_path: {rate:?}"
+    );
+    let first = app(&extra).await;
+    let second = app(&extra).await;
+    for _ in 0..2 {
+        let response = login(&first, "alice", "wrong").await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let response = login(&second, "alice", "secret").await;
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Too many attempts"));
+}
+
+#[tokio::test]
+async fn login_rejects_bad_content_length_media_type_and_empty_fields() {
+    let app = app("").await;
+    let response = app
+        .clone()
+        .oneshot(form_request("/_auth/login", "").tap(|request| {
+            request.headers_mut().insert(
+                header::CONTENT_LENGTH,
+                header::HeaderValue::from_static("999999"),
+            );
+        }))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let mut request = form_request("/_auth/login", "{}");
+    request.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    let csrf = start_login(&app).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("username", "")
+        .append_pair("password", "")
+        .append_pair("csrf_token", &csrf)
+        .finish();
+    let response = app
+        .oneshot(form_request("/_auth/login", &form))
+        .await
+        .unwrap();
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Enter a username and password"));
+}
+
+trait Tap: Sized {
+    fn tap(mut self, f: impl FnOnce(&mut Self)) -> Self {
+        f(&mut self);
+        self
+    }
+}
+impl Tap for http::Request<Body> {}
+
+#[tokio::test]
+async fn logout_requires_a_safe_origin() {
+    let app = app("").await;
+    let response = app
+        .clone()
+        .oneshot(with_peer(
+            request("POST", "/_auth/logout")
+                .header(header::COOKIE, "ldapgate_session=x")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn unmailable_directories_return_service_errors() {
+    let directory = Arc::new(StaticDirectory::new().unavailable());
+    let app = app_with_directory("", directory).await;
+    let response = login(&app, "alice", "secret").await;
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(html.contains("Authentication service is unavailable"));
+
+    let credentials = STANDARD.encode("alice:secret");
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+struct BrokenDirectory;
+#[async_trait]
+impl Directory for BrokenDirectory {
+    async fn authenticate(
+        &self,
+        _username: &str,
+        _password: &str,
+    ) -> Result<ldapgate::AuthenticatedUser, DirectoryError> {
+        Err(DirectoryError::Configuration("bad config".to_string()))
+    }
+}
+
+#[tokio::test]
+async fn configuration_errors_return_a_server_error() {
+    let app = app_with_directory("", Arc::new(BrokenDirectory)).await;
+    let response = login(&app, "alice", "secret").await;
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(html.contains("misconfigured"));
+}
+
+#[tokio::test]
+async fn a_custom_login_renderer_replaces_the_page() {
+    let directory = Arc::new(StaticDirectory::new().with_user("alice", "secret"));
+    let state = AuthState::new(config(""), directory)
+        .unwrap()
+        .with_login_renderer(Arc::new(|context| format!("custom:{}", context.nonce)));
+    let app = app_with_state(state).await;
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/_auth/login").body(Body::empty()).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.starts_with("custom:"));
+}
+
+#[tokio::test]
+async fn login_get_redirects_with_a_valid_session_and_refreshes_it() {
+    let app = app("session_ttl: 2\n  idle_timeout: 0").await;
+    let response = login(&app, "alice", "secret").await;
+    let cookie = cookie_from(response.headers());
+    let response = app
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/_auth/login")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get(header::SET_COOKIE).is_some());
+}
+
+#[tokio::test]
+async fn basic_auth_rejects_malformed_credentials_without_directory_calls() {
+    let directory = Arc::new(CountingDirectory {
+        inner: StaticDirectory::new().with_user("alice", "secret"),
+        calls: AtomicUsize::new(0),
+    });
+    let app = app_with_directory("", directory.clone()).await;
+    for value in ["Basic !!!", "Basic bm9jb2xvbg==", "Basic YWxpY2U6"] {
+        let response = app
+            .clone()
+            .oneshot(with_peer(
+                request("GET", "/")
+                    .header(header::AUTHORIZATION, value)
+                    .body(Body::empty())
+                    .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(directory.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn login_method_and_trusted_host_are_checked() {
+    let app = app("trusted_hosts: [\"other.example\"]").await;
+    let csrf = start_login(&app).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("username", "alice")
+        .append_pair("password", "secret")
+        .append_pair("csrf_token", &csrf)
+        .finish();
+    let response = app
+        .clone()
+        .oneshot(form_request("/_auth/login", &form))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = app
+        .oneshot(with_peer(
+            request("PUT", "/_auth/login").body(Body::empty()).unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_issued_returns_a_server_error() {
+    let username = "a".repeat(129);
+    let directory = Arc::new(StaticDirectory::new().with_user(&username, "secret"));
+    let app = app_with_directory("", directory).await;
+    let response = login(&app, &username, "secret").await;
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(html.contains("misconfigured"));
+}
+
+#[tokio::test]
+async fn relogin_revokes_the_old_cookie_and_alias_csrf_works() {
+    let app = app("").await;
+    let first = login(&app, "alice", "secret").await;
+    let old = cookie_from(first.headers());
+    let csrf = start_login(&app).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("username", "alice")
+        .append_pair("password", "secret")
+        .append_pair("csrf", &csrf)
+        .append_pair("redirect", "/sub?a=1")
+        .finish();
+    let mut relogin = form_request("/_auth/login", &form);
+    relogin
+        .headers_mut()
+        .insert(header::COOKIE, old.parse().unwrap());
+    let response = app.clone().oneshot(relogin).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let new = cookie_from(response.headers());
+    assert_ne!(old, new);
+    let response = app
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, &old)
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let response = app
+        .oneshot(with_peer(
+            request("HEAD", "/_auth/login").body(Body::empty()).unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn basic_configuration_errors_and_lockouts_are_handled() {
+    let broken = app_with_directory("", Arc::new(BrokenDirectory)).await;
+    let credentials = STANDARD.encode("alice:secret");
+    let response = broken
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    let locked = app("rate_limit_max_failures: 1\n  rate_limit_window_seconds: 60\n  rate_limit_lockout_seconds: 60").await;
+    let wrong = STANDARD.encode("alice:wrong");
+    let response = locked
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::AUTHORIZATION, format!("Basic {wrong}"))
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = locked
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn oversized_login_body_without_content_length_is_rejected() {
+    let app = app("").await;
+    let csrf = start_login(&app).await;
+    let body = format!(
+        "csrf_token={csrf}&username={}&password=x",
+        "a".repeat(70_000)
+    );
+    let response = app
+        .oneshot(form_request("/_auth/login", &body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn login_redirect_keeps_the_query_and_trusted_host_is_injected() {
+    let app = app("trusted_hosts: [\"testserver\"]").await;
+    let response = app
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/missing?x=1")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(
+        response
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("%3Fx%3D1")
+    );
+
+    let response = login(&app, "alice", "secret").await;
+    let cookie = cookie_from(response.headers());
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    let (_, _, body_text) = read_response(response).await;
+    assert!(body_text.ends_with(":testserver:false"));
 }
 
 #[tokio::test]

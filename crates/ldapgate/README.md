@@ -47,8 +47,11 @@ async fn handler(Extension(user): Extension<AuthUser>) -> String {
 - `LdapDirectory`: `ldap3` bind/search, allowlist and group checks, bounded
   service-connection pool, TLS and STARTTLS, and a 500 ms timing floor.
 - `SessionManager`: HMAC-signed stateless cookies, idle and absolute expiry,
-  one-time CSRF tokens, logout and per-user revocation, and per-user session
-  caps.
+  one-time CSRF tokens, logout and per-user revocation, shared revocation files,
+  and per-user session caps.
+- `RateLimiter`: in-memory or file-backed login and Basic-auth failure state.
+- `LoginRenderer`: replace the built-in login page with the host application's
+  template.
 - `StaticDirectory`: an in-memory directory for tests and local development.
 - `login_page`: the self-contained login form, with a CSP nonce.
 
@@ -87,8 +90,11 @@ chasing is intentionally rejected.
   `X-Forwarded-Proto: https` from a trusted proxy for every path, including
   static files and health probes. Set `secure_cookies: false` for plain HTTP
   development.
-- Session revocation is per-process. A multi-node deployment needs sticky
-  sessions or a shared revocation layer.
+- Set `revocation_path` and `rate_limit_state_path` to share logout revocation
+  and rate limits across processes.
+- The default `axum` feature provides the middleware. Use
+  `--no-default-features` for the framework-neutral config, directory, session,
+  shared-state, and login-rendering core.
 - LDAP config changes require a restart. `users.yaml` hot reload belongs to the
   host application.
 
