@@ -166,7 +166,7 @@ are substantially faster.
   filesystem denials.
 - Generic audit captures bounded JSON/text bodies and redacts password/token
   fields. It does not capture binary request bodies.
-- Coverage is 90.5% lines and 72.4% branches. The remaining gaps are defensive
+- Coverage is 91.0% lines and 72.9% branches. The remaining gaps are defensive
   OS, socket, and cleanup branches. The full behavior matrix is in
   [`docs/testing.md`](docs/testing.md).
 
@@ -178,7 +178,7 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
-The test suite includes 247 tests: 118 server unit tests, 67 `ldapgate` unit
+The test suite includes 256 tests: 127 server unit tests, 67 `ldapgate` unit
 tests, 36 `ldapgate` integration tests, 8 CLI process tests, 18 live HTTP tests,
 and three browser smokes. The full-stack smoke logs in through LDAP, changes the
 admin allowlist, checks the live login policy, and signs out. It covers browser JSON/HTML, ranges

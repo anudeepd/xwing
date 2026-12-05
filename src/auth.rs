@@ -384,6 +384,49 @@ mod tests {
     }
 
     #[test]
+    fn embedded_empty_and_anonymous_users_are_anonymous_without_auth_requirement() {
+        let settings = settings();
+        for username in ["", "anonymous"] {
+            let user = ldapgate::AuthUser {
+                username: username.to_string(),
+                display_name: None,
+                groups: Vec::new(),
+                method: ldapgate::AuthMethod::Session,
+            };
+            let identity = identity(&HeaderMap::new(), &settings, None, Some(&user)).unwrap();
+            assert_eq!(identity.user, "anonymous");
+        }
+    }
+
+    #[test]
+    fn invalid_and_empty_headers_are_anonymous_when_auth_is_optional() {
+        let settings = settings();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-user",
+            HeaderValue::from_bytes(b"bad\xff").unwrap(),
+        );
+        let resolved = identity(
+            &headers,
+            &settings,
+            Some(SocketAddr::from(([127, 0, 0, 1], 1))),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resolved.user, "anonymous");
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-user", HeaderValue::from_static(""));
+        let resolved = identity(
+            &headers,
+            &settings,
+            Some(SocketAddr::from(([127, 0, 0, 1], 1))),
+            None,
+        )
+        .unwrap();
+        assert_eq!(resolved.user, "anonymous");
+    }
+
+    #[test]
     fn ldap_config_without_the_middleware_fails_closed() {
         let mut settings = settings();
         settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));

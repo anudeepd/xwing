@@ -282,6 +282,25 @@ mod tests {
         );
     }
 
+    struct FailingSerialize;
+
+    impl serde::Serialize for FailingSerialize {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(serde::ser::Error::custom("nope"))
+        }
+    }
+
+    #[test]
+    fn bootstrap_serialization_errors_are_internal_errors() {
+        assert_eq!(
+            script_json(&FailingSerialize).unwrap_err().status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
     #[test]
     fn assets_and_filters_are_available() {
         let env = environment();

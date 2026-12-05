@@ -37,12 +37,16 @@ pub fn prepare(state: &AppState, entries: &Mapping) -> AppResult<Option<Prepared
     if !enabled(state) {
         return Ok(None);
     }
-    let Some(path) = state.settings.ldap_config.clone() else {
-        return Ok(None);
-    };
-    let Some(config) = state.settings.embedded_ldap.as_ref() else {
-        return Ok(None);
-    };
+    let path = state
+        .settings
+        .ldap_config
+        .clone()
+        .expect("enabled LDAP config");
+    let config = state
+        .settings
+        .embedded_ldap
+        .as_ref()
+        .expect("enabled LDAP config");
     let original = std::fs::read(&path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             AppError::not_found("LDAP config not found")
@@ -118,12 +122,7 @@ pub fn prepare(state: &AppState, entries: &Mapping) -> AppResult<Option<Prepared
                 .collect(),
         ),
     );
-    let text = serde_yaml::to_string(&document).map_err(|err| {
-        AppError::message(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Could not serialize LDAP config: {err}"),
-        )
-    })?;
+    let text = serde_yaml::to_string(&document).expect("LDAP config serializes");
     ldapgate::Config::from_yaml(&text).map_err(|err| {
         AppError::message(
             StatusCode::BAD_REQUEST,
@@ -302,6 +301,75 @@ proxy:
         let result = commit(&state, &users_path, "users:\n  alice: r\n", Some(&prepared));
         assert!(result.is_err());
         assert_eq!(std::fs::read(&users_path).unwrap(), original_users);
+    }
+
+    #[tokio::test]
+    async fn prepare_reports_a_directory_instead_of_a_file() {
+        let (_dir, state) = state_with_ldap(&valid_config(), &["admin"]);
+        let path = state.settings.ldap_config.clone().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(prepare(&state, &entries(&["alice"])).is_err());
+    }
+
+    #[tokio::test]
+    async fn prepare_rejects_a_non_mapping_ldap_section() {
+        let (_dir, state) = state_with_ldap(&valid_config(), &["admin"]);
+        let path = state.settings.ldap_config.clone().unwrap();
+        std::fs::write(&path, "ldap: []\nproxy: {}\n").unwrap();
+        assert_eq!(
+            prepare(&state, &entries(&["alice"])).unwrap_err().status,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[tokio::test]
+    async fn commit_rolls_back_when_users_permissions_cannot_reload() {
+        let (_dir, state) = state_with_ldap(&valid_config(), &["admin"]);
+        let prepared = prepare(&state, &entries(&["alice"])).unwrap().unwrap();
+        let users_path = state.settings.users_config.clone().unwrap();
+        let original = std::fs::read(&users_path).unwrap();
+        let result = commit(&state, &users_path, "users: [", Some(&prepared));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&users_path).unwrap(), original);
+    }
+
+    struct FailingDirectory;
+
+    #[async_trait::async_trait]
+    impl ldapgate::Directory for FailingDirectory {
+        async fn authenticate(
+            &self,
+            _username: &str,
+            _password: &str,
+        ) -> Result<ldapgate::AuthenticatedUser, ldapgate::DirectoryError> {
+            Err(ldapgate::DirectoryError::InvalidCredentials)
+        }
+
+        fn replace_allowed_users(&self, _users: &[String]) -> Result<(), ldapgate::DirectoryError> {
+            Err(ldapgate::DirectoryError::Configuration(
+                "cannot apply".to_string(),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn commit_rolls_back_when_the_live_allowlist_cannot_apply() {
+        let (_dir, mut state) = state_with_ldap(&valid_config(), &["admin"]);
+        let auth = ldapgate::AuthState::new(
+            state.settings.embedded_ldap.clone().unwrap(),
+            std::sync::Arc::new(FailingDirectory),
+        )
+        .unwrap();
+        std::sync::Arc::get_mut(&mut state.inner).unwrap().auth = Some(auth);
+        let prepared = prepare(&state, &entries(&["alice"])).unwrap().unwrap();
+        let users_path = state.settings.users_config.clone().unwrap();
+        let original_users = std::fs::read(&users_path).unwrap();
+        let original_ldap = std::fs::read(&prepared.path).unwrap();
+        let result = commit(&state, &users_path, "users:\n  alice: r\n", Some(&prepared));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&users_path).unwrap(), original_users);
+        assert_eq!(std::fs::read(&prepared.path).unwrap(), original_ldap);
     }
 
     #[tokio::test]

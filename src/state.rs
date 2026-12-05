@@ -58,16 +58,7 @@ impl AppState {
                         context.csrf,
                         context.nonce,
                     )
-                    .unwrap_or_else(|_| {
-                        ldapgate::login_page(
-                            context.app_name,
-                            context.action,
-                            context.csrf,
-                            context.redirect,
-                            context.error,
-                            context.nonce,
-                        )
-                    })
+                    .unwrap_or_else(|_| fallback_login(context))
                 });
                 Some(ldapgate::AuthState::from_config(config)?.with_login_renderer(renderer))
             }
@@ -118,5 +109,49 @@ impl AppState {
             message.to_string()
         };
         crate::templates::render_error(&self.templates, title, &message, error.technical.as_ref())
+    }
+}
+
+fn fallback_login(context: &ldapgate::LoginRender<'_>) -> String {
+    ldapgate::login_page(
+        context.app_name,
+        context.action,
+        context.csrf,
+        context.redirect,
+        context.error,
+        context.nonce,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    #[test]
+    fn fallback_login_page_is_rendered() {
+        let page = fallback_login(&ldapgate::LoginRender {
+            app_name: "X-wing",
+            action: "/_auth/login",
+            csrf: "csrf",
+            redirect: "/",
+            error: Some("bad"),
+            nonce: "nonce",
+        });
+        assert!(page.contains("Sign in"));
+        assert!(page.contains("csrf"));
+    }
+
+    #[tokio::test]
+    async fn render_error_uses_generic_copy_for_non_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        let error = crate::error::AppError::message(StatusCode::OK, "detail");
+        let page = state.render_error_page(StatusCode::OK, &error).unwrap();
+        assert!(page.contains("X-wing"));
     }
 }
