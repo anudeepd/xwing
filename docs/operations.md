@@ -48,6 +48,13 @@ LDAPGate strips any client-supplied user header, `Authorization`, and
 `X-Forwarded-*` headers before it injects the authenticated username. That is
 why the Rust trust check is direct-peer only.
 
+Standalone mode is a data-path proxy, not middleware. It streams every upload
+and download through the LDAPGate Python process. Its defaults cap request and
+response bodies at 10 MiB. Set `proxy.max_body_size` to at least the upload
+window plus multipart overhead, and `proxy.max_response_size` to at least the
+largest file. The example config raises both. If large-file throughput matters,
+measure the proxy hop before production.
+
 `--ldap-config` is accepted only to read `proxy.idle_timeout` for the frontend
 session timer. It does not embed LDAPGate; the standalone proxy is required.
 Startup fails if `--ldap-config` is passed without at least one

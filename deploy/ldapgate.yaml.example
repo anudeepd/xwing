@@ -19,6 +19,11 @@ proxy:
   session_ttl: 3600
   idle_timeout: 900
   user_header: X-Forwarded-User
+  # LDAPGate proxies the whole request and response in standalone mode.
+  # These defaults are 10 MiB and will break 512 MiB downloads and 16 MiB
+  # upload windows. Raise both to at least the largest file and chunk.
+  max_body_size: 33554432
+  max_response_size: 12000000000
   login_path: /_auth/login
   logout_path: /_auth/logout
   app_name: X-wing
