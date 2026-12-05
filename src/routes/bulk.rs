@@ -180,3 +180,348 @@ fn resolve_bulk_paths(
     }
     Ok(paths)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Extension;
+    use axum::http::HeaderMap;
+    use serde_json::Value;
+    use tempfile::TempDir;
+
+    use crate::auth::Identity;
+    use crate::config::{Settings, UserPerms};
+
+    struct Fixture {
+        _dir: TempDir,
+        root: std::path::PathBuf,
+        state: AppState,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("file.txt"), b"hello").unwrap();
+        let mut settings = Settings::new(root.clone());
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        Fixture {
+            _dir: dir,
+            root,
+            state,
+        }
+    }
+
+    fn meta(user: &str, read: bool, delete: bool) -> RequestMeta {
+        RequestMeta::new(
+            Identity {
+                user: user.to_string(),
+                authenticated: user != "anonymous",
+                trusted_header: false,
+                perms: UserPerms {
+                    read,
+                    write: true,
+                    delete,
+                },
+            },
+            None,
+            None,
+            "test-request".to_string(),
+        )
+    }
+
+    fn reader() -> RequestMeta {
+        meta("alice", true, true)
+    }
+
+    fn json_body(value: Value) -> Body {
+        Body::from(value.to_string())
+    }
+
+    async fn call_zip(
+        state: &AppState,
+        meta: RequestMeta,
+        body: Body,
+    ) -> Result<Response, AppError> {
+        zip(
+            State(state.clone()),
+            Extension(meta),
+            HeaderMap::new(),
+            body,
+        )
+        .await
+    }
+
+    async fn call_delete(
+        state: &AppState,
+        meta: RequestMeta,
+        body: Body,
+    ) -> Result<Response, AppError> {
+        delete(State(state.clone()), Extension(meta), body).await
+    }
+
+    fn assert_status<T: std::fmt::Debug>(result: Result<T, AppError>, status: StatusCode) {
+        let error = result.unwrap_err();
+        assert_eq!(error.status, status, "{error:?}");
+    }
+
+    fn reject(state: &AppState, value: Value, status: StatusCode) {
+        let text = value.to_string();
+        let error = resolve_bulk_paths(state, Some(value), false).unwrap_err();
+        assert_eq!(error.status, status, "{text}: {error:?}");
+    }
+
+    #[tokio::test]
+    async fn zip_rejects_bad_requests_before_and_after_parsing() {
+        let fx = fixture();
+        let state = &fx.state;
+
+        assert_status(
+            call_zip(
+                state,
+                meta("alice", false, false),
+                json_body(json!({"paths": ["/file.txt"]})),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+        );
+        assert_status(
+            call_zip(state, reader(), Body::from("{")).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(state, reader(), Body::empty()).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(state, reader(), Body::from(vec![b' '; 1024 * 1024 + 1])).await,
+            StatusCode::PAYLOAD_TOO_LARGE,
+        );
+        let broken = Body::from_stream(futures_util::stream::iter(vec![Err::<
+            bytes::Bytes,
+            std::io::Error,
+        >(
+            std::io::Error::other("broken"),
+        )]));
+        assert_status(
+            call_zip(state, reader(), broken).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(state, reader(), json_body(json!({}))).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(
+                state,
+                reader(),
+                json_body(json!({"paths": ["/file.txt"], "base": 7})),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(
+                state,
+                reader(),
+                json_body(json!({"paths": ["/file.txt"], "base": "%FF"})),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_zip(
+                state,
+                reader(),
+                json_body(json!({"paths": ["/file.txt"], "base": "/../outside"})),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+        );
+        assert_status(
+            call_zip(
+                state,
+                reader(),
+                json_body(json!({"paths": ["/file.txt"], "base": "/file.txt"})),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        );
+    }
+
+    #[tokio::test]
+    async fn zip_accepts_valid_selection_and_reports_shutdown() {
+        let fx = fixture();
+        let state = &fx.state;
+        let response = call_zip(
+            state,
+            reader(),
+            json_body(json!({"paths": ["/file.txt", "/file.txt", "/.DS_Store"]})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get("content-type").unwrap(),
+            "application/zip"
+        );
+        drop(response);
+
+        let response = call_zip(
+            state,
+            reader(),
+            json_body(json!({"paths": ["/file.txt"], "base": "/"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        drop(response);
+
+        state.zip_slots.close();
+        assert_status(
+            call_zip(state, reader(), json_body(json!({"paths": ["/file.txt"]}))).await,
+            StatusCode::SERVICE_UNAVAILABLE,
+        );
+    }
+
+    #[test]
+    fn resolve_bulk_paths_enforces_every_guard() {
+        let fx = fixture();
+        let state = &fx.state;
+
+        reject(state, json!("not-a-list"), StatusCode::BAD_REQUEST);
+        reject(state, json!([]), StatusCode::BAD_REQUEST);
+        reject(
+            state,
+            Value::Array(vec![Value::String("/file.txt".to_string()); 501]),
+            StatusCode::BAD_REQUEST,
+        );
+        reject(state, json!([1]), StatusCode::BAD_REQUEST);
+        reject(state, json!(["/"]), StatusCode::FORBIDDEN);
+        reject(state, json!(["/.xwing-uploads"]), StatusCode::NOT_FOUND);
+        reject(
+            state,
+            json!(["/.xwing-uploads/file"]),
+            StatusCode::NOT_FOUND,
+        );
+        reject(
+            state,
+            json!(["/nested/.xwing-uploads/file"]),
+            StatusCode::BAD_REQUEST,
+        );
+        reject(state, json!(["/.env"]), StatusCode::FORBIDDEN);
+        reject(state, json!(["/config/.env.local"]), StatusCode::FORBIDDEN);
+        reject(state, json!(["/.DS_Store"]), StatusCode::BAD_REQUEST);
+        reject(state, json!(["/._resource"]), StatusCode::BAD_REQUEST);
+        reject(state, json!(["/%FF"]), StatusCode::BAD_REQUEST);
+        reject(state, json!(["/../outside"]), StatusCode::FORBIDDEN);
+
+        let paths = resolve_bulk_paths(
+            state,
+            Some(json!(["/file.txt", "/file.txt", "/.DS_Store"])),
+            false,
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].rel, "/file.txt");
+    }
+
+    #[tokio::test]
+    async fn delete_and_restore_cover_success_and_failure() {
+        let fx = fixture();
+        let state = &fx.state;
+
+        assert_status(
+            call_delete(
+                state,
+                meta("alice", true, false),
+                json_body(json!({"paths": ["/file.txt"]})),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+        );
+        assert_status(
+            call_delete(state, reader(), Body::from("{")).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_delete(state, reader(), Body::from("[]")).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_delete(state, reader(), json_body(json!({"paths": []}))).await,
+            StatusCode::BAD_REQUEST,
+        );
+        assert_status(
+            call_delete(
+                state,
+                reader(),
+                json_body(json!({"paths": ["/missing.txt"]})),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        );
+
+        let response = call_delete(
+            state,
+            meta("alice", true, true),
+            json_body(json!({"paths": ["/file.txt"]})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = json_body_value(response).await;
+        assert_eq!(value["count"], 1);
+        let transaction_id = value["transaction_id"].as_str().unwrap().to_string();
+        assert!(!fx.root.join("file.txt").exists());
+
+        let response = restore(
+            State(state.clone()),
+            Extension(meta("bob", true, true)),
+            Path(transaction_id.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(response.status, StatusCode::FORBIDDEN);
+
+        assert_status(
+            restore(
+                State(state.clone()),
+                Extension(meta("alice", false, false)),
+                Path(transaction_id.clone()),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+        );
+
+        let response = restore(
+            State(state.clone()),
+            Extension(meta("alice", true, true)),
+            Path(transaction_id),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = json_body_value(response).await;
+        assert_eq!(value["restored"], 1);
+        assert!(fx.root.join("file.txt").exists());
+
+        assert_status(
+            restore(
+                State(state.clone()),
+                Extension(meta("alice", true, true)),
+                Path("missing".to_string()),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        );
+    }
+
+    async fn json_body_value(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+}

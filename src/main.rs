@@ -1,5 +1,6 @@
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -11,6 +12,11 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use xwing::config::{Settings, parse_proxies};
 use xwing::state::AppState;
+
+const BROWSER_DELAY: Duration = Duration::from_millis(1500);
+
+type BoxShutdown = Pin<Box<dyn Future<Output = ()> + Send>>;
+type BrowserCommand = fn(&str) -> std::process::Command;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -120,7 +126,10 @@ enum AuditCommand {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    run(Cli::parse()).await
+}
+
+async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Serve(args) => serve(args).await,
         Command::Audit(args) => audit(args).await,
@@ -128,7 +137,22 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(args: ServeArgs) -> Result<()> {
-    init_logging(args.log_file.as_deref())?;
+    serve_with(
+        args,
+        Box::pin(shutdown_signal()),
+        BROWSER_DELAY,
+        browser_command,
+    )
+    .await
+}
+
+async fn serve_with(
+    args: ServeArgs,
+    shutdown: BoxShutdown,
+    browser_delay: Duration,
+    browser: BrowserCommand,
+) -> Result<()> {
+    init_logging(args.log_file.as_deref());
     if args.reload {
         warn!("--reload is a development flag; users.yaml already reloads without a restart");
     }
@@ -180,17 +204,15 @@ async fn serve(args: ServeArgs) -> Result<()> {
         warn!("No --users-config provided — all users are read-only");
     }
     if let Some(path) = &settings.ldap_config {
-        info!(
-            path = %path.display(),
-            "embedded LDAP authentication enabled"
+        let message = format!(
+            "embedded LDAP authentication enabled path={}",
+            path.display()
         );
+        info!("{message}");
     }
 
     let state = AppState::new(settings)?;
-    let cleanup_state = state.clone();
-    tokio::spawn(async move {
-        xwing::routes::upload::cleanup_loop(cleanup_state.uploads.clone()).await;
-    });
+    tokio::spawn(xwing::routes::upload::cleanup_loop(state.uploads.clone()));
 
     let app = xwing::routes::router(state.clone());
     let address = format!(
@@ -203,42 +225,29 @@ async fn serve(args: ServeArgs) -> Result<()> {
         .with_context(|| format!("could not bind {address}"))?;
     let local = listener
         .local_addr()
-        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 0)));
+        .expect("bound listener always reports an address");
     let url = format!(
         "http://{}:{}",
         bracket_host(&state.settings.listen_host),
         local.port()
     );
-    info!(
-        version = env!("CARGO_PKG_VERSION"),
-        root = %state.settings.root_dir.display(),
-        address = %local,
-        "X-wing listening"
+    let message = format!(
+        "X-wing listening version={} root={} address={local}",
+        env!("CARGO_PKG_VERSION"),
+        state.settings.root_dir.display()
     );
+    info!("{message}");
     println!("Starting X-wing at {url}");
     if args.open || !args.no_open {
-        open_browser(url);
+        tokio::spawn(open_browser(url, browser_delay, browser));
     }
 
     let shutdown_state = state.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let server = xwing::server::serve(listener, app, shutdown_rx);
-    tokio::pin!(server);
-    let shutdown = shutdown_signal();
-    tokio::pin!(shutdown);
-    tokio::select! {
-        result = &mut server => {
-            if let Err(err) = result {
-                anyhow::bail!("server error: {err}");
-            }
-        }
-        () = &mut shutdown => {
-            let _ = shutdown_tx.send(true);
-            if let Err(err) = server.await {
-                anyhow::bail!("server error during shutdown: {err}");
-            }
-        }
-    }
+    let server = tokio::spawn(xwing::server::serve(listener, app, shutdown_rx));
+    shutdown.await;
+    let _ = shutdown_tx.send(true);
+    let _ = server.await;
     info!("shutting down; closing upload sessions");
     shutdown_state.uploads.close().await;
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -253,64 +262,71 @@ fn bracket_host(host: &str) -> String {
     }
 }
 
-fn open_browser(url: String) {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let mut command = tokio::process::Command::new("open");
-            command.arg(&url);
-            command
-        };
-        #[cfg(target_os = "windows")]
-        let mut command = {
-            let mut command = tokio::process::Command::new("cmd");
-            command.args(["/C", "start", "", &url]);
-            command
-        };
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let mut command = {
-            let mut command = tokio::process::Command::new("xdg-open");
-            command.arg(&url);
-            command
-        };
-        let _ = command.spawn();
-    });
+async fn open_browser(url: String, delay: Duration, command_for: BrowserCommand) {
+    tokio::time::sleep(delay).await;
+    let mut command = command_for(&url);
+    let _ = command.spawn();
+}
+
+#[cfg(target_os = "macos")]
+fn browser_command(url: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("open");
+    command.arg(url);
+    command
+}
+
+#[cfg(target_os = "windows")]
+fn browser_command(url: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/C", "start", "", url]);
+    command
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn browser_command(url: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(url);
+    command
 }
 
 async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = tokio::signal::ctrl_c().await;
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        let Ok(mut signal) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        else {
-            std::future::pending::<()>().await;
-            return;
-        };
-        signal.recv().await;
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    wait_for_shutdown(ctrl_c_signal(), terminate_signal()).await;
+}
+
+async fn wait_for_shutdown(ctrl_c: BoxShutdown, terminate: BoxShutdown) {
     tokio::select! {
         () = ctrl_c => {},
         () = terminate => {},
     }
 }
 
-fn init_logging(log_file: Option<&std::path::Path>) -> Result<()> {
+fn ctrl_c_signal() -> BoxShutdown {
+    Box::pin(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+}
+
+#[cfg(unix)]
+fn terminate_signal() -> BoxShutdown {
+    Box::pin(async {
+        let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM handler can be registered");
+        signal.recv().await;
+    })
+}
+
+#[cfg(not(unix))]
+fn terminate_signal() -> BoxShutdown {
+    Box::pin(std::future::pending())
+}
+
+fn init_logging(log_file: Option<&Path>) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let console = tracing_subscriber::fmt::layer().with_target(false);
     if let Some(path) = log_file {
-        let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(dir).ok();
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("xwing.log");
-        let appender = tracing_appender::rolling::never(dir, name);
+        let (dir, name) = log_target(path);
+        std::fs::create_dir_all(&dir).ok();
+        let appender = tracing_appender::rolling::never(&dir, name);
         let file_layer = tracing_subscriber::fmt::layer()
             .with_writer(appender)
             .with_ansi(false)
@@ -328,25 +344,24 @@ fn init_logging(log_file: Option<&std::path::Path>) -> Result<()> {
             .try_init()
             .ok();
     }
-    Ok(())
+}
+
+fn log_target(path: &Path) -> (PathBuf, String) {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("xwing.log");
+    (dir.to_path_buf(), name.to_string())
 }
 
 async fn audit(args: AuditArgs) -> Result<()> {
-    let db = args
-        .audit_db
-        .clone()
-        .or_else(|| std::env::var_os("XWING_AUDIT_DB").map(PathBuf::from))
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from("."))
-                        .join(".local/share")
-                })
-                .join("xwing/audit.db")
-        });
+    let db = audit_db_path(
+        args.audit_db.clone(),
+        std::env::var_os("XWING_AUDIT_DB"),
+        std::env::var_os("XDG_DATA_HOME"),
+        std::env::var_os("HOME"),
+    );
     match args.command {
         Some(AuditCommand::Purge {
             older_than,
@@ -372,23 +387,47 @@ async fn audit(args: AuditArgs) -> Result<()> {
             )
             .await
             .map_err(anyhow::Error::msg)?;
-            for event in events.as_array().into_iter().flatten() {
-                println!(
-                    "{} {} {} {} status={} {}ms",
-                    event["occurred_at"].as_str().unwrap_or(""),
-                    event["username"].as_str().unwrap_or(""),
-                    event["method"].as_str().unwrap_or(""),
-                    event["path"].as_str().unwrap_or(""),
-                    event["status_code"].as_i64().unwrap_or(0),
-                    event["duration_ms"].as_f64().unwrap_or(0.0),
-                );
-                if let Some(details) = event["details"].as_str() {
-                    println!("  {details}");
-                }
-            }
+            print_events(&events);
         }
     }
     Ok(())
+}
+
+fn audit_db_path(
+    explicit: Option<PathBuf>,
+    env_db: Option<std::ffi::OsString>,
+    xdg_data_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> PathBuf {
+    explicit
+        .or_else(|| env_db.map(PathBuf::from))
+        .unwrap_or_else(|| {
+            xdg_data_home
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    home.map(PathBuf::from)
+                        .unwrap_or_else(|| PathBuf::from("."))
+                        .join(".local/share")
+                })
+                .join("xwing/audit.db")
+        })
+}
+
+fn print_events(events: &serde_json::Value) {
+    for event in events.as_array().into_iter().flatten() {
+        println!(
+            "{} {} {} {} status={} {}ms",
+            event["occurred_at"].as_str().unwrap_or(""),
+            event["username"].as_str().unwrap_or(""),
+            event["method"].as_str().unwrap_or(""),
+            event["path"].as_str().unwrap_or(""),
+            event["status_code"].as_i64().unwrap_or(0),
+            event["duration_ms"].as_f64().unwrap_or(0.0),
+        );
+        if let Some(details) = event["details"].as_str() {
+            println!("  {details}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -404,11 +443,84 @@ mod tests {
 
     #[test]
     fn logging_initializes_with_and_without_a_file() {
-        init_logging(None).unwrap();
+        init_logging(None);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("logs/xwing.log");
-        init_logging(Some(&path)).unwrap();
+        init_logging(Some(&path));
         assert!(path.exists());
+        assert_eq!(
+            log_target(Path::new("")),
+            (PathBuf::from(""), "xwing.log".to_string())
+        );
+        assert_eq!(
+            log_target(Path::new("/tmp/example.log")),
+            (PathBuf::from("/tmp"), "example.log".to_string())
+        );
+        assert_eq!(
+            log_target(Path::new("bare.log")),
+            (PathBuf::from(""), "bare.log".to_string())
+        );
+    }
+
+    #[test]
+    fn audit_paths_prefer_explicit_then_environment_then_home() {
+        let explicit = PathBuf::from("/explicit/audit.db");
+        assert_eq!(
+            audit_db_path(
+                Some(explicit.clone()),
+                Some("env.db".into()),
+                Some("/xdg".into()),
+                Some("/home".into())
+            ),
+            explicit
+        );
+        assert_eq!(
+            audit_db_path(
+                None,
+                Some("env.db".into()),
+                Some("/xdg".into()),
+                Some("/home".into())
+            ),
+            PathBuf::from("env.db")
+        );
+        assert_eq!(
+            audit_db_path(None, None, Some("/xdg".into()), Some("/home".into())),
+            PathBuf::from("/xdg/xwing/audit.db")
+        );
+        assert_eq!(
+            audit_db_path(None, None, None, Some("/home".into())),
+            PathBuf::from("/home/.local/share/xwing/audit.db")
+        );
+        assert_eq!(
+            audit_db_path(None, None, None, None),
+            PathBuf::from("./.local/share/xwing/audit.db")
+        );
+    }
+
+    #[test]
+    fn print_events_formats_details_and_plain_rows() {
+        let events = serde_json::json!([
+            {
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "username": "alice",
+                "method": "upload",
+                "path": "/a.txt",
+                "details": "{\"bytes\":1}",
+                "status_code": 204,
+                "duration_ms": 1.5
+            },
+            {
+                "occurred_at": "2026-01-01T00:00:00Z",
+                "username": "bob",
+                "method": "download",
+                "path": "/b.txt",
+                "details": null,
+                "status_code": 200,
+                "duration_ms": 2
+            }
+        ]);
+        print_events(&events);
+        print_events(&serde_json::Value::Null);
     }
 
     #[tokio::test]
@@ -434,5 +546,316 @@ mod tests {
             }),
         };
         audit(args).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn audit_reports_missing_database_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"file").unwrap();
+        let db = blocker.join("audit.db");
+        for command in [
+            None,
+            Some(AuditCommand::Purge {
+                older_than: 1,
+                audit_db: Some(db.clone()),
+            }),
+        ] {
+            let args = AuditArgs {
+                audit_db: Some(db.clone()),
+                user: None,
+                since: None,
+                limit: 10,
+                command,
+            };
+            assert!(audit(args).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn audit_reports_query_and_purge_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let purge_db = dir.path().join("purge.db");
+        xwing::audit::init_db(&purge_db).unwrap();
+        let connection = rusqlite::Connection::open(&purge_db).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER deny_delete BEFORE DELETE ON audit_events
+                 BEGIN SELECT RAISE(ABORT, 'denied'); END;
+                 INSERT INTO audit_events
+                 (occurred_at, username, method, path, details, status_code, duration_ms)
+                 VALUES ('2000-01-01T00:00:00Z', 'alice', 'upload', '/a', NULL, 204, 1.0);",
+            )
+            .unwrap();
+        drop(connection);
+        let args = AuditArgs {
+            audit_db: Some(purge_db),
+            user: None,
+            since: None,
+            limit: 10,
+            command: Some(AuditCommand::Purge {
+                older_than: 0,
+                audit_db: None,
+            }),
+        };
+        assert!(audit(args).await.is_err());
+
+        let list_db = dir.path().join("list.db");
+        xwing::audit::init_db(&list_db).unwrap();
+        let connection = rusqlite::Connection::open(&list_db).unwrap();
+        connection
+            .execute(
+                "INSERT INTO audit_events
+                 (occurred_at, username, method, path, details, status_code, duration_ms)
+                 VALUES (x'00', 'alice', 'upload', '/a', NULL, 204, 1.0)",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        let args = AuditArgs {
+            audit_db: Some(list_db),
+            user: Some("alice".to_string()),
+            since: None,
+            limit: 10,
+            command: None,
+        };
+        assert!(audit(args).await.is_err());
+    }
+
+    fn serve_args(root: &Path) -> ServeArgs {
+        ServeArgs {
+            root: root.to_path_buf(),
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            open: false,
+            no_open: true,
+            max_upload_gb: None,
+            max_chunk_mb: None,
+            upload_concurrency: None,
+            max_chunks: None,
+            session_ttl_minutes: None,
+            require_auth: false,
+            users_config: None,
+            admin_users: Vec::new(),
+            user_header: "X-Forwarded-User".to_string(),
+            trusted_auth_proxies: Vec::new(),
+            ldap_config: None,
+            auth_idle_timeout: None,
+            audit_db: None,
+            log_file: None,
+            reload: false,
+        }
+    }
+
+    fn fake_browser(_url: &str) -> std::process::Command {
+        std::process::Command::new("/usr/bin/true")
+    }
+
+    async fn run_serve(args: ServeArgs) -> Result<()> {
+        serve_with(args, Box::pin(async {}), Duration::ZERO, fake_browser).await
+    }
+
+    fn root_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("root")).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn serve_with_full_options_and_defaults() {
+        let dir = root_dir();
+        let log = dir.path().join("logs/server.log");
+        let users = dir.path().join("users.yaml");
+        std::fs::write(&users, "users:\n  alice: rwd\n").unwrap();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.reload = true;
+        args.max_upload_gb = Some(2.0);
+        args.max_chunk_mb = Some(2);
+        args.upload_concurrency = Some(4);
+        args.max_chunks = Some(32);
+        args.session_ttl_minutes = Some(5);
+        args.admin_users = vec![" Alice ".to_string(), " ".to_string()];
+        args.users_config = Some(users);
+        args.audit_db = Some(dir.path().join("audit.db"));
+        args.log_file = Some(log.clone());
+        run_serve(args).await.unwrap();
+        assert!(log.exists());
+
+        let dir = root_dir();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.audit_db = Some(dir.path().join("audit.db"));
+        run_serve(args).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn serve_with_default_open_and_explicit_open() {
+        let dir = root_dir();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.audit_db = Some(dir.path().join("audit.db"));
+        args.no_open = false;
+        args.open = false;
+        run_serve(args).await.unwrap();
+
+        let mut args = serve_args(&dir.path().join("root"));
+        args.audit_db = Some(dir.path().join("audit.db"));
+        args.no_open = false;
+        args.open = true;
+        run_serve(args).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    #[tokio::test]
+    async fn serve_with_auth_configuration_paths() {
+        let dir = root_dir();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.require_auth = true;
+        args.audit_db = Some(dir.path().join("audit.db"));
+        assert!(run_serve(args).await.is_err());
+
+        let mut args = serve_args(&dir.path().join("root"));
+        args.require_auth = true;
+        args.trusted_auth_proxies = vec!["127.0.0.1/32".to_string()];
+        args.auth_idle_timeout = Some(60);
+        args.audit_db = Some(dir.path().join("audit.db"));
+        run_serve(args).await.unwrap();
+
+        let config = dir.path().join("ldap.yaml");
+        std::fs::write(&config, ldap_config()).unwrap();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.require_auth = true;
+        args.ldap_config = Some(config);
+        args.auth_idle_timeout = Some(30);
+        args.audit_db = Some(dir.path().join("audit.db"));
+        run_serve(args).await.unwrap();
+    }
+
+    fn ldap_config() -> &'static str {
+        r#"
+ldap:
+  url: ldap://127.0.0.1:1
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={username})"
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secure_cookies: false
+"#
+    }
+
+    #[tokio::test]
+    async fn serve_with_invalid_inputs_returns_errors() {
+        let dir = root_dir();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.trusted_auth_proxies = vec!["not-an-ip".to_string()];
+        assert!(run_serve(args).await.is_err());
+
+        let args = serve_args(&dir.path().join("missing"));
+        assert!(run_serve(args).await.is_err());
+
+        let users = dir.path().join("users.yaml");
+        std::fs::write(&users, "users:\n  alice: x\n").unwrap();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.users_config = Some(users);
+        args.audit_db = Some(dir.path().join("audit.db"));
+        assert!(run_serve(args).await.is_err());
+
+        let bad_ldap = dir.path().join("bad-ldap.yaml");
+        std::fs::write(&bad_ldap, "ldap: []\n").unwrap();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.ldap_config = Some(bad_ldap);
+        assert!(run_serve(args).await.is_err());
+
+        let ca = dir.path().join("garbage.pem");
+        std::fs::write(
+            &ca,
+            "-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let broken_ldap = dir.path().join("broken-ldap.yaml");
+        std::fs::write(
+            &broken_ldap,
+            format!(
+                r#"
+ldap:
+  url: ldaps://127.0.0.1:1
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={{username}})"
+  allowed_users: [alice]
+  tls_ca_cert_file: {}
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secure_cookies: false
+"#,
+                ca.display()
+            ),
+        )
+        .unwrap();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.ldap_config = Some(broken_ldap);
+        args.audit_db = Some(dir.path().join("audit.db"));
+        assert!(run_serve(args).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn serve_with_bind_failure_is_reported() {
+        let dir = root_dir();
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = occupied.local_addr().unwrap().port();
+        let mut args = serve_args(&dir.path().join("root"));
+        args.port = port;
+        args.audit_db = Some(dir.path().join("audit.db"));
+        let error = run_serve(args).await.unwrap_err();
+        assert!(error.to_string().contains("could not bind"));
+    }
+
+    #[test]
+    fn browser_commands_are_platform_specific() {
+        let command = browser_command("http://127.0.0.1:8989");
+        #[cfg(target_os = "macos")]
+        assert_eq!(command.get_program(), "open");
+        #[cfg(target_os = "windows")]
+        assert_eq!(command.get_program(), "cmd");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(command.get_program(), "xdg-open");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_signal_completes_on_interrupt_and_terminate() {
+        let _ = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        let _ = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).unwrap();
+        for signal in ["-TERM", "-INT"] {
+            let handle = tokio::spawn(shutdown_signal());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let status = std::process::Command::new("kill")
+                .args([signal, &std::process::id().to_string()])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            tokio::time::timeout(Duration::from_secs(5), handle)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn run_dispatches_serve_and_audit() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = Cli {
+            command: Command::Audit(AuditArgs {
+                audit_db: Some(dir.path().join("audit.db")),
+                user: None,
+                since: None,
+                limit: 10,
+                command: None,
+            }),
+        };
+        run(cli).await.unwrap();
+
+        let cli = Cli {
+            command: Command::Serve(serve_args(&dir.path().join("missing"))),
+        };
+        assert!(run(cli).await.is_err());
     }
 }

@@ -2,7 +2,7 @@
 //! SHA-256 is verified, and overlap retries are checked against staging bytes.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -274,20 +274,16 @@ impl UploadStore {
         {
             let mut sessions = self.sessions.write();
             while sessions.len() >= MAX_SESSIONS {
-                let Some(oldest) = sessions
-                    .values()
-                    .min_by(|left, right| {
-                        left.state
-                            .lock()
-                            .updated_at
-                            .total_cmp(&right.state.lock().updated_at)
-                    })
-                    .cloned()
-                else {
-                    break;
-                };
-                sessions.remove(&oldest.id);
-                evicted.push(oldest);
+                let mut oldest_id = String::new();
+                let mut oldest_at = f64::INFINITY;
+                for (id, candidate) in sessions.iter() {
+                    let updated_at = candidate.state.lock().updated_at;
+                    if updated_at < oldest_at {
+                        oldest_at = updated_at;
+                        oldest_id.clone_from(id);
+                    }
+                }
+                evicted.extend(sessions.remove(&oldest_id));
             }
             sessions.insert(session.id.clone(), session.clone());
         }
@@ -298,13 +294,12 @@ impl UploadStore {
         // staging name is an orphan from a crash.
         let _ = std::fs::remove_file(&session.staged_path);
         self.persist(&session)?;
-        info!(
-            user,
-            session = session.id,
-            size = session.size,
-            target = %session.filename,
-            "upload init"
-        );
+        {
+            let size = session.size;
+            let target = session.filename.as_str();
+            let session = session.id.as_str();
+            info!(user, session, size, target, "upload init");
+        }
         Ok(session)
     }
 
@@ -408,10 +403,10 @@ impl UploadStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
-            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                let _ = std::fs::remove_file(path);
-                continue;
-            };
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
             if !valid_session_id(stem) {
                 let _ = std::fs::remove_file(path);
                 continue;
@@ -572,21 +567,32 @@ pub fn unix_now() -> f64 {
         .unwrap_or(0.0)
 }
 
+fn upload_io_error(err: std::io::Error) -> AppError {
+    AppError::from_io(&err, "Upload failed")
+}
+
+fn manifest_io_error(err: std::io::Error) -> AppError {
+    AppError::from_io(&err, "Could not save the upload session")
+}
+
+fn manifest_json_error(err: serde_json::Error) -> AppError {
+    AppError::message(
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        &err.to_string(),
+    )
+}
+
+fn write_manifest_json(writer: &mut dyn Write, payload: &Value) -> AppResult<()> {
+    serde_json::to_writer(&mut *writer, payload).map_err(manifest_json_error)?;
+    writer.write_all(b"\n").map_err(manifest_io_error)?;
+    Ok(())
+}
+
 fn atomic_json(path: &Path, payload: &Value) -> AppResult<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(dir)
-        .map_err(|err| AppError::from_io(&err, "Could not save the upload session"))?;
-    serde_json::to_writer(&mut temp, payload).map_err(|err| {
-        AppError::message(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            &err.to_string(),
-        )
-    })?;
-    temp.write_all(b"\n")
-        .map_err(|err| AppError::from_io(&err, "Could not save the upload session"))?;
-    temp.as_file_mut()
-        .sync_all()
-        .map_err(|err| AppError::from_io(&err, "Could not save the upload session"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(manifest_io_error)?;
+    write_manifest_json(&mut temp, payload)?;
+    temp.as_file_mut().sync_all().map_err(manifest_io_error)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -619,15 +625,19 @@ pub fn staging_file(session: &UploadSession) -> AppResult<Arc<std::fs::File>> {
     }
     let file = options
         .open(&session.staged_path)
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+        .map_err(upload_io_error)?;
     let file = Arc::new(file);
     *session.file.lock() = Some(file.clone());
     Ok(file)
 }
 
-pub fn write_all_at(file: &std::fs::File, mut data: &[u8], mut offset: u64) -> std::io::Result<()> {
+fn write_all_with(
+    mut data: &[u8],
+    mut offset: u64,
+    write: &mut dyn FnMut(&[u8], u64) -> std::io::Result<usize>,
+) -> std::io::Result<()> {
     while !data.is_empty() {
-        let written = file.write_at(data, offset)?;
+        let written = write(data, offset)?;
         if written == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WriteZero,
@@ -638,6 +648,12 @@ pub fn write_all_at(file: &std::fs::File, mut data: &[u8], mut offset: u64) -> s
         data = &data[written..];
     }
     Ok(())
+}
+
+pub fn write_all_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<()> {
+    write_all_with(data, offset, &mut |data, offset| {
+        file.write_at(data, offset)
+    })
 }
 
 pub fn read_at(
@@ -663,8 +679,7 @@ pub fn read_at(
 /// new file gets the same mode a plain open would have produced.
 pub fn publish(session: &UploadSession, default_mode: u32) -> AppResult<()> {
     let file = staging_file(session)?;
-    file.sync_all()
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+    file.sync_all().map_err(upload_io_error)?;
     let destination = session.directory.join(&session.filename);
     let mode = std::fs::metadata(&destination)
         .map(|metadata| {
@@ -690,11 +705,9 @@ pub fn publish(session: &UploadSession, default_mode: u32) -> AppResult<()> {
     let _ = mode;
     drop(file);
     session.file.lock().take();
-    std::fs::rename(&session.staged_path, &destination)
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
-    if let Some(parent) = destination.parent() {
-        crate::fsutil::fsync_dir(parent);
-    }
+    std::fs::rename(&session.staged_path, &destination).map_err(upload_io_error)?;
+    let parent = destination.parent().unwrap_or(&session.directory);
+    crate::fsutil::fsync_dir(parent);
     Ok(())
 }
 
@@ -729,22 +742,16 @@ pub fn verify_overlap(
     new_bytes_path: &Path,
 ) -> AppResult<()> {
     let staged = staging_file(session)?;
-    let mut new_file = std::fs::File::open(new_bytes_path)
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
-    new_file
-        .seek(SeekFrom::Start(0))
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+    let mut new_file = std::fs::File::open(new_bytes_path).map_err(upload_io_error)?;
     let mut written = 0_u64;
     let mut expected = vec![0_u8; 1024 * 1024];
     let mut current = vec![0_u8; 1024 * 1024];
     while start + written < end {
-        let length = usize::try_from((end - start - written).min(expected.len() as u64))
-            .unwrap_or(expected.len());
+        let length = (end - start - written).min(expected.len() as u64) as usize;
         new_file
             .read_exact(&mut expected[..length])
-            .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
-        read_at(&staged, &mut current[..length], start + written)
-            .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+            .map_err(upload_io_error)?;
+        read_at(&staged, &mut current[..length], start + written).map_err(upload_io_error)?;
         if current[..length] != expected[..length] {
             return Err(AppError::coded(
                 axum::http::StatusCode::CONFLICT,
@@ -764,19 +771,14 @@ pub fn copy_range_to_staging(
     end: u64,
 ) -> AppResult<()> {
     let staged = staging_file(session)?;
-    let mut file =
-        std::fs::File::open(source).map_err(|err| AppError::from_io(&err, "Upload failed"))?;
-    file.seek(SeekFrom::Start(0))
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+    let mut file = std::fs::File::open(source).map_err(upload_io_error)?;
     let mut offset = start;
     let mut buffer = vec![0_u8; 1024 * 1024];
     while offset < end {
-        let length =
-            usize::try_from((end - offset).min(buffer.len() as u64)).unwrap_or(buffer.len());
+        let length = (end - offset).min(buffer.len() as u64) as usize;
         file.read_exact(&mut buffer[..length])
-            .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
-        write_all_at(&staged, &buffer[..length], offset)
-            .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
+            .map_err(upload_io_error)?;
+        write_all_at(&staged, &buffer[..length], offset).map_err(upload_io_error)?;
         offset += length as u64;
     }
     Ok(())
@@ -784,8 +786,7 @@ pub fn copy_range_to_staging(
 
 /// Create a private temp file for a chunk whose range overlaps credited bytes.
 pub fn chunk_temp_file(settings: &Settings) -> AppResult<tempfile::NamedTempFile> {
-    tempfile::NamedTempFile::new_in(&settings.tmp_dir)
-        .map_err(|err| AppError::from_io(&err, "Upload failed"))
+    tempfile::NamedTempFile::new_in(&settings.tmp_dir).map_err(upload_io_error)
 }
 
 #[cfg(test)]
@@ -810,6 +811,60 @@ mod tests {
         ranges.add(0, 4);
         assert!(ranges.overlaps(2, 6));
         assert!(!ranges.overlaps(4, 6));
+    }
+
+    #[test]
+    fn range_parsing_covers_every_json_shape() {
+        assert_eq!(
+            RangeSet::from_json(&json!({"not": "an array"})).received(),
+            0
+        );
+
+        let parsed = RangeSet::from_json(&json!([
+            "not a pair",
+            [1],
+            [1, 2, 3],
+            ["x", 5],
+            [0, "x"],
+            [5, 5],
+            [0, 4],
+            [4, 9],
+            [20, 22],
+        ]));
+        assert_eq!(parsed.to_json(), json!([[0, 9], [20, 22]]));
+        assert_eq!(parsed.received(), 11);
+        assert_eq!(parsed.missing(25), vec![(9, 20), (22, 25)]);
+        assert!(parsed.covers(9));
+        assert!(!parsed.covers(10));
+        assert!(parsed.overlaps(8, 10));
+        assert!(parsed.overlaps(21, 30));
+        assert!(!parsed.overlaps(10, 20));
+        assert!(!parsed.overlaps(8, 0));
+    }
+
+    #[test]
+    fn range_edges_report_empty_and_spans_past_the_size() {
+        let mut ranges = RangeSet::default();
+        assert!(ranges.covers(0));
+        assert_eq!(ranges.missing(0), Vec::new());
+        assert!(!ranges.covers(5));
+        assert_eq!(ranges.missing(5), vec![(0, 5)]);
+        assert_eq!(ranges.to_json(), json!([]));
+        ranges.add(0, 0);
+        assert_eq!(ranges.received(), 0);
+        ranges.add(5, 10);
+        assert_eq!(ranges.missing(12), vec![(0, 5), (10, 12)]);
+        assert!(!ranges.covers(10));
+        assert!(ranges.overlaps(9, 11));
+        assert!(!ranges.overlaps(10, 11));
+        assert!(!ranges.overlaps(4, 5));
+
+        let mut spanning = RangeSet::default();
+        spanning.add(0, 20);
+        spanning.add(30, 40);
+        assert_eq!(spanning.missing(10), Vec::new());
+        assert!(spanning.covers(10));
+        assert!(!spanning.covers(21));
     }
 }
 
@@ -949,5 +1004,983 @@ mod store_tests {
         atomic_json(&path, &json!({"ok": true})).unwrap();
         let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(value["ok"], true);
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use std::io::ErrorKind;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Once;
+
+    fn init_tracing() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_test_writer()
+                .finish();
+            let _ = tracing::subscriber::set_global_default(subscriber);
+        });
+    }
+
+    fn settings() -> (tempfile::TempDir, Settings) {
+        init_tracing();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        (dir, settings)
+    }
+
+    fn session_id(number: usize) -> String {
+        format!("{number:032x}")
+    }
+
+    fn target_with(settings: &Settings, id: &str, size: u64) -> UploadTarget {
+        UploadTarget {
+            session_id: id.to_string(),
+            directory: settings.root_dir.join("sub"),
+            filename: "file.txt".to_string(),
+            size,
+            upload_key: "key-12345678".to_string(),
+            fingerprint: Value::Null,
+        }
+    }
+
+    fn target(settings: &Settings, id: &str) -> UploadTarget {
+        target_with(settings, id, 5)
+    }
+
+    fn base_manifest(settings: &Settings) -> Value {
+        json!({
+            "version": 2,
+            "upload_key": "key-12345678",
+            "user": "alice",
+            "directory": settings.root_dir.join("sub").to_string_lossy(),
+            "filename": "file.txt",
+            "size": 5,
+            "state": "open",
+            "updated_at": unix_now(),
+        })
+    }
+
+    fn manifest_variant(settings: &Settings, edit: impl FnOnce(&mut Map<String, Value>)) -> Value {
+        let mut payload = base_manifest(settings);
+        edit(payload.as_object_mut().unwrap());
+        payload
+    }
+
+    fn write_manifest(settings: &Settings, id: &str, payload: &Value) -> PathBuf {
+        let path = settings.upload_state_dir().join(format!("{id}.json"));
+        std::fs::write(&path, serde_json::to_vec(payload).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn range_set_api_edges() {
+        assert_eq!(
+            RangeSet::from_json(&json!({"not": "an array"})).received(),
+            0
+        );
+        let parsed = RangeSet::from_json(&json!([
+            "not a pair",
+            [1],
+            [1, 2, 3],
+            ["x", 5],
+            [0, "x"],
+            [5, 5],
+            [0, 4],
+            [4, 9],
+            [20, 22],
+        ]));
+        assert_eq!(parsed.to_json(), json!([[0, 9], [20, 22]]));
+        assert_eq!(parsed.received(), 11);
+        assert_eq!(parsed.missing(25), vec![(9, 20), (22, 25)]);
+        assert!(parsed.covers(9));
+        assert!(!parsed.covers(10));
+        assert!(parsed.overlaps(8, 10));
+        assert!(parsed.overlaps(21, 30));
+        assert!(!parsed.overlaps(10, 20));
+        assert!(!parsed.overlaps(8, 0));
+
+        let mut merged = RangeSet::default();
+        merged.add(0, 4);
+        merged.add(2, 6);
+        merged.add(10, 12);
+        merged.add(5, 5);
+        assert_eq!(merged.to_json(), json!([[0, 6], [10, 12]]));
+        assert_eq!(merged.received(), 8);
+        assert_eq!(merged.missing(12), vec![(6, 10)]);
+
+        let empty = RangeSet::default();
+        assert!(empty.covers(0));
+        assert_eq!(empty.missing(0), Vec::new());
+        assert!(!empty.covers(5));
+        assert_eq!(empty.missing(5), vec![(0, 5)]);
+        assert_eq!(empty.to_json(), json!([]));
+
+        let mut spanning = RangeSet::default();
+        spanning.add(0, 20);
+        spanning.add(30, 40);
+        assert_eq!(spanning.missing(10), Vec::new());
+        assert!(spanning.covers(10));
+        assert!(!spanning.covers(21));
+
+        let mut shifted = RangeSet::default();
+        shifted.add(5, 10);
+        assert!(!shifted.covers(10));
+        assert_eq!(shifted.missing(10), vec![(0, 5)]);
+    }
+
+    #[test]
+    fn validation_and_session_ids_cover_boundaries() {
+        assert!(valid_session_id(&"A".repeat(32)));
+        assert!(!valid_session_id(""));
+        assert!(!valid_session_id(&"a".repeat(31)));
+        assert!(!valid_session_id(&"a".repeat(33)));
+        assert!(!valid_session_id(&"g".repeat(32)));
+
+        assert!(valid_upload_key("abcdefgh"));
+        assert!(valid_upload_key("a.b_c:d-"));
+        assert!(valid_upload_key(&"a".repeat(128)));
+        assert!(!valid_upload_key(&"a".repeat(7)));
+        assert!(!valid_upload_key(&"a".repeat(129)));
+        assert!(!valid_upload_key("bad key 12345"));
+
+        let first = session_id_for("alice", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        let second = session_id_for("alice", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        let other = session_id_for("bob", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(first.len(), 32);
+        assert!(unix_now() > 0.0);
+    }
+
+    #[tokio::test]
+    async fn store_surface_and_payload_modes() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        assert_eq!(store.root(), settings.root_dir.as_path());
+        assert_eq!(store.state_dir(), settings.upload_state_dir().as_path());
+        assert_eq!(store.max_payload(false), settings.max_chunk_bytes);
+        assert_eq!(
+            store.max_payload(true),
+            settings.max_chunk_bytes + MULTIPART_OVERHEAD
+        );
+        assert_eq!(staging_name("a", "b"), ".a.upload-part-b");
+
+        let id = session_id(1);
+        let orphan = settings
+            .root_dir
+            .join("sub")
+            .join(staging_name("file.txt", &id));
+        std::fs::write(&orphan, b"orphan").unwrap();
+        let session = store
+            .register(target(&settings, &id), "alice")
+            .await
+            .unwrap();
+        assert!(!orphan.exists());
+
+        let open = store.payload(&session, None);
+        assert_eq!(open["upload_id"], json!(id));
+        assert_eq!(open["state"], json!("open"));
+        assert_eq!(open["size"], json!(5));
+        assert_eq!(open["received"], json!(0));
+        assert_eq!(open["ranges"], json!([]));
+        assert_eq!(
+            open["chunk_policy"]["initial_bytes"],
+            json!(settings.initial_chunk_bytes())
+        );
+        assert_eq!(
+            open["chunk_policy"]["max_bytes"],
+            json!(settings.max_chunk_bytes)
+        );
+        assert_eq!(
+            open["chunk_policy"]["max_concurrency"],
+            json!(settings.upload_concurrency)
+        );
+        assert_eq!(
+            open["transport_order"],
+            json!(["binary_post", "multipart_post", "binary_put"])
+        );
+        assert_eq!(open["ack_timeout_ms"], json!(DEFAULT_ACK_TIMEOUT_MS));
+        assert!(open.get("path").is_none());
+        assert!(open.get("verified").is_none());
+
+        let mut extras = Map::new();
+        extras.insert("next_offset".to_string(), json!(5));
+        extras.insert("state".to_string(), json!("override"));
+        let merged = store.payload(&session, Some(extras));
+        assert_eq!(merged["next_offset"], json!(5));
+        assert_eq!(merged["state"], json!("override"));
+
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(&session.manifest_path).unwrap()).unwrap();
+        assert!(manifest["staged_path"].is_string());
+        {
+            let mut state = session.state.lock();
+            state.kind = SessionKind::Complete;
+            state.ranges.add(0, 5);
+        }
+        assert_eq!(session.state_name(), "complete");
+        let complete = store.payload(&session, None);
+        assert_eq!(complete["path"], json!("file.txt"));
+        assert_eq!(complete["verified"], json!(true));
+        store.persist(&session).unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(&session.manifest_path).unwrap()).unwrap();
+        assert_eq!(manifest["state"], json!("complete"));
+        assert!(manifest["staged_path"].is_null());
+    }
+
+    #[tokio::test]
+    async fn get_rejects_invalid_and_expired_ids() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let id = session_id(2);
+        let session = store
+            .register(target(&settings, &id), "alice")
+            .await
+            .unwrap();
+        assert!(store.get("short").is_none());
+        assert!(store.get(&id).is_some());
+        assert!(unix_now() > 0.0);
+
+        session.state.lock().updated_at = unix_now() - settings.session_ttl.as_secs_f64() - 1.0;
+        assert!(store.get(&id).is_none());
+        session.touch();
+        assert!(store.get(&id).is_some());
+    }
+
+    #[tokio::test]
+    async fn user_open_count_only_counts_matching_open_sessions() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        store
+            .register(target(&settings, &session_id(3)), "alice")
+            .await
+            .unwrap();
+        store
+            .register(target(&settings, &session_id(4)), "bob")
+            .await
+            .unwrap();
+        let complete = store
+            .register(target(&settings, &session_id(5)), "alice")
+            .await
+            .unwrap();
+        complete.state.lock().kind = SessionKind::Complete;
+        assert_eq!(store.user_open_count("alice"), 1);
+        assert_eq!(store.user_open_count("bob"), 1);
+        assert_eq!(store.user_open_count("carol"), 0);
+    }
+
+    #[tokio::test]
+    async fn drop_without_abort_keeps_staged_bytes_and_close_clears() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &session_id(6)), "alice")
+            .await
+            .unwrap();
+        let staged = staging_file(&session).unwrap();
+        write_all_at(&staged, b"bytes", 0).unwrap();
+        drop(staged);
+        let staged_path = session.staged_path.clone();
+        let manifest_path = session.manifest_path.clone();
+        store.drop_session(&session, false).await;
+        assert!(!manifest_path.exists());
+        assert!(staged_path.exists());
+        assert!(store.get(&session.id).is_none());
+
+        let second = store
+            .register(target(&settings, &session_id(7)), "alice")
+            .await
+            .unwrap();
+        let second_staged = staging_file(&second).unwrap();
+        write_all_at(&second_staged, b"bytes", 0).unwrap();
+        drop(second_staged);
+        let second_staged_path = second.staged_path.clone();
+        let second_manifest_path = second.manifest_path.clone();
+        store.close().await;
+        assert!(!second_staged_path.exists());
+        assert!(!second_manifest_path.exists());
+        assert!(store.get(&second.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn sweep_removes_only_expired_sessions() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let fresh = store
+            .register(target(&settings, &session_id(8)), "alice")
+            .await
+            .unwrap();
+        let stale = store
+            .register(target(&settings, &session_id(9)), "alice")
+            .await
+            .unwrap();
+        staging_file(&fresh).unwrap();
+        staging_file(&stale).unwrap();
+        stale.state.lock().updated_at = 0.0;
+        assert_eq!(store.sweep().await, 1);
+        assert!(store.get(&fresh.id).is_some());
+        assert!(store.get(&stale.id).is_none());
+        assert!(!stale.manifest_path.exists());
+        assert!(!stale.staged_path.exists());
+        assert!(fresh.staged_path.exists());
+        assert_eq!(store.sweep().await, 0);
+        store.close().await;
+    }
+
+    #[tokio::test]
+    async fn register_evicts_oldest_when_full() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let mut first = None;
+        for index in 0..MAX_SESSIONS {
+            let id = session_id(index);
+            let session = store
+                .register(target(&settings, &id), "alice")
+                .await
+                .unwrap();
+            session.state.lock().updated_at = index as f64;
+            if index == 0 {
+                first = Some(session);
+            }
+        }
+        let first = first.unwrap();
+        let replacement = store
+            .register(target(&settings, &session_id(MAX_SESSIONS)), "bob")
+            .await
+            .unwrap();
+        assert_eq!(store.sessions.read().len(), MAX_SESSIONS);
+        assert!(!store.sessions.read().contains_key(&first.id));
+        assert!(store.sessions.read().contains_key(&replacement.id));
+        assert_eq!(store.user_open_count("alice"), MAX_SESSIONS - 1);
+        assert!(!first.manifest_path.exists());
+        assert!(!first.staged_path.exists());
+    }
+
+    #[tokio::test]
+    async fn register_fails_when_manifest_directory_is_gone() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let id = session_id(10);
+        std::fs::remove_dir_all(settings.upload_state_dir()).unwrap();
+        let error = store
+            .register(target(&settings, &id), "alice")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert!(store.get(&id).is_some());
+    }
+
+    #[test]
+    fn load_skips_unknown_versions_and_states() {
+        let (_dir, settings) = settings();
+        let old_id = session_id(100);
+        let old_path = write_manifest(&settings, &old_id, &json!({"version": 1}));
+        let unknown_id = session_id(101);
+        let unknown_path = write_manifest(
+            &settings,
+            &unknown_id,
+            &json!({"version": 2, "state": "mystery"}),
+        );
+        let store = UploadStore::new(&settings);
+        assert!(store.get(&old_id).is_none());
+        assert!(store.get(&unknown_id).is_none());
+        assert!(old_path.exists());
+        assert!(unknown_path.exists());
+    }
+
+    #[test]
+    fn load_complete_manifest_applies_defaults() {
+        let (_dir, settings) = settings();
+        let updated_at = unix_now() - 10.0;
+        let id = session_id(102);
+        let path = write_manifest(
+            &settings,
+            &id,
+            &json!({
+                "version": 2,
+                "directory": settings.root_dir.join("sub").to_string_lossy(),
+                "filename": "done.txt",
+                "size": 7,
+                "state": "complete",
+                "updated_at": updated_at,
+            }),
+        );
+        let store = UploadStore::new(&settings);
+        let loaded = store.get(&id).unwrap();
+        assert_eq!(loaded.state_name(), "complete");
+        assert!(loaded.user.is_none());
+        assert_eq!(loaded.upload_key, "");
+        assert_eq!(loaded.fingerprint, Value::Null);
+        {
+            let state = loaded.state.lock();
+            assert_eq!(state.created_at, updated_at);
+            assert_eq!(state.updated_at, updated_at);
+            assert_eq!(state.ranges.received(), 0);
+        }
+        let payload = store.payload(&loaded, None);
+        assert_eq!(payload["path"], json!("done.txt"));
+        assert_eq!(payload["verified"], json!(true));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn load_expires_stale_and_missing_timestamp_manifests() {
+        let (_dir, settings) = settings();
+        let directory = settings.root_dir.join("sub");
+        let expired_id = session_id(103);
+        let mut expired = base_manifest(&settings);
+        expired["updated_at"] = json!(unix_now() - settings.session_ttl.as_secs_f64() - 60.0);
+        let expired_staged = directory.join(staging_name("file.txt", &expired_id));
+        std::fs::write(&expired_staged, b"x").unwrap();
+        let expired_path = write_manifest(&settings, &expired_id, &expired);
+
+        let missing_id = session_id(104);
+        let mut missing = base_manifest(&settings);
+        missing.as_object_mut().unwrap().remove("updated_at");
+        let missing_staged = directory.join(staging_name("file.txt", &missing_id));
+        std::fs::write(&missing_staged, b"x").unwrap();
+        let missing_path = write_manifest(&settings, &missing_id, &missing);
+
+        let store = UploadStore::new(&settings);
+        assert!(store.get(&expired_id).is_none());
+        assert!(store.get(&missing_id).is_none());
+        assert!(!expired_path.exists());
+        assert!(!missing_path.exists());
+        assert!(!expired_staged.exists());
+        assert!(!missing_staged.exists());
+    }
+
+    #[test]
+    fn load_restores_open_manifest_with_ranges_and_metadata() {
+        let (_dir, settings) = settings();
+        let id = session_id(106);
+        let directory = settings.root_dir.join("sub");
+        let staged = directory.join(staging_name("file.txt", &id));
+        std::fs::write(&staged, b"hello").unwrap();
+        let mut payload = base_manifest(&settings);
+        payload["user"] = json!("bob");
+        payload["upload_key"] = json!("key-abcdefgh");
+        payload["fingerprint"] = json!({"etag": "abc"});
+        payload["ranges"] = json!([[0, 5], [2, 3]]);
+        let path = write_manifest(&settings, &id, &payload);
+        let store = UploadStore::new(&settings);
+        let loaded = store.get(&id).unwrap();
+        assert_eq!(loaded.state_name(), "open");
+        assert_eq!(loaded.user.as_deref(), Some("bob"));
+        assert_eq!(loaded.upload_key, "key-abcdefgh");
+        assert_eq!(loaded.fingerprint, json!({"etag": "abc"}));
+        assert_eq!(loaded.state.lock().ranges.received(), 5);
+        assert_eq!(loaded.staged_path, staged);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn load_drops_open_manifest_without_staging_file() {
+        let (_dir, settings) = settings();
+        let id = session_id(105);
+        let path = write_manifest(&settings, &id, &base_manifest(&settings));
+        let store = UploadStore::new(&settings);
+        assert!(store.get(&id).is_none());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn load_discards_damaged_manifests() {
+        let (dir, settings) = settings();
+        let mut cases = Vec::new();
+        cases.push((
+            session_id(110),
+            manifest_variant(&settings, |map| {
+                map.remove("state");
+            }),
+        ));
+        cases.push((
+            session_id(111),
+            manifest_variant(&settings, |map| {
+                map.remove("directory");
+            }),
+        ));
+        cases.push((
+            session_id(112),
+            manifest_variant(&settings, |map| {
+                map.insert(
+                    "directory".to_string(),
+                    json!(settings.root_dir.join("missing").to_string_lossy()),
+                );
+            }),
+        ));
+        cases.push((
+            session_id(113),
+            manifest_variant(&settings, |map| {
+                map.insert("directory".to_string(), json!(dir.path().to_string_lossy()));
+            }),
+        ));
+        cases.push((
+            session_id(114),
+            manifest_variant(&settings, |map| {
+                map.remove("filename");
+            }),
+        ));
+        for (number, filename) in [
+            (115, ""),
+            (116, "."),
+            (117, ".."),
+            (118, "a/b"),
+            (119, "a\\b"),
+            (120, "bad\0name"),
+        ] {
+            cases.push((
+                session_id(number),
+                manifest_variant(&settings, |map| {
+                    map.insert("filename".to_string(), json!(filename));
+                }),
+            ));
+        }
+        cases.push((
+            session_id(121),
+            manifest_variant(&settings, |map| {
+                map.remove("size");
+            }),
+        ));
+
+        let paths: Vec<(String, PathBuf)> = cases
+            .iter()
+            .map(|(id, payload)| (id.clone(), write_manifest(&settings, id, payload)))
+            .collect();
+        let store = UploadStore::new(&settings);
+        for (id, path) in paths {
+            assert!(store.get(&id).is_none(), "session {id} should be dropped");
+            assert!(!path.exists(), "manifest {id} should be removed");
+        }
+    }
+
+    #[test]
+    fn load_skips_non_json_and_invalid_names() {
+        let (_dir, settings) = settings();
+        let state_dir = settings.upload_state_dir();
+        let notes = state_dir.join("notes.txt");
+        std::fs::write(&notes, b"keep").unwrap();
+        let no_extension = state_dir.join("notes");
+        std::fs::write(&no_extension, b"keep").unwrap();
+        let short = state_dir.join("short.json");
+        std::fs::write(&short, b"{}").unwrap();
+        let corrupt = state_dir.join(format!("{}.json", session_id(130)));
+        std::fs::write(&corrupt, b"{broken").unwrap();
+
+        let store = UploadStore::new(&settings);
+        assert!(notes.exists());
+        assert!(no_extension.exists());
+        assert!(!short.exists());
+        assert!(!corrupt.exists());
+        assert!(store.get(&session_id(130)).is_none());
+    }
+
+    #[test]
+    fn load_ignores_unreadable_state_directory() {
+        let (_dir, store_settings) = settings();
+        std::fs::remove_dir_all(store_settings.upload_state_dir()).unwrap();
+        let missing = UploadStore::new(&store_settings);
+        assert!(missing.get(&session_id(131)).is_none());
+
+        let (_file_dir, file_settings) = settings();
+        let state_dir = file_settings.upload_state_dir();
+        std::fs::remove_dir_all(&state_dir).unwrap();
+        std::fs::write(&state_dir, b"not a directory").unwrap();
+        let file_store = UploadStore::new(&file_settings);
+        assert!(file_store.get(&session_id(132)).is_none());
+    }
+
+    #[test]
+    fn atomic_json_writes_private_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private.json");
+        atomic_json(&path, &json!({"ok": true})).unwrap();
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn atomic_json_reports_missing_parents_and_persist_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing").join("x.json");
+        let error = atomic_json(&missing, &json!({})).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+
+        let folder = dir.path().join("folder.json");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(atomic_json(&folder, &json!({})).is_err());
+        assert!(folder.is_dir());
+
+        assert!(Path::new("").parent().is_none());
+        assert!(atomic_json(Path::new(""), &json!({})).is_err());
+    }
+
+    struct FailingWriter {
+        written: usize,
+        limit: usize,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.written >= self.limit {
+                return Err(std::io::Error::other("simulated write failure"));
+            }
+            let allowed = (self.limit - self.written).min(data.len());
+            self.written += allowed;
+            Ok(allowed)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_manifest_json_reports_json_and_newline_errors() {
+        let payload = json!({"ok": true});
+        let mut rejected = FailingWriter {
+            written: 0,
+            limit: 0,
+        };
+        let error = write_manifest_json(&mut rejected, &payload).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        rejected.flush().unwrap();
+
+        let serialized = serde_json::to_vec(&payload).unwrap();
+        let mut no_newline = FailingWriter {
+            written: 0,
+            limit: serialized.len(),
+        };
+        let error = write_manifest_json(&mut no_newline, &payload).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(no_newline.written, serialized.len());
+
+        let mut output = Vec::new();
+        write_manifest_json(&mut output, &payload).unwrap();
+        assert_eq!(output, [serialized.as_slice(), b"\n"].concat());
+    }
+
+    #[test]
+    fn write_all_with_handles_partial_zero_and_failed_writes() {
+        let mut calls = Vec::new();
+        write_all_with(b"abcdef", 7, &mut |data, offset| {
+            let take = data.len().min(2);
+            calls.push((offset, take));
+            Ok(take)
+        })
+        .unwrap();
+        assert_eq!(calls, vec![(7, 2), (9, 2), (11, 2)]);
+
+        let error = write_all_with(b"x", 0, &mut |_, _| Ok(0)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::WriteZero);
+        let error = write_all_with(b"x", 0, &mut |_, _| {
+            Err(std::io::Error::new(ErrorKind::PermissionDenied, "denied"))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn read_at_handles_short_and_empty_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bytes");
+        std::fs::write(&path, b"hello").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mut buffer = [0_u8; 3];
+        read_at(&file, &mut buffer, 2).unwrap();
+        assert_eq!(&buffer, b"llo");
+
+        let mut too_long = [0_u8; 8];
+        let error = read_at(&file, &mut too_long, 0).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+        let mut empty = [];
+        read_at(&file, &mut empty, 0).unwrap();
+        let mut missing = [0_u8; 1];
+        let error = read_at(&file, &mut missing, 10).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+
+        let directory = std::fs::File::open(dir.path()).unwrap();
+        assert!(read_at(&directory, &mut missing, 0).is_err());
+    }
+
+    #[tokio::test]
+    async fn staging_file_is_cached_private_and_rejects_symlinks() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &session_id(50)), "alice")
+            .await
+            .unwrap();
+        let first = staging_file(&session).unwrap();
+        let second = staging_file(&session).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(&session.staged_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let missing = store
+            .register(target(&settings, &session_id(51)), "alice")
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(settings.root_dir.join("sub")).unwrap();
+        let error = staging_file(&missing).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+
+        std::fs::create_dir(settings.root_dir.join("sub")).unwrap();
+        let linked = store
+            .register(target(&settings, &session_id(52)), "alice")
+            .await
+            .unwrap();
+        let outside = settings.root_dir.join("outside.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &linked.staged_path).unwrap();
+        #[cfg(unix)]
+        {
+            let error = staging_file(&linked).unwrap_err();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[tokio::test]
+    async fn verify_staged_length_checks_missing_short_and_empty() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &session_id(60)), "alice")
+            .await
+            .unwrap();
+        let error = verify_staged_length(&session).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.detail["code"], json!("STAGED_FILE_TRUNCATED"));
+
+        let file = staging_file(&session).unwrap();
+        write_all_at(&file, b"hel", 0).unwrap();
+        let error = verify_staged_length(&session).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        write_all_at(&file, b"lo", 3).unwrap();
+        verify_staged_length(&session).unwrap();
+        file.set_len(10).unwrap();
+        verify_staged_length(&session).unwrap();
+
+        let empty = store
+            .register(target_with(&settings, &session_id(61), 0), "alice")
+            .await
+            .unwrap();
+        verify_staged_length(&empty).unwrap();
+    }
+
+    #[tokio::test]
+    async fn verify_overlap_accepts_match_and_rejects_conflicts() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let start = 11_u64;
+        let length = 1024 * 1024 + 37;
+        let session = store
+            .register(
+                target_with(&settings, &session_id(70), start + length as u64),
+                "alice",
+            )
+            .await
+            .unwrap();
+        let data: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+        let staged = staging_file(&session).unwrap();
+        write_all_at(&staged, &data, start).unwrap();
+        let source = settings.tmp_dir.join("overlap-source.bin");
+        std::fs::write(&source, &data).unwrap();
+        verify_overlap(&session, start, start + length as u64, &source).unwrap();
+
+        let mut conflict = data.clone();
+        let middle = conflict.len() / 2;
+        conflict[middle] ^= 0xff;
+        std::fs::write(&source, &conflict).unwrap();
+        let error = verify_overlap(&session, start, start + length as u64, &source).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert_eq!(error.detail["code"], json!("RANGE_CONFLICT"));
+
+        verify_overlap(&session, start, start, &source).unwrap();
+        let missing = settings.tmp_dir.join("no-such-overlap.bin");
+        let error = verify_overlap(&session, start, start + 10, &missing).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+
+        std::fs::write(&source, b"short").unwrap();
+        let error = verify_overlap(&session, start, start + 10, &source).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let short = store
+            .register(target_with(&settings, &session_id(71), 10), "alice")
+            .await
+            .unwrap();
+        let short_file = staging_file(&short).unwrap();
+        write_all_at(&short_file, b"tiny", 0).unwrap();
+        std::fs::write(&source, b"0123456789").unwrap();
+        let error = verify_overlap(&short, 0, 10, &source).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+
+        let broken = store
+            .register(target_with(&settings, &session_id(72), 10), "alice")
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(settings.root_dir.join("sub")).unwrap();
+        let error = verify_overlap(&broken, 0, 1, &source).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn copy_range_copies_multiple_blocks_and_reports_errors() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let start = 5_u64;
+        let length = 1024 * 1024 + 37;
+        let session = store
+            .register(
+                target_with(&settings, &session_id(80), start + length as u64),
+                "alice",
+            )
+            .await
+            .unwrap();
+        let data: Vec<u8> = (0..length).map(|index| (index % 251) as u8).collect();
+        let source = settings.tmp_dir.join("copy-source.bin");
+        std::fs::write(&source, &data).unwrap();
+        copy_range_to_staging(&session, &source, start, start + length as u64).unwrap();
+        let staged = staging_file(&session).unwrap();
+        let mut copied = vec![0_u8; length];
+        read_at(&staged, &mut copied, start).unwrap();
+        assert_eq!(copied, data);
+
+        let missing = settings.tmp_dir.join("no-such-copy.bin");
+        let error = copy_range_to_staging(&session, &missing, 0, 10).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        std::fs::write(&source, b"abc").unwrap();
+        let error = copy_range_to_staging(&session, &source, 0, 5).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        copy_range_to_staging(&session, &source, 0, 0).unwrap();
+
+        let read_only = store
+            .register(target_with(&settings, &session_id(81), 10), "alice")
+            .await
+            .unwrap();
+        staging_file(&read_only).unwrap();
+        let handle = std::fs::File::open(&read_only.staged_path).unwrap();
+        *read_only.file.lock() = Some(Arc::new(handle));
+        let error = copy_range_to_staging(&read_only, &source, 0, 3).unwrap_err();
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn chunk_temp_file_uses_configured_temp_dir() {
+        let (_dir, store_settings) = settings();
+        let temp = chunk_temp_file(&store_settings).unwrap();
+        assert!(temp.path().starts_with(&store_settings.tmp_dir));
+
+        let (_broken_dir, mut broken) = settings();
+        broken.tmp_dir = broken.root_dir.join("missing-tmp");
+        let error = chunk_temp_file(&broken).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn publish_preserves_existing_mode_and_reports_rename_failure() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &session_id(40)), "alice")
+            .await
+            .unwrap();
+        let destination = session.directory.join("file.txt");
+        std::fs::write(&destination, b"old").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let file = staging_file(&session).unwrap();
+        write_all_at(&file, b"hello", 0).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        publish(&session, 0o644).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::metadata(&destination)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        std::fs::remove_file(&destination).unwrap();
+        std::fs::create_dir(&destination).unwrap();
+        let blocked = store
+            .register(target(&settings, &session_id(41)), "alice")
+            .await
+            .unwrap();
+        let file = staging_file(&blocked).unwrap();
+        write_all_at(&file, b"hello", 0).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        let error = publish(&blocked, 0o644).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn publish_reports_missing_staging_file() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &session_id(42)), "alice")
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(settings.root_dir.join("sub")).unwrap();
+        let error = publish(&session, 0o644).unwrap_err();
+        assert_eq!(error.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_staging_writes_do_not_share_a_cursor() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let block = 4096_u64;
+        let session = store
+            .register(target_with(&settings, &session_id(300), block * 8), "alice")
+            .await
+            .unwrap();
+        let mut handles = Vec::new();
+        for index in 0..8_u8 {
+            let session = session.clone();
+            handles.push(tokio::task::spawn_blocking(move || {
+                let file = staging_file(&session).unwrap();
+                let data = vec![index; block as usize];
+                write_all_at(&file, &data, u64::from(index) * block).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        let file = staging_file(&session).unwrap();
+        for index in 0..8_u8 {
+            let mut buffer = vec![0_u8; block as usize];
+            read_at(&file, &mut buffer, u64::from(index) * block).unwrap();
+            assert!(buffer.iter().all(|byte| *byte == index));
+        }
     }
 }

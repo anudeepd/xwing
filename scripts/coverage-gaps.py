@@ -12,12 +12,15 @@ substring, for example `src/upload.rs`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COVERAGE = ROOT / "target" / "coverage.json"
+COVERAGE = Path(
+    os.environ.get("COVERAGE_JSON", ROOT / "target" / "coverage.json")
+)
 
 
 def test_ranges(path: Path) -> list[tuple[int, int]]:

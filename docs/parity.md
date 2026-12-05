@@ -54,7 +54,7 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 256 tests cover the core and auth flows; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 596 tests cover the core and auth flows; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend

@@ -14,6 +14,24 @@ use crate::paths::{ResolvedPath, dedupe_top_level, is_within, rel_path};
 
 const INDEX_NAME: &str = ".index.json";
 
+#[cfg(test)]
+thread_local! {
+    static PERSIST_FAILURES: std::cell::RefCell<std::collections::VecDeque<bool>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static MOVE_FAILURES: std::cell::RefCell<std::collections::VecDeque<bool>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+#[cfg(test)]
+fn take_persist_failure() -> bool {
+    PERSIST_FAILURES.with(|failures| failures.borrow_mut().pop_front().unwrap_or(false))
+}
+
+#[cfg(test)]
+fn take_move_failure() -> bool {
+    MOVE_FAILURES.with(|failures| failures.borrow_mut().pop_front().unwrap_or(false))
+}
+
 #[derive(Clone, Debug)]
 pub struct TrashItem {
     pub original: PathBuf,
@@ -112,7 +130,7 @@ impl TrashStore {
             let trash = self.dir.join(&trash_name);
             let kind = std::fs::symlink_metadata(&item.path)
                 .map(|metadata| {
-                    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                    if metadata.is_dir() {
                         TrashKind::Directory
                     } else {
                         TrashKind::File
@@ -156,12 +174,13 @@ impl TrashStore {
                 let _ = self.persist();
                 return Err(AppError::from_io(&err, "Delete failed"));
             }
-            moved.push((source.clone(), item.trash.clone()));
+            moved.push((item.trash.clone(), source.clone()));
         }
 
-        if let Some(transaction) = self.transactions.write().get_mut(&id) {
-            transaction.pending = false;
-        }
+        self.transactions
+            .write()
+            .entry(id.clone())
+            .and_modify(|transaction| transaction.pending = false);
         if let Err(err) = self.persist() {
             for (from, to) in moved.iter().rev() {
                 if let Err(rollback) = move_path(from, to) {
@@ -204,9 +223,7 @@ impl TrashStore {
                 continue;
             }
             let target = restore_candidate(&item.original, item.kind);
-            if let Some(parent) = target.parent()
-                && let Err(err) = std::fs::create_dir_all(parent)
-            {
+            if let Err(err) = ensure_parent(&target) {
                 self.restore_failed(transaction);
                 return Err(AppError::from_io(&err, "Could not restore that item"));
             }
@@ -264,11 +281,9 @@ impl TrashStore {
                 if entry.file_name() == INDEX_NAME {
                     continue;
                 }
-                if std::fs::symlink_metadata(entry.path()).is_ok() {
-                    remove_path(&entry.path())
-                        .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-                    deleted += 1;
-                }
+                remove_path(&entry.path())
+                    .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+                deleted += 1;
             }
         }
         self.transactions.write().clear();
@@ -332,6 +347,13 @@ impl TrashStore {
     }
 
     fn persist(&self) -> AppResult<()> {
+        #[cfg(test)]
+        if take_persist_failure() {
+            return Err(AppError::message(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "injected trash index failure",
+            ));
+        }
         let records = {
             let transactions = self.transactions.read();
             let mut records: Vec<Value> = transactions
@@ -369,20 +391,11 @@ impl TrashStore {
             records
         };
         create_trash_dir(&self.dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(&self.dir)
-            .map_err(|err| AppError::from_io(&err, "Could not save the trash state"))?;
-        serde_json::to_writer(&mut temp, &records).map_err(|err| {
-            AppError::message(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("Could not save the trash state: {err}"),
-            )
-        })?;
+        let mut temp = tempfile::NamedTempFile::new_in(&self.dir).map_err(trash_state_error)?;
+        write_records(&mut temp, &records)?;
         use std::io::Write;
-        temp.write_all(b"\n")
-            .map_err(|err| AppError::from_io(&err, "Could not save the trash state"))?;
-        temp.as_file_mut()
-            .sync_all()
-            .map_err(|err| AppError::from_io(&err, "Could not save the trash state"))?;
+        temp.write_all(b"\n").map_err(trash_state_error)?;
+        temp.as_file_mut().sync_all().map_err(trash_state_error)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -397,6 +410,19 @@ impl TrashStore {
     }
 }
 
+fn trash_state_error(err: std::io::Error) -> AppError {
+    AppError::from_io(&err, "Could not save the trash state")
+}
+
+fn write_records(writer: &mut dyn std::io::Write, records: &[Value]) -> AppResult<()> {
+    serde_json::to_writer(writer, records).map_err(|err| {
+        AppError::message(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Could not save the trash state: {err}"),
+        )
+    })
+}
+
 fn reconcile_pending(items: &[TrashItem]) -> bool {
     let mut ok = true;
     for item in items {
@@ -408,13 +434,7 @@ fn reconcile_pending(items: &[TrashItem]) -> bool {
         } else {
             restore_candidate(&item.original, item.kind)
         };
-        if let Some(parent) = target.parent()
-            && let Err(err) = std::fs::create_dir_all(parent)
-        {
-            error!(path = %parent.display(), error = %err, "could not recreate trash rollback parent");
-            ok = false;
-            continue;
-        }
+        let _ = ensure_parent(&target);
         if let Err(err) = move_path(&item.trash, &target) {
             error!(from = %item.trash.display(), to = %target.display(), error = %err, "could not roll back pending trash item");
             ok = false;
@@ -538,7 +558,19 @@ fn create_trash_dir(dir: &Path) -> AppResult<()> {
 }
 
 fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
-    match std::fs::rename(from, to) {
+    #[cfg(test)]
+    if take_move_failure() {
+        return Err(std::io::Error::other("injected move failure"));
+    }
+    move_path_using(from, to, |from, to| std::fs::rename(from, to))
+}
+
+fn move_path_using(
+    from: &Path,
+    to: &Path,
+    rename: fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match rename(from, to) {
         Ok(()) => Ok(()),
         Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
             copy_recursive(from, to)?;
@@ -580,9 +612,14 @@ fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn ensure_parent(path: &Path) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    std::fs::create_dir_all(parent)
+}
+
 fn remove_path(path: &Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+    if metadata.is_dir() {
         std::fs::remove_dir_all(path)
     } else {
         std::fs::remove_file(path)
@@ -593,7 +630,7 @@ fn restore_candidate(original: &Path, kind: TrashKind) -> PathBuf {
     if std::fs::symlink_metadata(original).is_err() {
         return original.to_path_buf();
     }
-    let parent = original.parent().unwrap_or_else(|| Path::new("/"));
+    let parent = original.parent().unwrap_or(Path::new("/"));
     let name = original
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -896,5 +933,795 @@ mod more_tests {
         std::fs::write(trash.join(INDEX_NAME), "{bad").unwrap();
         let store = TrashStore::new(root, trash);
         assert_eq!(store.transaction_count(), 0);
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn new_store(root: &Path) -> TrashStore {
+        TrashStore::new(root.to_path_buf(), root.join(".xwing-trash"))
+    }
+
+    fn resolved(root: &Path, name: &str) -> ResolvedPath {
+        ResolvedPath {
+            path: root.join(name),
+            rel: format!("/{name}"),
+        }
+    }
+
+    fn trash_dir(root: &Path) -> PathBuf {
+        root.join(".xwing-trash")
+    }
+
+    fn index_path(root: &Path) -> PathBuf {
+        trash_dir(root).join(INDEX_NAME)
+    }
+
+    fn read_index(root: &Path) -> Vec<Value> {
+        serde_json::from_str(&std::fs::read_to_string(index_path(root)).unwrap()).unwrap()
+    }
+
+    fn trash_names(root: &Path) -> Vec<String> {
+        read_index(root)
+            .iter()
+            .flat_map(|record| record["items"].as_array().cloned().unwrap_or_default())
+            .map(|item| item["trash_name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_path_selection_is_rejected() {
+        let (_dir, root) = {
+            let dir = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            (dir, root)
+        };
+        let store = new_store(&root);
+        let err = store
+            .soft_delete(Vec::new(), "alice", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(store.transaction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn directory_and_symlink_deletions_report_kinds_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("folder/sub")).unwrap();
+        std::fs::write(root.join("folder/a"), b"12345").unwrap();
+        std::fs::write(root.join("folder/sub/b"), b"123").unwrap();
+        std::os::unix::fs::symlink(root.join("folder"), root.join("link")).unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(
+                vec![resolved(&root, "folder"), resolved(&root, "link")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.count, 2);
+        let payload = store.payload();
+        assert_eq!(payload["count"], 2);
+        let items = payload["transactions"][0]["items"].as_array().unwrap();
+        let kinds: Vec<&str> = items
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect();
+        assert!(kinds.contains(&"directory"));
+        assert!(kinds.contains(&"file"));
+        assert!(payload["size"].as_u64().unwrap() >= 8);
+        let restored = store.restore(&outcome.transaction_id, None).await.unwrap();
+        assert_eq!(restored.len(), 2);
+        assert_eq!(
+            std::fs::read_to_string(root.join("folder/sub/b")).unwrap(),
+            "123"
+        );
+        assert!(
+            std::fs::symlink_metadata(root.join("link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_creates_the_index_even_when_the_trash_does_not_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let store = new_store(&root);
+        assert!(!trash_dir(&root).exists());
+        assert_eq!(store.empty().await.unwrap(), (0, 0));
+        assert_eq!(read_index(&root), Vec::<Value>::new());
+    }
+
+    #[tokio::test]
+    async fn pending_index_failure_leaves_the_tree_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::create_dir(trash_dir(&root)).unwrap();
+        std::fs::create_dir(index_path(&root)).unwrap();
+        let store = new_store(&root);
+        let err = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+        assert_eq!(store.transaction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn unrestorable_trash_directory_reports_a_prepare_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::write(root.join("blocker"), b"x").unwrap();
+        let store = TrashStore::new(root.clone(), root.join("blocker/trash"));
+        let err = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+        assert_eq!(store.transaction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn unusable_trash_directory_reports_an_index_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        std::fs::write(trash_dir(&root), b"not a directory").unwrap();
+        let store = new_store(&root);
+        let err = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+        assert_eq!(store.transaction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_reports_directory_and_entry_removal_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let store = new_store(&root);
+        store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        set_mode(&trash_dir(&root), 0o500);
+        let err = store.empty().await.unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::FORBIDDEN);
+        set_mode(&trash_dir(&root), 0o000);
+        let err = store.empty().await.unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::FORBIDDEN);
+        set_mode(&trash_dir(&root), 0o700);
+    }
+
+    #[test]
+    fn restore_candidate_without_a_file_name_uses_the_item_fallback() {
+        assert_eq!(
+            restore_candidate(Path::new("/"), TrashKind::File),
+            Path::new("/item (restored)")
+        );
+    }
+
+    #[tokio::test]
+    async fn original_outside_root_is_dropped_from_the_persisted_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let store = new_store(&root);
+        let mut originals = HashMap::new();
+        originals.insert(root.join("a.txt"), PathBuf::from("/"));
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", Some(originals))
+            .await
+            .unwrap();
+        assert_eq!(outcome.count, 1);
+        assert_eq!(store.transaction_count(), 1);
+        assert_eq!(read_index(&root), Vec::<Value>::new());
+        assert!(!root.join("a.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn move_failure_rolls_back_items_already_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let long_name = format!("{}.txt", "a".repeat(240));
+        std::fs::write(root.join("ok.txt"), b"ok").unwrap();
+        std::fs::write(root.join(&long_name), b"long").unwrap();
+        let store = new_store(&root);
+        let err = store
+            .soft_delete(
+                vec![resolved(&root, "ok.txt"), resolved(&root, &long_name)],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(store.transaction_count(), 0);
+        assert_eq!(std::fs::read_to_string(root.join("ok.txt")).unwrap(), "ok");
+        assert!(root.join(&long_name).exists());
+        let leftovers: Vec<_> = std::fs::read_dir(trash_dir(&root))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != INDEX_NAME)
+            .collect();
+        assert!(leftovers.is_empty(), "left in trash: {leftovers:?}");
+    }
+
+    #[tokio::test]
+    async fn restore_unknown_transaction_and_unrestricted_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let store = new_store(&root);
+        let missing = store.restore("missing", None).await.unwrap_err();
+        assert_eq!(missing.status, axum::http::StatusCode::NOT_FOUND);
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        let restored = store.restore(&outcome.transaction_id, None).await.unwrap();
+        assert_eq!(restored, vec!["/a.txt"]);
+    }
+
+    #[tokio::test]
+    async fn payload_and_restore_skip_items_missing_from_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(
+                vec![resolved(&root, "a.txt"), resolved(&root, "b.txt")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap();
+        let names = trash_names(&root);
+        assert_eq!(names.len(), 2);
+        std::fs::remove_file(trash_dir(&root).join(&names[1])).unwrap();
+        assert_eq!(store.payload()["count"], 1);
+        std::fs::remove_file(trash_dir(&root).join(&names[0])).unwrap();
+        assert_eq!(store.payload()["count"], 0);
+        let restored = store.restore(&outcome.transaction_id, None).await.unwrap();
+        assert!(restored.is_empty());
+        assert_eq!(store.transaction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn purge_skips_missing_items_and_keeps_state_when_removal_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let store = new_store(&root);
+        assert_eq!(
+            store.purge_transaction("missing").await.unwrap_err().status,
+            axum::http::StatusCode::NOT_FOUND
+        );
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        let first = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        let names = trash_names(&root);
+        std::fs::remove_file(trash_dir(&root).join(&names[0])).unwrap();
+        assert_eq!(
+            store
+                .purge_transaction(&first.transaction_id)
+                .await
+                .unwrap(),
+            0
+        );
+
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let second = store
+            .soft_delete(vec![resolved(&root, "b.txt")], "alice", None)
+            .await
+            .unwrap();
+        set_mode(&trash_dir(&root), 0o500);
+        let err = store
+            .purge_transaction(&second.transaction_id)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::FORBIDDEN);
+        assert_eq!(store.transaction_count(), 1);
+        set_mode(&trash_dir(&root), 0o700);
+        assert_eq!(
+            store
+                .purge_transaction(&second.transaction_id)
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_parent_failure_keeps_the_transaction_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.txt"), b"x").unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "sub/a.txt")], "alice", None)
+            .await
+            .unwrap();
+        std::fs::remove_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub"), b"blocker").unwrap();
+        let err = store
+            .restore(&outcome.transaction_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(store.transaction_count(), 1);
+        assert_eq!(
+            std::fs::read(root.join("sub")).unwrap(),
+            b"blocker".to_vec()
+        );
+        std::fs::remove_file(root.join("sub")).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        assert_eq!(
+            store.restore(&outcome.transaction_id, None).await.unwrap(),
+            vec!["/sub/a.txt"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("sub/a.txt")).unwrap(),
+            "x"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_move_failure_keeps_the_transaction_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("locked")).unwrap();
+        std::fs::write(root.join("locked/a.txt"), b"x").unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "locked/a.txt")], "alice", None)
+            .await
+            .unwrap();
+        set_mode(&root.join("locked"), 0o500);
+        let err = store
+            .restore(&outcome.transaction_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::FORBIDDEN);
+        assert_eq!(store.transaction_count(), 1);
+        set_mode(&root.join("locked"), 0o700);
+        assert_eq!(
+            store.restore(&outcome.transaction_id, None).await.unwrap(),
+            vec!["/locked/a.txt"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("locked/a.txt")).unwrap(),
+            "x"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_index_failure_returns_the_item_and_reports_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        std::fs::remove_file(index_path(&root)).unwrap();
+        std::fs::create_dir(index_path(&root)).unwrap();
+        let err = store
+            .restore(&outcome.transaction_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        assert_eq!(store.transaction_count(), 1);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+    }
+
+    #[tokio::test]
+    async fn conflict_names_cover_directories_and_extensionless_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a"), b"a").unwrap();
+        std::fs::write(root.join("notes"), b"n").unwrap();
+        let store = new_store(&root);
+        let docs = store
+            .soft_delete(vec![resolved(&root, "docs")], "alice", None)
+            .await
+            .unwrap();
+        let notes = store
+            .soft_delete(vec![resolved(&root, "notes")], "alice", None)
+            .await
+            .unwrap();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::write(root.join("notes"), b"new").unwrap();
+        assert_eq!(
+            store.restore(&docs.transaction_id, None).await.unwrap(),
+            vec!["/docs (restored)"]
+        );
+        assert_eq!(
+            store.restore(&notes.transaction_id, None).await.unwrap(),
+            vec!["/notes (restored)"]
+        );
+    }
+
+    #[tokio::test]
+    async fn conflict_names_advance_until_a_free_name_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        std::fs::write(root.join("notes"), b"n").unwrap();
+        let store = new_store(&root);
+        let file = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        let folder = store
+            .soft_delete(vec![resolved(&root, "folder")], "alice", None)
+            .await
+            .unwrap();
+        let extensionless = store
+            .soft_delete(vec![resolved(&root, "notes")], "alice", None)
+            .await
+            .unwrap();
+        std::fs::write(root.join("a.txt"), b"new").unwrap();
+        std::fs::write(root.join("a (restored).txt"), b"new").unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        std::fs::create_dir(root.join("folder (restored)")).unwrap();
+        std::fs::write(root.join("notes"), b"new").unwrap();
+        std::fs::write(root.join("notes (restored)"), b"new").unwrap();
+        assert_eq!(
+            store.restore(&file.transaction_id, None).await.unwrap(),
+            vec!["/a (restored-1).txt"]
+        );
+        assert_eq!(
+            store.restore(&folder.transaction_id, None).await.unwrap(),
+            vec!["/folder (restored-1)"]
+        );
+        assert_eq!(
+            store
+                .restore(&extensionless.transaction_id, None)
+                .await
+                .unwrap(),
+            vec!["/notes (restored-1)"]
+        );
+    }
+
+    #[tokio::test]
+    async fn conflict_name_falls_back_after_the_candidate_range_is_exhausted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"trash").unwrap();
+        let store = new_store(&root);
+        let outcome = store
+            .soft_delete(vec![resolved(&root, "a.txt")], "alice", None)
+            .await
+            .unwrap();
+        std::fs::write(root.join("a.txt"), b"new").unwrap();
+        std::fs::write(root.join("a (restored).txt"), b"new").unwrap();
+        for index in 1..10_000 {
+            std::fs::write(root.join(format!("a (restored-{index}).txt")), b"").unwrap();
+        }
+        assert_eq!(
+            store.restore(&outcome.transaction_id, None).await.unwrap(),
+            vec!["/a.txt (restored)"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt (restored)")).unwrap(),
+            "trash"
+        );
+    }
+
+    #[test]
+    fn path_size_handles_missing_unreadable_and_nested_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(path_size(&root.join("missing")), 0);
+        std::fs::create_dir_all(root.join("tree/nested")).unwrap();
+        std::fs::write(root.join("tree/a"), b"12345").unwrap();
+        std::fs::write(root.join("tree/nested/b"), b"123").unwrap();
+        std::os::unix::fs::symlink(root.join("tree/a"), root.join("tree/link")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(root.join("tree/socket")).unwrap();
+        assert_eq!(path_size(&root.join("tree")), 8);
+        set_mode(&root.join("tree"), 0o400);
+        assert_eq!(path_size(&root.join("tree")), 0);
+        set_mode(&root.join("tree"), 0o000);
+        assert_eq!(path_size(&root.join("tree")), 0);
+        set_mode(&root.join("tree"), 0o700);
+    }
+
+    #[test]
+    fn copy_recursive_copies_every_node_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
+        std::fs::write(root.join("src/a"), b"12345").unwrap();
+        std::fs::write(root.join("src/nested/b"), b"123").unwrap();
+        std::os::unix::fs::symlink("a", root.join("src/link")).unwrap();
+        copy_recursive(&root.join("src"), &root.join("copy")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("copy/a")).unwrap(),
+            "12345"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("copy/nested/b")).unwrap(),
+            "123"
+        );
+        assert_eq!(
+            std::fs::read_link(root.join("copy/link")).unwrap(),
+            Path::new("a")
+        );
+
+        copy_recursive(&root.join("src/a"), &root.join("file-copy")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("file-copy")).unwrap(),
+            "12345"
+        );
+        copy_recursive(&root.join("src/link"), &root.join("link-copy")).unwrap();
+        assert_eq!(
+            std::fs::read_link(root.join("link-copy")).unwrap(),
+            Path::new("a")
+        );
+        assert!(copy_recursive(&root.join("missing"), &root.join("nope")).is_err());
+
+        remove_path(&root.join("copy")).unwrap();
+        assert!(!root.join("copy").exists());
+        remove_path(&root.join("file-copy")).unwrap();
+        assert!(!root.join("file-copy").exists());
+    }
+
+    #[test]
+    fn move_path_falls_back_on_cross_device_and_propagates_other_errors() {
+        fn exdev(_: &Path, _: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(libc::EXDEV))
+        }
+        fn denied(_: &Path, _: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(libc::EACCES))
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("source"), b"payload").unwrap();
+        move_path_using(&root.join("source"), &root.join("dest"), exdev).unwrap();
+        assert!(!root.join("source").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("dest")).unwrap(),
+            "payload"
+        );
+
+        std::fs::write(root.join("blocked"), b"payload").unwrap();
+        let err = move_path_using(&root.join("blocked"), &root.join("other"), denied).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EACCES));
+        assert!(root.join("blocked").exists());
+        assert!(move_path(&root.join("missing"), &root.join("target")).is_err());
+    }
+
+    #[test]
+    fn write_records_reports_writer_failures() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("injected write failure"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(FailingWriter.flush().is_ok());
+        let err = write_records(&mut FailingWriter, &[]).unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn loader_rejects_every_malformed_record_and_recovers_pending_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = std::fs::canonicalize(outside.path()).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("out-link")).unwrap();
+        std::fs::write(root.join("exists.txt"), b"original").unwrap();
+        std::fs::write(root.join("blocked"), b"blocker").unwrap();
+        std::fs::create_dir(root.join("locked")).unwrap();
+        std::fs::create_dir(root.join("denied")).unwrap();
+        set_mode(&root.join("denied"), 0o000);
+        std::fs::create_dir(trash_dir(&root)).unwrap();
+        for name in [
+            "t_dir",
+            "t_existing",
+            "t_parent_fail",
+            "t_move_fail",
+            "t_committed",
+        ] {
+            std::fs::write(trash_dir(&root).join(name), b"x").unwrap();
+        }
+        let records = json!([
+            {},
+            {"transaction_id": "no-items", "items": {}},
+            {"transaction_id": "bad-original", "items": [{"trash_name": "x", "kind": "file"}]},
+            {"transaction_id": "bad-trash-name", "items": [{"original": "/x", "kind": "file"}]},
+            {"transaction_id": "bad-kind", "items": [{"original": "/x", "trash_name": "x"}]},
+            {"transaction_id": "relative-original", "items": [{"original": "x", "trash_name": "x", "kind": "file"}]},
+            {"transaction_id": "traversal-trash", "items": [{"original": "/x", "trash_name": "../x", "kind": "file"}]},
+            {"transaction_id": "parent-component", "items": [{"original": "/a/../b", "trash_name": "x", "kind": "file"}]},
+            {"transaction_id": "escaping-symlink", "items": [{"original": "/out-link/x", "trash_name": "x", "kind": "file"}]},
+            {"transaction_id": "denied-ancestor", "items": [{"original": "/denied/x", "trash_name": "x", "kind": "file"}]},
+            {"transaction_id": "kind-directory", "items": [{"original": "/d", "trash_name": "t_dir", "kind": "directory"}]},
+            {"transaction_id": "invalid-kind", "items": [{"original": "/x", "trash_name": "x", "kind": "socket"}]},
+            {"transaction_id": "empty-items", "items": []},
+            {"transaction_id": "pending-missing", "state": "pending", "items": [{"original": "/missing", "trash_name": "t_missing", "kind": "file"}]},
+            {"transaction_id": "pending-existing", "state": "pending", "items": [{"original": "/exists.txt", "trash_name": "t_existing", "kind": "file"}]},
+            {"transaction_id": "pending-parent-fail", "state": "pending", "items": [{"original": "/blocked/a.txt", "trash_name": "t_parent_fail", "kind": "file"}]},
+            {"transaction_id": "pending-move-fail", "state": "pending", "items": [{"original": "/locked/a.txt", "trash_name": "t_move_fail", "kind": "file"}]},
+            {"transaction_id": "committed", "user": "bob", "created": 1, "items": [{"original": "/committed.txt", "trash_name": "t_committed", "kind": "file"}]}
+        ]);
+        std::fs::write(index_path(&root), serde_json::to_string(&records).unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(index_path(&root))
+                .unwrap()
+                .matches("transaction_id")
+                .count(),
+            17
+        );
+
+        set_mode(&root.join("locked"), 0o500);
+        let store = new_store(&root);
+        set_mode(&root.join("locked"), 0o700);
+        set_mode(&root.join("denied"), 0o700);
+        assert_eq!(store.transaction_count(), 3);
+        assert_eq!(store.payload()["count"], 3);
+        assert_eq!(
+            std::fs::read_to_string(root.join("exists (restored).txt")).unwrap(),
+            "x"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("exists.txt")).unwrap(),
+            "original"
+        );
+        assert!(trash_dir(&root).join("t_parent_fail").exists());
+        assert!(trash_dir(&root).join("t_move_fail").exists());
+        let payload = store.payload();
+        let kinds: Vec<&str> = payload["transactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|transaction| transaction["items"].as_array().unwrap())
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect();
+        assert!(kinds.contains(&"directory"));
+    }
+}
+
+#[cfg(test)]
+mod injected_failure_tests {
+    use super::*;
+
+    fn resolved(root: &Path, name: &str) -> ResolvedPath {
+        ResolvedPath {
+            path: root.join(name),
+            rel: format!("/{name}"),
+        }
+    }
+
+    fn set_persist_failures(pattern: &[bool]) {
+        PERSIST_FAILURES.with(|failures| {
+            let mut failures = failures.borrow_mut();
+            failures.clear();
+            failures.extend(pattern.iter().copied());
+        });
+    }
+
+    fn set_move_failures(pattern: &[bool]) {
+        MOVE_FAILURES.with(|failures| {
+            let mut failures = failures.borrow_mut();
+            failures.clear();
+            failures.extend(pattern.iter().copied());
+        });
+    }
+
+    #[tokio::test]
+    async fn index_failure_after_moves_rolls_every_item_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        set_persist_failures(&[false, true]);
+        let err = store
+            .soft_delete(
+                vec![resolved(&root, "a.txt"), resolved(&root, "b.txt")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(store.transaction_count(), 0);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b");
+        let leftovers: Vec<_> = std::fs::read_dir(root.join(".xwing-trash"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != INDEX_NAME)
+            .collect();
+        assert!(leftovers.is_empty(), "left in trash: {leftovers:?}");
+    }
+
+    #[tokio::test]
+    async fn failed_rollback_after_a_move_error_is_logged_and_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        set_move_failures(&[false, true, true]);
+        let err = store
+            .soft_delete(
+                vec![resolved(&root, "a.txt"), resolved(&root, "b.txt")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(store.transaction_count(), 0);
+        assert!(!root.join("a.txt").exists());
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b");
+        assert_eq!(
+            std::fs::read_dir(root.join(".xwing-trash"))
+                .unwrap()
+                .flatten()
+                .filter(|entry| entry.file_name() != INDEX_NAME)
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_rollback_after_a_commit_index_error_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        set_persist_failures(&[false, true]);
+        set_move_failures(&[false, false, true]);
+        let err = store
+            .soft_delete(
+                vec![resolved(&root, "a.txt"), resolved(&root, "b.txt")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(store.transaction_count(), 0);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a");
+        assert!(!root.join("b.txt").exists());
     }
 }

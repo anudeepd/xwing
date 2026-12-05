@@ -25,6 +25,100 @@ pub const DEFAULT_ACK_TIMEOUT_MS: u64 = 20_000;
 pub const STATE_DIR_NAME: &str = ".xwing-uploads";
 pub const TRASH_DIR_NAME: &str = ".xwing-trash";
 
+#[cfg(test)]
+thread_local! {
+    static METADATA_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MODIFIED_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CANONICALIZE_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ADMIN_ENV_VALUE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    static ENV_OVERRIDES: std::cell::RefCell<
+        Vec<(&'static str, Option<std::ffi::OsString>)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+    static CURRENT_DIR_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn fail_next_metadata() {
+    METADATA_FAILURE.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn fail_next_modified() {
+    MODIFIED_FAILURE.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn fail_next_canonicalize() {
+    CANONICALIZE_FAILURE.with(|flag| flag.set(true));
+}
+
+#[cfg(test)]
+fn set_admin_env(value: Option<String>) {
+    ADMIN_ENV_VALUE.with(|slot| *slot.borrow_mut() = value);
+}
+
+#[cfg(test)]
+fn set_env_override(key: &'static str, value: Option<std::ffi::OsString>) {
+    ENV_OVERRIDES.with(|values| values.borrow_mut().push((key, value)));
+}
+
+#[cfg(test)]
+fn fail_next_current_dir() {
+    CURRENT_DIR_FAILURE.with(|flag| flag.set(true));
+}
+
+fn config_env(key: &str) -> Option<std::ffi::OsString> {
+    #[cfg(test)]
+    if let Some(index) =
+        ENV_OVERRIDES.with(|values| values.borrow().iter().position(|(name, _)| *name == key))
+    {
+        let (_, value) = ENV_OVERRIDES.with(|values| values.borrow_mut().remove(index));
+        return value;
+    }
+    std::env::var_os(key)
+}
+
+fn config_current_dir() -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if CURRENT_DIR_FAILURE.with(std::cell::Cell::take) {
+        return Err(std::io::Error::other("injected current_dir failure"));
+    }
+    std::env::current_dir()
+}
+
+fn config_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(test)]
+    if METADATA_FAILURE.with(std::cell::Cell::take) {
+        return Err(std::io::Error::other("injected metadata failure"));
+    }
+    std::fs::metadata(path)
+}
+
+fn config_modified(metadata: &std::fs::Metadata) -> std::io::Result<SystemTime> {
+    #[cfg(test)]
+    if MODIFIED_FAILURE.with(std::cell::Cell::take) {
+        return Err(std::io::Error::other("injected modified failure"));
+    }
+    metadata.modified()
+}
+
+fn config_canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if CANONICALIZE_FAILURE.with(std::cell::Cell::take) {
+        return Err(std::io::Error::other("injected canonicalize failure"));
+    }
+    std::fs::canonicalize(path)
+}
+
+fn admin_env_value() -> Option<String> {
+    #[cfg(test)]
+    let value = ADMIN_ENV_VALUE.with(|slot| slot.borrow_mut().take());
+    #[cfg(not(test))]
+    let value = std::env::var("XWING_ADMIN_USERS").ok();
+    value
+}
+
 const READ_ONLY: UserPerms = UserPerms {
     read: true,
     write: false,
@@ -224,7 +318,7 @@ impl PermissionManager {
             Some(path) => PermissionTable::parse(path)?,
             None => PermissionTable::local_read_only(),
         };
-        let mtime = path.and_then(|path| std::fs::metadata(path).ok()?.modified().ok());
+        let mtime = path.and_then(|path| config_modified(&config_metadata(path).ok()?).ok());
         Ok(Self {
             path: path.map(Path::to_path_buf),
             table: RwLock::new(table),
@@ -245,11 +339,12 @@ impl PermissionManager {
         if !self.check_due() {
             return;
         }
-        let Ok(metadata) = std::fs::metadata(path) else {
-            warn!(path = %path.display(), "could not stat users config; keeping cached permissions");
+        let Ok(metadata) = config_metadata(path) else {
+            let display_path = path.display();
+            warn!(path = %display_path, "could not stat users config; keeping cached permissions");
             return;
         };
-        let Ok(mtime) = metadata.modified() else {
+        let Ok(mtime) = config_modified(&metadata) else {
             return;
         };
         if self.last_mtime.read().as_ref() == Some(&mtime) {
@@ -259,13 +354,15 @@ impl PermissionManager {
             Ok(table) => {
                 *self.table.write() = table;
                 *self.last_mtime.write() = Some(mtime);
-                info!(path = %path.display(), "users config reloaded");
+                let display_path = path.display();
+                info!(path = %display_path, "users config reloaded");
             }
             Err(err) => {
                 // Remember the mtime so a half-written file logs once, not on
                 // every request.
                 *self.last_mtime.write() = Some(mtime);
-                warn!(path = %path.display(), error = %err, "users config invalid; keeping previous permissions");
+                let display_path = path.display();
+                warn!(path = %display_path, error = %err, "users config invalid; keeping previous permissions");
             }
         }
     }
@@ -286,8 +383,8 @@ impl PermissionManager {
     pub fn replace(&self, path: &Path) -> Result<(), ConfigError> {
         let table = PermissionTable::parse(path)?;
         *self.table.write() = table;
-        if let Ok(metadata) = std::fs::metadata(path) {
-            *self.last_mtime.write() = metadata.modified().ok();
+        if let Ok(metadata) = config_metadata(path) {
+            *self.last_mtime.write() = config_modified(&metadata).ok();
         }
         Ok(())
     }
@@ -321,7 +418,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(root: PathBuf) -> Self {
-        let root_dir = std::fs::canonicalize(&root).unwrap_or(root);
+        let root_dir = config_canonicalize(&root).unwrap_or(root);
         let name = root_dir
             .file_name()
             .and_then(|name| name.to_str())
@@ -358,13 +455,13 @@ impl Settings {
     }
 
     pub fn validate(&mut self) -> Result<(), ConfigError> {
-        let metadata = std::fs::metadata(&self.root_dir)
+        let metadata = config_metadata(&self.root_dir)
             .map_err(|_| ConfigError::InvalidRoot(self.root_dir.clone()))?;
         if !metadata.is_dir() {
             return Err(ConfigError::InvalidRoot(self.root_dir.clone()));
         }
         self.root_dir =
-            std::fs::canonicalize(&self.root_dir).map_err(|source| ConfigError::RootIo {
+            config_canonicalize(&self.root_dir).map_err(|source| ConfigError::RootIo {
                 path: self.root_dir.clone(),
                 source,
             })?;
@@ -385,7 +482,7 @@ impl Settings {
         }
         if let Some(path) = &self.ldap_config {
             let path =
-                std::fs::canonicalize(path).map_err(|_| ConfigError::LdapNotFound(path.clone()))?;
+                config_canonicalize(path).map_err(|_| ConfigError::LdapNotFound(path.clone()))?;
             let mut config = ldapgate::Config::from_path(&path)?;
             self.auth_idle_timeout = config.proxy.idle_timeout;
             augment_embedded_auth(&mut config, self);
@@ -397,10 +494,10 @@ impl Settings {
         if let Some(path) = &self.audit_db {
             self.audit_db = Some(absolute_parent(path)?);
         } else if self.require_auth || self.ldap_config.is_some() {
-            let data_home = std::env::var_os("XDG_DATA_HOME")
+            let data_home = config_env("XDG_DATA_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
-                    std::env::var_os("HOME")
+                    config_env("HOME")
                         .map(PathBuf::from)
                         .unwrap_or_else(|| PathBuf::from("."))
                         .join(".local/share")
@@ -408,7 +505,7 @@ impl Settings {
             self.audit_db = Some(data_home.join("xwing/audit.db"));
         }
         if self.admin_users.is_empty()
-            && let Ok(value) = std::env::var("XWING_ADMIN_USERS")
+            && let Some(value) = admin_env_value()
         {
             for user in value.split(',') {
                 let user = user.trim().to_ascii_lowercase();
@@ -493,14 +590,14 @@ impl Settings {
 }
 
 fn canonical_file(path: &Path) -> Result<PathBuf, ConfigError> {
-    std::fs::canonicalize(path).map_err(|_| ConfigError::UsersNotFound(path.to_path_buf()))
+    config_canonicalize(path).map_err(|_| ConfigError::UsersNotFound(path.to_path_buf()))
 }
 
 fn absolute_parent(path: &Path) -> Result<PathBuf, ConfigError> {
     if path.is_absolute() {
         Ok(path.to_path_buf())
     } else {
-        std::env::current_dir()
+        config_current_dir()
             .map(|cwd| cwd.join(path))
             .map_err(|_| ConfigError::Path(path.to_path_buf()))
     }
@@ -604,11 +701,11 @@ pub fn parse_proxies(values: &[String]) -> Result<Vec<IpNet>, ConfigError> {
 }
 
 fn resolve_for_compare(path: &Path) -> PathBuf {
-    if let Ok(path) = std::fs::canonicalize(path) {
+    if let Ok(path) = config_canonicalize(path) {
         return path;
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("/"));
-    if let (Ok(parent), Some(name)) = (std::fs::canonicalize(parent), path.file_name()) {
+    if let (Ok(parent), Some(name)) = (config_canonicalize(parent), path.file_name()) {
         return parent.join(name);
     }
     path.to_path_buf()
@@ -678,6 +775,15 @@ mod more_tests {
         let path = dir.path().join("users.yaml");
         std::fs::write(&path, body).unwrap();
         (dir, path)
+    }
+
+    fn debug_logs() -> tracing::subscriber::DefaultGuard {
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(std::io::sink)
+                .finish(),
+        )
     }
 
     #[test]
@@ -835,6 +941,7 @@ proxy:
 
     #[test]
     fn permission_manager_handles_a_removed_file_and_replacement() {
+        let _logs = debug_logs();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("users.yaml");
         std::fs::write(&path, "users:\n  alice: rw\n").unwrap();
@@ -878,6 +985,7 @@ proxy:
 
     #[test]
     fn permission_manager_keeps_the_last_good_table_after_a_bad_edit() {
+        let _logs = debug_logs();
         let (_dir, path) = users_file("users:\n  alice: rw\n");
         let manager = PermissionManager::new(Some(&path)).unwrap();
         assert!(manager.perms_for("alice").write);
@@ -891,5 +999,262 @@ proxy:
         std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
         manager.replace(&replacement).unwrap();
         assert!(manager.perms_for("bob").delete);
+    }
+
+    #[test]
+    fn users_config_read_errors_that_are_not_missing_are_reported_as_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = PermissionManager::new(Some(dir.path())).unwrap_err();
+        assert!(format!("{error:?}").starts_with("UsersYaml"));
+
+        let (_dir, path) = users_file("users:\n  7: r\n");
+        let error = PermissionManager::new(Some(&path)).unwrap_err();
+        assert!(format!("{error:?}").starts_with("UsersShape"));
+    }
+
+    #[test]
+    fn yaml_kind_names_a_tagged_value() {
+        let tagged: serde_yaml::Value = serde_yaml::from_str("!x 1").unwrap();
+        assert_eq!(yaml_kind(&tagged), "tagged value");
+    }
+
+    #[test]
+    fn permission_manager_survives_stat_and_mtime_failures() {
+        let (_dir, path) = users_file("users:\n  alice: rw\n");
+        let manager = PermissionManager::new(Some(&path)).unwrap();
+
+        fail_next_modified();
+        manager.last_check.store(0, Ordering::Relaxed);
+        assert!(manager.perms_for("alice").write);
+        manager.last_check.store(0, Ordering::Relaxed);
+        assert!(manager.perms_for("alice").write);
+
+        let replacement = path.with_file_name("replacement.yaml");
+        std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
+        fail_next_metadata();
+        manager.replace(&replacement).unwrap();
+        assert!(manager.perms_for("bob").delete);
+    }
+
+    #[test]
+    fn settings_reports_a_root_canonicalize_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        fail_next_canonicalize();
+        let error = settings.validate().unwrap_err();
+        assert!(format!("{error:?}").starts_with("RootIo"));
+    }
+
+    #[test]
+    fn settings_rejects_a_missing_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(dir.path().join("missing"));
+        let error = settings.validate().unwrap_err();
+        assert!(format!("{error:?}").starts_with("InvalidRoot"));
+    }
+
+    #[test]
+    fn admin_env_fills_an_empty_admin_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root.clone());
+        set_admin_env(Some(" Alice, ,OPS ".to_string()));
+        settings.validate().unwrap();
+        assert!(settings.is_admin_user("alice"));
+        assert!(settings.is_admin_user("ops"));
+        assert_eq!(settings.admin_users.len(), 2);
+
+        let mut explicit = Settings::new(root);
+        explicit.admin_users.insert("bob".to_string());
+        set_admin_env(Some("carol".to_string()));
+        explicit.validate().unwrap();
+        assert!(explicit.is_admin_user("bob"));
+        assert!(!explicit.is_admin_user("carol"));
+        set_admin_env(None);
+    }
+
+    #[test]
+    fn detect_file_mode_falls_back_when_the_probe_cannot_be_created() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_ne!(detect_file_mode(dir.path()) & 0o777, 0);
+        assert_eq!(detect_file_mode(&dir.path().join("missing")), 0o644);
+    }
+
+    #[test]
+    fn resolve_for_compare_handles_an_empty_path() {
+        assert_eq!(resolve_for_compare(Path::new("")), PathBuf::new());
+    }
+
+    #[test]
+    fn settings_honour_ldap_values_that_need_no_xwing_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let ldap = dir.path().join("ldap.yaml");
+        std::fs::write(
+            &ldap,
+            r#"
+ldap:
+  url: ldap://127.0.0.1:1389
+  base_dn: dc=example,dc=com
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  app_name: Custom
+  secure_cookies: false
+  session_cookie_name: custom_session
+  static_paths: ["/static", "/favicon.svg", "/favicon.ico", "/_xwing/healthz", "/_xwing/readyz"]
+  trusted_proxies: ["10.0.0.0/8"]
+"#,
+        )
+        .unwrap();
+        let mut settings = Settings::new(root);
+        settings.ldap_config = Some(ldap);
+        settings.validate().unwrap();
+        let embedded = settings.embedded_ldap.as_ref().unwrap();
+        assert_eq!(embedded.proxy.session_cookie_name, "custom_session");
+        assert_eq!(embedded.proxy.app_name, "Custom");
+        assert_eq!(embedded.proxy.trusted_proxies, vec!["10.0.0.0/8"]);
+        assert_eq!(embedded.proxy.static_paths.len(), 5);
+    }
+
+    #[test]
+    fn required_auth_defaults_the_audit_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.require_auth = true;
+        settings.audit_db = None;
+        settings.validate().unwrap();
+        assert!(
+            settings
+                .audit_db
+                .as_ref()
+                .is_some_and(|path| path.ends_with("xwing/audit.db"))
+        );
+    }
+
+    #[test]
+    fn permission_manager_new_tolerates_a_missing_mtime() {
+        let (_dir, path) = users_file("users:\n  alice: rw\n");
+        fail_next_metadata();
+        let manager = PermissionManager::new(Some(&path)).unwrap();
+        assert!(manager.last_mtime.read().is_none());
+        assert!(manager.perms_for("alice").write);
+    }
+
+    #[test]
+    fn audit_db_paths_are_made_absolute_and_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let audit = dir.path().join("audit.db");
+        let mut settings = Settings::new(root);
+        settings.audit_db = Some(audit.clone());
+        settings.validate().unwrap();
+        assert_eq!(settings.audit_db, Some(audit));
+        assert_eq!(
+            absolute_parent(Path::new("/audit.db")).unwrap(),
+            PathBuf::from("/audit.db")
+        );
+
+        fail_next_current_dir();
+        let error = absolute_parent(Path::new("relative.db")).unwrap_err();
+        assert!(format!("{error:?}").starts_with("Path"));
+    }
+
+    #[test]
+    fn relative_audit_db_without_a_current_directory_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.audit_db = Some(PathBuf::from("relative.db"));
+        fail_next_current_dir();
+        let error = settings.validate().unwrap_err();
+        assert!(format!("{error:?}").starts_with("Path"));
+    }
+
+    #[test]
+    fn tmp_directory_creation_failure_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let mut settings = Settings::new(root);
+        settings.tmp_dir = file.join("child");
+        let error = settings.validate().unwrap_err();
+        assert!(format!("{error:?}").starts_with("Path"));
+    }
+
+    #[test]
+    fn upload_state_directory_creation_failure_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join(STATE_DIR_NAME), b"x").unwrap();
+        let mut settings = Settings::new(root);
+        let error = settings.validate().unwrap_err();
+        assert!(format!("{error:?}").starts_with("Path"));
+    }
+
+    #[test]
+    fn missing_home_falls_back_to_the_current_directory() {
+        set_env_override("XDG_DATA_HOME", None);
+        set_env_override("HOME", None);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.require_auth = true;
+        settings.validate().unwrap();
+        assert_eq!(
+            settings.audit_db,
+            Some(
+                PathBuf::from(".")
+                    .join(".local/share")
+                    .join("xwing/audit.db")
+            )
+        );
+    }
+
+    #[test]
+    fn xdg_data_home_wins_for_the_audit_database() {
+        set_env_override(
+            "XDG_DATA_HOME",
+            Some(std::ffi::OsString::from("/custom/xdg")),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.require_auth = true;
+        settings.validate().unwrap();
+        assert_eq!(
+            settings.audit_db,
+            Some(PathBuf::from("/custom/xdg/xwing/audit.db"))
+        );
+    }
+
+    #[test]
+    fn internal_files_are_recognized_through_both_helpers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let users = dir.path().join("users.yaml");
+        std::fs::write(&users, "users:\n  alice: r\n").unwrap();
+        let mut settings = Settings::new(root);
+        settings.users_config = Some(users.clone());
+        settings.validate().unwrap();
+        let canonical = settings.users_config.clone().unwrap();
+        assert!(settings.is_internal_entry(&canonical));
+        assert!(settings.is_internal_path(&users));
+        assert!(!settings.is_internal_entry(&canonical.with_file_name("other.yaml")));
     }
 }

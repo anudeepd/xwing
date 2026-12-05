@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Clone)]
 pub struct AppError {
@@ -41,14 +41,9 @@ impl AppError {
     }
 
     pub fn with_fs_hint(mut self, hint: impl FnOnce() -> Value) -> Self {
-        if self.technical.is_none()
-            && matches!(
-                self.status,
-                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::INSUFFICIENT_STORAGE
-            )
-        {
-            self.technical = Some(hint());
-        }
+        self.technical = self
+            .technical
+            .or_else(|| fs_hint_applies(self.status).then(hint));
         self
     }
 
@@ -88,13 +83,12 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let mut body = json!({ "detail": self.detail });
-        if let Some(technical) = self.technical
-            && let Some(map) = body.as_object_mut()
-        {
-            map.insert("technical".to_string(), technical);
+        let mut body = Map::new();
+        body.insert("detail".to_string(), self.detail);
+        if let Some(technical) = self.technical {
+            body.insert("technical".to_string(), technical);
         }
-        let mut response = (self.status, Json(body)).into_response();
+        let mut response = (self.status, Json(Value::Object(body))).into_response();
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, "no-store".parse().expect("valid"));
@@ -135,6 +129,13 @@ impl From<tokio::task::JoinError> for AppError {
         tracing::error!(error = %err, "blocking task failed");
         Self::message(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
     }
+}
+
+fn fs_hint_applies(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::INSUFFICIENT_STORAGE
+    )
 }
 
 pub fn filesystem_failure(err: &std::io::Error, fallback: &str) -> (StatusCode, &'static str) {
@@ -332,8 +333,14 @@ mod tests {
         assert!(forbidden.technical.is_some());
         let missing = AppError::not_found("no").with_fs_hint(hint);
         assert!(missing.technical.is_some());
+        let full = AppError::new(StatusCode::INSUFFICIENT_STORAGE, "full").with_fs_hint(hint);
+        assert!(full.technical.is_some());
         let bad = AppError::bad_request("no").with_fs_hint(hint);
         assert!(bad.technical.is_none());
+        let existing = AppError::forbidden("no")
+            .with_technical(json!({"operation": "existing"}))
+            .with_fs_hint(hint);
+        assert_eq!(existing.technical.unwrap()["operation"], "existing");
     }
 
     #[test]
@@ -342,6 +349,12 @@ mod tests {
             AppError::forbidden("no").with_technical(json!({"operation": "Read file or folder"}));
         let response = error.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        let response = AppError::bad_request("plain").into_response();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
             response.headers().get(header::CACHE_CONTROL).unwrap(),
             "no-store"
@@ -361,15 +374,17 @@ mod tests {
             AppError::from(config_error).status,
             StatusCode::INTERNAL_SERVER_ERROR
         );
-        for text in ["", "{", "{\"a\":1}"] {
-            if let Err(error) = serde_json::from_str::<serde_json::Value>(text) {
-                let app = AppError::from(error);
-                assert!(
-                    app.status == StatusCode::BAD_REQUEST
-                        || app.status == StatusCode::INTERNAL_SERVER_ERROR
-                );
-            }
+        for text in ["", "{", "nope"] {
+            assert_eq!(
+                AppError::from(serde_json::from_str::<serde_json::Value>(text).unwrap_err()).status,
+                StatusCode::BAD_REQUEST,
+                "{text}"
+            );
         }
+        assert_eq!(
+            AppError::from(serde_json::from_str::<u32>("\"x\"").unwrap_err()).status,
+            StatusCode::BAD_REQUEST
+        );
         let io_error = serde_json::Error::io(std::io::Error::other("io"));
         assert_eq!(
             AppError::from(io_error).status,
@@ -407,9 +422,15 @@ mod tests {
             (libc::EIO, "Copy failed", StatusCode::INTERNAL_SERVER_ERROR),
             (libc::EIO, "Move failed", StatusCode::INTERNAL_SERVER_ERROR),
             (libc::EIO, "other", StatusCode::INTERNAL_SERVER_ERROR),
+            (libc::EIO, "", StatusCode::INTERNAL_SERVER_ERROR),
         ] {
             let error = std::io::Error::from_raw_os_error(code);
             assert_eq!(filesystem_failure(&error, fallback).0, status);
         }
+        let error = std::io::Error::from_raw_os_error(libc::EIO);
+        assert_eq!(
+            filesystem_failure(&error, "").1,
+            "The file operation failed"
+        );
     }
 }

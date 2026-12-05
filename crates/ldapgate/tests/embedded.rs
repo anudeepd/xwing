@@ -518,6 +518,7 @@ async fn secure_cookies_require_https_from_a_trusted_proxy() {
     let (status, headers, _) = read_response(response).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get(header::SET_COOKIE).is_none());
+    assert!(headers.get(header::STRICT_TRANSPORT_SECURITY).is_some());
 }
 
 #[tokio::test]
@@ -707,7 +708,7 @@ async fn a_custom_login_renderer_replaces_the_page() {
 
 #[tokio::test]
 async fn login_get_redirects_with_a_valid_session_and_refreshes_it() {
-    let app = app("session_ttl: 2\n  idle_timeout: 0").await;
+    let app = app("session_ttl: 5\n  idle_timeout: 0").await;
     let response = login(&app, "alice", "secret").await;
     let cookie = cookie_from(response.headers());
     let response = app
@@ -721,7 +722,7 @@ async fn login_get_redirects_with_a_valid_session_and_refreshes_it() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let response = app
         .oneshot(with_peer(
             request("GET", "/")
@@ -951,4 +952,275 @@ async fn malformed_session_cookies_are_cleared() {
             .unwrap()
             .contains("Max-Age=0")
     );
+}
+
+#[tokio::test]
+async fn invalid_authorization_bytes_are_ignored() {
+    let app = app("").await;
+    let mut request = with_peer(request("GET", "/").body(Body::empty()).unwrap());
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        http::HeaderValue::from_bytes(b"Basic \xff").unwrap(),
+    );
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_session_from_another_client_is_not_cleared() {
+    let app = app("").await;
+    let cookie = cookie_from(login(&app, "alice", "secret").await.headers());
+    let mut request = request("GET", "/")
+        .header(header::COOKIE, &cookie)
+        .header(header::ACCEPT, "text/html")
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 2], 4000))));
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn unauthenticated_html_posts_are_unauthorized() {
+    let app = app("").await;
+    let response = app
+        .oneshot(with_peer(
+            request("POST", "/")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_control_character_username_does_not_inject_a_header() {
+    let directory = Arc::new(StaticDirectory::new().with_user("\u{1}alice", "secret"));
+    let app = app_with_directory("", directory).await;
+    let response = login(&app, "\u{1}alice", "secret").await;
+    let cookie = cookie_from(response.headers());
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    let (status, _, body) = read_response(response).await;
+    assert_eq!(status, StatusCode::OK);
+    let fields = body.split(':').collect::<Vec<_>>();
+    assert_eq!(fields[2], "");
+}
+
+#[tokio::test]
+async fn an_invalid_session_cookie_does_not_redirect_the_login_page() {
+    let app = app("").await;
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/_auth/login")
+                .header(header::COOKIE, "ldapgate_session=garbage")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn login_rejects_oversized_credentials() {
+    let app = app("").await;
+    for (username, password) in [
+        ("a".repeat(257), "secret".to_string()),
+        ("alice".to_string(), "p".repeat(1025)),
+    ] {
+        let csrf = start_login(&app).await;
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("username", &username)
+            .append_pair("password", &password)
+            .append_pair("csrf_token", &csrf)
+            .finish();
+        let response = app
+            .clone()
+            .oneshot(form_request("/_auth/login", &form))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn logout_with_a_cookie_clears_it() {
+    let app = app("").await;
+    let cookie = cookie_from(login(&app, "alice", "secret").await.headers());
+    let response = app
+        .oneshot(with_peer(
+            request("POST", "/_auth/logout")
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::REFERER, REFERER)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(
+        response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+}
+
+#[tokio::test]
+async fn basic_auth_rejects_empty_and_oversized_credentials() {
+    let directory = Arc::new(CountingDirectory {
+        inner: StaticDirectory::new().with_user("alice", "secret"),
+        calls: AtomicUsize::new(0),
+    });
+    let app = app_with_directory("", directory.clone()).await;
+    for credentials in [
+        STANDARD.encode(":secret"),
+        STANDARD.encode("alice:"),
+        STANDARD.encode(format!("{}:secret", "a".repeat(257))),
+        STANDARD.encode(format!("alice:{}", "p".repeat(1025))),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(with_peer(
+                request("GET", "/")
+                    .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(directory.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_empty_query_keeps_the_redirect_path_clean() {
+    let app = app("").await;
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/?")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(location.contains("redirect=%2F"));
+    assert!(!location.contains("%3F"));
+}
+
+#[tokio::test]
+async fn unauthenticated_html_head_requests_redirect_to_login() {
+    let app = app("").await;
+    let response = app
+        .oneshot(with_peer(
+            request("HEAD", "/")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn login_rejects_an_empty_password_for_a_present_username() {
+    let app = app("").await;
+    let csrf = start_login(&app).await;
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("username", "alice")
+        .append_pair("password", "")
+        .append_pair("csrf_token", &csrf)
+        .finish();
+    let response = app
+        .oneshot(form_request("/_auth/login", &form))
+        .await
+        .unwrap();
+    let (status, _, html) = read_response(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Enter a username and password"));
+}
+
+#[tokio::test]
+async fn logout_without_a_cookie_still_redirects() {
+    let app = app("").await;
+    let response = app
+        .oneshot(with_peer(
+            request("POST", "/_auth/logout")
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::REFERER, REFERER)
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn hsts_is_skipped_for_plain_cookies_and_zero_age() {
+    for extra in [
+        "secure_cookies: false\n  trusted_proxies: [\"127.0.0.1\"]",
+        "secure_cookies: true\n  hsts_max_age: 0\n  trusted_proxies: [\"127.0.0.1\"]",
+    ] {
+        let app = app(extra).await;
+        let response = app
+            .oneshot(with_peer(
+                request("GET", "/_auth/login")
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            response
+                .headers()
+                .get(header::STRICT_TRANSPORT_SECURITY)
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn basic_auth_rejects_non_utf8_credentials() {
+    let app = app("").await;
+    let credentials = STANDARD.encode([0xff_u8, 0xfe]);
+    let response = app
+        .oneshot(with_peer(
+            request("GET", "/")
+                .header(header::AUTHORIZATION, format!("Basic {credentials}"))
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

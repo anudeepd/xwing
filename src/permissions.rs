@@ -141,16 +141,14 @@ fn process_identity(_root: &Path) -> Value {
         use nix::unistd::{Group, User, getegid, geteuid};
         let uid = geteuid();
         let gid = getegid();
-        let user = User::from_uid(uid)
-            .ok()
-            .flatten()
-            .map(|entry| entry.name)
-            .unwrap_or_else(|| uid.as_raw().to_string());
-        let group = Group::from_gid(gid)
-            .ok()
-            .flatten()
-            .map(|entry| entry.name)
-            .unwrap_or_else(|| gid.as_raw().to_string());
+        let user = account_name(
+            User::from_uid(uid).ok().flatten().map(|entry| entry.name),
+            uid.as_raw(),
+        );
+        let group = account_name(
+            Group::from_gid(gid).ok().flatten().map(|entry| entry.name),
+            gid.as_raw(),
+        );
         #[cfg(not(target_vendor = "apple"))]
         let groups = {
             use nix::unistd::getgroups;
@@ -273,21 +271,27 @@ fn can_access(path: &Path, access: &str) -> bool {
         };
         let (uid, gid, mode) = unix_ids(&metadata);
         use nix::unistd::{getegid, geteuid};
-        let process_uid = geteuid().as_raw();
-        let process_gid = getegid().as_raw();
-        let bits = if process_uid == uid {
-            (mode >> 6) & 0o7
-        } else if process_gid == gid {
-            (mode >> 3) & 0o7
-        } else {
-            mode & 0o7
-        };
+        let bits = permission_bits(geteuid().as_raw(), getegid().as_raw(), uid, gid, mode);
         match access {
             "read" => bits & 0o4 != 0,
             "write" => bits & 0o2 != 0,
             "execute" => bits & 0o1 != 0,
             _ => false,
         }
+    }
+}
+
+fn account_name(name: Option<String>, id: u32) -> String {
+    name.unwrap_or_else(|| id.to_string())
+}
+
+fn permission_bits(process_uid: u32, process_gid: u32, uid: u32, gid: u32, mode: u32) -> u32 {
+    if process_uid == uid {
+        (mode >> 6) & 0o7
+    } else if process_gid == gid {
+        (mode >> 3) & 0o7
+    } else {
+        mode & 0o7
     }
 }
 
@@ -395,6 +399,9 @@ mod tests {
         let read = read_context(root.path(), &target);
         assert_eq!(read["operation"], "Read file or folder");
         assert_eq!(read["nodes"][0]["path"], "/file.txt");
+        std::fs::create_dir(root.path().join("folder")).unwrap();
+        let read = read_context(root.path(), &root.path().join("folder"));
+        assert_eq!(read["nodes"][0]["kind"], "directory");
         assert!(read["process"]["user"].as_str().is_some());
         let write = write_context(root.path(), &target);
         assert_eq!(write["operation"], "Upload");
@@ -410,6 +417,8 @@ mod tests {
         );
         assert_eq!(transfer["operation"], "Copy");
         assert_eq!(transfer["nodes"].as_array().unwrap().len(), 3);
+        let transfer = transfer_context(root.path(), "Move", &target, None);
+        assert_eq!(transfer["nodes"].as_array().unwrap().len(), 2);
     }
 
     #[test]
@@ -420,7 +429,17 @@ mod tests {
         assert_eq!(context["nodes"][0]["exists"], false);
         assert_eq!(context["nodes"][0]["path"], "/gone.txt");
         let reasons = context["reason"].as_str().unwrap();
-        assert!(reasons.contains("operating system") || reasons.contains("lacks"));
+        assert!(reasons.contains("operating system"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let blocked = root.path().join("blocked.txt");
+            std::fs::write(&blocked, b"x").unwrap();
+            std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let context = read_context(root.path(), &blocked);
+            let reasons = context["reason"].as_str().unwrap();
+            assert!(reasons.contains("lacks"));
+        }
     }
 
     #[cfg(unix)]
@@ -435,6 +454,7 @@ mod tests {
         assert!(!can_access(&file, "bad"));
         assert!(can_access(Path::new("/etc/passwd"), "read"));
         assert!(!can_access(Path::new("/etc/passwd"), "write"));
+        assert!(!can_access(Path::new("/definitely/missing/xwing"), "read"));
         assert_eq!(symbolic(0o777, "directory"), "drwxrwxrwx");
         assert_eq!(symbolic(0o777, "symlink"), "lrwxrwxrwx");
         assert_eq!(symbolic(0o600, "other"), "-rw-------");
@@ -450,6 +470,19 @@ mod tests {
         let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let context = read_context(dir.path(), &socket);
         assert_eq!(context["nodes"][0]["kind"], "other");
+    }
+
+    #[test]
+    fn account_names_fall_back_to_numeric_ids() {
+        assert_eq!(account_name(Some("alice".to_string()), 1000), "alice");
+        assert_eq!(account_name(None, 1000), "1000");
+    }
+
+    #[test]
+    fn permission_bits_cover_owner_group_and_other() {
+        assert_eq!(permission_bits(1, 2, 1, 2, 0o640), 0o6);
+        assert_eq!(permission_bits(1, 2, 9, 2, 0o640), 0o4);
+        assert_eq!(permission_bits(1, 2, 9, 9, 0o640), 0o0);
     }
 
     #[test]

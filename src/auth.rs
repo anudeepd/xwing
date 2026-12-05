@@ -338,6 +338,33 @@ mod tests {
     }
 
     #[test]
+    fn embedded_anonymous_is_rejected_when_auth_is_required() {
+        let mut settings = settings();
+        settings.require_auth = true;
+        for username in ["", "anonymous"] {
+            let user = ldapgate::AuthUser {
+                username: username.to_string(),
+                display_name: None,
+                groups: Vec::new(),
+                method: ldapgate::AuthMethod::Session,
+            };
+            assert!(identity(&HeaderMap::new(), &settings, None, Some(&user)).is_err());
+        }
+    }
+
+    #[test]
+    fn admin_gate_rejects_an_authenticated_anonymous_identity() {
+        let settings = settings();
+        let identity = Identity {
+            user: "anonymous".to_string(),
+            authenticated: true,
+            trusted_header: true,
+            perms: UserPerms::default(),
+        };
+        assert!(admin_identity(&identity, &settings).is_err());
+    }
+
+    #[test]
     fn permission_checks_cover_every_operation() {
         let mut identity = Identity::anonymous();
         identity.perms = UserPerms {
@@ -346,6 +373,13 @@ mod tests {
             delete: false,
         };
         assert!(require(&identity, &settings(), Operation::Read).is_err());
+        identity.perms = UserPerms {
+            read: true,
+            write: false,
+            delete: false,
+        };
+        assert!(require(&identity, &settings(), Operation::Write).is_err());
+        assert!(require(&identity, &settings(), Operation::Delete).is_err());
         identity.perms = UserPerms {
             read: true,
             write: true,

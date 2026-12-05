@@ -47,18 +47,27 @@ pub fn asset(name: &str) -> String {
 
 /// Serialize bootstrap data for a script tag. Escaping `<`, `>`, `&` prevents
 /// a user-controlled filename from closing the tag.
+fn serialization_error(err: serde_json::Error) -> AppError {
+    tracing::error!(error = %err, "could not serialize template bootstrap");
+    AppError::message(
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal Server Error",
+    )
+}
+
 pub fn script_json<T: Serialize>(value: &T) -> AppResult<String> {
-    let text = serde_json::to_string(value).map_err(|err| {
-        tracing::error!(error = %err, "could not serialize template bootstrap");
-        AppError::message(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-        )
-    })?;
-    Ok(text
-        .replace('<', "\\u003c")
+    let text = serde_json::to_string(value).map_err(serialization_error)?;
+    Ok(escape_script_json(text))
+}
+
+fn script_json_value(value: &JsonValue) -> String {
+    escape_script_json(value.to_string())
+}
+
+fn escape_script_json(text: String) -> String {
+    text.replace('<', "\\u003c")
         .replace('>', "\\u003e")
-        .replace('&', "\\u0026"))
+        .replace('&', "\\u0026")
 }
 
 pub fn render_index<T: Serialize>(
@@ -93,7 +102,7 @@ pub fn render_editor(
     csp_nonce: &str,
     auth_idle_timeout: u64,
 ) -> AppResult<String> {
-    let editor_bootstrap_json = script_json(bootstrap)?;
+    let editor_bootstrap_json = script_json_value(bootstrap);
     render(
         env,
         "editor.html",
@@ -117,10 +126,10 @@ pub fn render_admin(
     ldap_configured: bool,
     auth_idle_timeout: u64,
 ) -> AppResult<String> {
-    let admin_bootstrap_json = script_json(&serde_json::json!({
+    let admin_bootstrap_json = script_json_value(&serde_json::json!({
         "user": user,
         "ldapConfigured": ldap_configured,
-    }))?;
+    }));
     render(
         env,
         "admin.html",
@@ -198,6 +207,18 @@ fn render(env: &Environment<'static>, name: &str, context: minijinja::Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Once;
+
+    fn init_tracing() {
+        INIT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_test_writer()
+                .finish();
+            let _ = tracing::subscriber::set_global_default(subscriber);
+        });
+        static INIT: Once = Once::new();
+    }
 
     #[test]
     fn every_embedded_template_renders() {
@@ -263,6 +284,7 @@ mod tests {
 
     #[test]
     fn missing_templates_and_render_errors_are_internal_errors() {
+        init_tracing();
         let env = environment();
         assert_eq!(
             render(&env, "missing.html", minijinja::context! {})
@@ -295,17 +317,76 @@ mod tests {
 
     #[test]
     fn bootstrap_serialization_errors_are_internal_errors() {
+        init_tracing();
         assert_eq!(
             script_json(&FailingSerialize).unwrap_err().status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            render_index(&environment(), &FailingSerialize, "/", "alice", 60)
+                .unwrap_err()
+                .status,
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         );
     }
 
     #[test]
     fn assets_and_filters_are_available() {
-        let env = environment();
+        let mut env = environment();
         let template = env.get_template("index.html").unwrap();
         let _ = template;
         assert!(asset("app.js").starts_with("/static/assets/"));
+        assert_eq!(asset("missing.js"), "/static/assets/missing.js");
+        env.add_template("size.html", "{{ bytes|human_size }}")
+            .unwrap();
+        let rendered = env
+            .get_template("size.html")
+            .unwrap()
+            .render(minijinja::context! { bytes => 1536_u64 })
+            .unwrap();
+        assert_eq!(rendered, crate::files::human_size(1536));
+    }
+
+    #[test]
+    fn script_json_escapes_markup_characters() {
+        let encoded = script_json(&serde_json::json!({"name": "<a>&"})).unwrap();
+        assert!(!encoded.contains('<'));
+        assert!(!encoded.contains('>'));
+        assert!(!encoded.contains('&'));
+    }
+
+    #[tokio::test]
+    async fn directory_index_renders_the_generic_bootstrap() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("a.txt"), b"hello").unwrap();
+        let mut settings = crate::config::Settings::new(root);
+        settings.validate().unwrap();
+        let state = crate::state::AppState::new(settings).unwrap();
+        let identity = crate::auth::Identity {
+            user: "alice".to_string(),
+            authenticated: true,
+            trusted_header: false,
+            perms: crate::config::UserPerms::default(),
+        };
+        let meta = crate::auth::RequestMeta::new(identity, None, None, "test".to_string());
+        let resolved = crate::paths::resolve(&state.settings, "/", true).unwrap();
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::ACCEPT,
+            axum::http::HeaderValue::from_static("text/html"),
+        );
+        let response = crate::routes::browse::serve_directory(
+            &state,
+            &meta,
+            &resolved,
+            &headers,
+            &axum::http::Method::GET,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
     }
 }

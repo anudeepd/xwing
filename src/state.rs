@@ -48,18 +48,8 @@ impl AppState {
             Some(mut config) => {
                 config.proxy.idle_timeout = settings.auth_idle_timeout;
                 let environment = crate::templates::environment();
-                let renderer: ldapgate::LoginRenderer = Arc::new(move |context| {
-                    crate::templates::render_login(
-                        &environment,
-                        context.app_name,
-                        context.action,
-                        context.redirect,
-                        context.error,
-                        context.csrf,
-                        context.nonce,
-                    )
-                    .unwrap_or_else(|_| fallback_login(context))
-                });
+                let renderer: ldapgate::LoginRenderer =
+                    Arc::new(move |context| render_login_page(&environment, context));
                 Some(ldapgate::AuthState::from_config(config)?.with_login_renderer(renderer))
             }
             None => None,
@@ -123,6 +113,24 @@ fn fallback_login(context: &ldapgate::LoginRender<'_>) -> String {
     )
 }
 
+/// Render the embedded login template, falling back to the LDAPGate page when
+/// the template environment cannot render it.
+pub fn render_login_page(
+    environment: &minijinja::Environment<'static>,
+    context: &ldapgate::LoginRender<'_>,
+) -> String {
+    crate::templates::render_login(
+        environment,
+        context.app_name,
+        context.action,
+        context.redirect,
+        context.error,
+        context.csrf,
+        context.nonce,
+    )
+    .unwrap_or_else(|_| fallback_login(context))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +161,98 @@ mod tests {
         let error = crate::error::AppError::message(StatusCode::OK, "detail");
         let page = state.render_error_page(StatusCode::OK, &error).unwrap();
         assert!(page.contains("X-wing"));
+    }
+
+    #[tokio::test]
+    async fn render_error_uses_detail_for_client_and_server_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        for status in [StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR] {
+            let error = crate::error::AppError::message(status, "specific detail");
+            let page = state.render_error_page(status, &error).unwrap();
+            assert!(page.contains("specific detail"));
+        }
+    }
+
+    #[test]
+    fn login_page_renders_and_falls_back() {
+        let context = ldapgate::LoginRender {
+            app_name: "X-wing",
+            action: "/_auth/login",
+            csrf: "csrf",
+            redirect: "/",
+            error: Some("bad"),
+            nonce: "nonce",
+        };
+        let rendered = render_login_page(&crate::templates::environment(), &context);
+        assert!(rendered.contains("Sign in"));
+        let empty = minijinja::Environment::new();
+        let fallback = render_login_page(&empty, &context);
+        assert!(fallback.contains("Sign in"));
+    }
+
+    #[tokio::test]
+    async fn state_builds_embedded_ldap_auth_and_rejects_invalid_configs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let config = dir.path().join("ldap.yaml");
+        std::fs::write(
+            &config,
+            r#"
+ldap:
+  url: ldap://127.0.0.1:1
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={username})"
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secure_cookies: false
+"#,
+        )
+        .unwrap();
+        let mut settings = Settings::new(root.clone());
+        settings.ldap_config = Some(config);
+        settings.audit_db = Some(dir.path().join("audit.db"));
+        settings.auth_idle_timeout = 45;
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        assert!(state.auth.is_some());
+
+        let ca = dir.path().join("garbage.pem");
+        std::fs::write(
+            &ca,
+            "-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let broken = dir.path().join("broken.yaml");
+        std::fs::write(
+            &broken,
+            format!(
+                r#"
+ldap:
+  url: ldaps://127.0.0.1:1
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={{username}})"
+  allowed_users: [alice]
+  tls_ca_cert_file: {}
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secure_cookies: false
+"#,
+                ca.display()
+            ),
+        )
+        .unwrap();
+        let mut settings = Settings::new(root);
+        settings.ldap_config = Some(broken);
+        settings.audit_db = Some(dir.path().join("audit2.db"));
+        settings.validate().unwrap();
+        assert!(AppState::new(settings).is_err());
     }
 }

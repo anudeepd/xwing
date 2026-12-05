@@ -75,9 +75,9 @@ struct BasicCacheEntry {
 impl AuthState {
     pub fn new(config: Config, directory: Arc<dyn Directory>) -> Result<Self, ConfigError> {
         config.validate()?;
-        let sessions = SessionManager::new(&config.proxy).map_err(|_| ConfigError::WeakSecret)?;
-        let header_name = HeaderName::from_bytes(config.proxy.user_header.as_bytes())
-            .map_err(|_| ConfigError::Invalid("proxy.user_header is invalid".to_string()))?;
+        let sessions = SessionManager::new(&config.proxy).expect("validated session manager");
+        let header_name =
+            HeaderName::from_bytes(config.proxy.user_header.as_bytes()).expect("validated header");
         let trusted_proxies = config.proxy.trusted_proxy_networks();
         let rate = RateLimiter::new(
             config.proxy.rate_limit_state_path.clone(),
@@ -242,10 +242,11 @@ async fn authenticated_request(
         } else {
             unauthorized(state)
         };
-        if clear_session
-            && let Ok(value) = HeaderValue::from_str(&state.inner.sessions.clear_cookie())
-        {
-            response.headers_mut().append(header::SET_COOKIE, value);
+        if clear_session {
+            response.headers_mut().append(
+                header::SET_COOKIE,
+                header_value(state.inner.sessions.clear_cookie()),
+            );
         }
         return response;
     };
@@ -261,11 +262,11 @@ async fn authenticated_request(
     inject_forwarded_headers(state, &mut request, client, scheme);
 
     let mut response = next.run(request).await;
-    if let Some((token, claims)) = refresh
-        && let Ok(value) =
-            HeaderValue::from_str(&state.inner.sessions.cookie_header(&token, &claims))
-    {
-        response.headers_mut().append(header::SET_COOKIE, value);
+    if let Some((token, claims)) = refresh {
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            header_value(state.inner.sessions.cookie_header(&token, &claims)),
+        );
     }
     response
 }
@@ -384,22 +385,16 @@ async fn login_route(state: &AuthState, request: Request, client: &ClientInfo) -
                         .sessions
                         .cookie_header(&grant.token, &grant.claims);
                     let mut response = redirect(&redirect_to);
-                    if let Ok(value) = HeaderValue::from_str(&cookie) {
-                        response.headers_mut().append(header::SET_COOKIE, value);
-                    }
-                    info!(
-                        user = %username_log(&state.inner.config.proxy, &user.username),
-                        ip = %client.ip,
-                        "login succeeded"
-                    );
+                    response
+                        .headers_mut()
+                        .append(header::SET_COOKIE, header_value(cookie));
+                    let log_user = username_log(&state.inner.config.proxy, &user.username);
+                    info!(user = %log_user, ip = %client.ip, "login succeeded");
                     response
                 }
                 Err(DirectoryError::InvalidCredentials) => {
-                    debug!(
-                        user = %username_log(&state.inner.config.proxy, username),
-                        ip = %client.ip,
-                        "login failed"
-                    );
+                    let log_user = username_log(&state.inner.config.proxy, username);
+                    debug!(user = %log_user, ip = %client.ip, "login failed");
                     state.inner.rate.record_failure(&client.ip, username);
                     login_response(
                         state,
@@ -446,9 +441,10 @@ async fn logout_route(state: &AuthState, request: Request) -> Response {
         state.inner.sessions.revoke_token(token);
     }
     let mut response = redirect(&state.inner.config.proxy.login_path);
-    if let Ok(value) = HeaderValue::from_str(&state.inner.sessions.clear_cookie()) {
-        response.headers_mut().append(header::SET_COOKIE, value);
-    }
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        header_value(state.inner.sessions.clear_cookie()),
+    );
     response
 }
 
@@ -565,11 +561,15 @@ fn login_redirect(state: &AuthState, path: &str, query: Option<&str>) -> Respons
     ))
 }
 
+fn header_value(value: String) -> HeaderValue {
+    HeaderValue::from_str(&value).expect("internally generated header value")
+}
+
 fn redirect(location: &str) -> Response {
     let mut response = StatusCode::SEE_OTHER.into_response();
-    if let Ok(value) = HeaderValue::from_str(location) {
-        response.headers_mut().insert(header::LOCATION, value);
-    }
+    response
+        .headers_mut()
+        .insert(header::LOCATION, header_value(location.to_string()));
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -664,14 +664,12 @@ fn inject_forwarded_headers(
     client: &ClientInfo,
     scheme: &str,
 ) {
-    if !client.direct_ip.is_empty()
-        && let Ok(value) = HeaderValue::from_str(&client.direct_ip)
-    {
-        request.headers_mut().insert("x-forwarded-for", value);
-    }
-    if let Ok(value) = HeaderValue::from_str(scheme) {
-        request.headers_mut().insert("x-forwarded-proto", value);
-    }
+    request
+        .headers_mut()
+        .insert("x-forwarded-for", header_value(client.direct_ip.clone()));
+    request
+        .headers_mut()
+        .insert("x-forwarded-proto", header_value(scheme.to_string()));
     if let Some(host) = request
         .headers()
         .get(header::HOST)
@@ -687,9 +685,11 @@ fn inject_forwarded_headers(
                     .iter()
                     .any(|trusted| trusted.eq_ignore_ascii_case(value))
         })
-        && let Ok(value) = HeaderValue::from_str(host)
     {
-        request.headers_mut().insert("x-forwarded-host", value);
+        let host = host.to_string();
+        request
+            .headers_mut()
+            .insert("x-forwarded-host", header_value(host));
     }
 }
 
@@ -818,9 +818,7 @@ fn url_matches_host(value: &str, host: &str) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
-    let Some(url_host) = url.host_str() else {
-        return false;
-    };
+    let url_host = url.host_str().expect("http URLs have a host");
     let Some((host_name, host_port)) = host_parts(host) else {
         return false;
     };
@@ -905,16 +903,13 @@ fn apply_security_headers(state: &AuthState, response: &mut Response, path: &str
         headers
             .entry("cross-origin-opener-policy")
             .or_insert(HeaderValue::from_static("same-origin"));
-        if state.inner.config.proxy.secure_cookies
-            && state.inner.config.proxy.hsts_max_age > 0
-            && let Ok(value) = HeaderValue::from_str(&format!(
-                "max-age={}; includeSubDomains",
-                state.inner.config.proxy.hsts_max_age
-            ))
-        {
+        if state.inner.config.proxy.secure_cookies && state.inner.config.proxy.hsts_max_age > 0 {
             headers
                 .entry(header::STRICT_TRANSPORT_SECURITY)
-                .or_insert(value);
+                .or_insert(header_value(format!(
+                    "max-age={}; includeSubDomains",
+                    state.inner.config.proxy.hsts_max_age
+                )));
         }
     }
     if path.starts_with("/_auth/") || (status.is_client_error() || status.is_server_error()) {
@@ -1202,5 +1197,245 @@ mod tests {
         let grant = manager.issue("alice", "").unwrap();
         manager.revoke_token(&grant.token);
         assert!(manager.verify(&grant.token, "").is_err());
+    }
+
+    fn test_state(proxy: &str, users: &[(&str, &str)]) -> AuthState {
+        let mut directory = crate::directory::StaticDirectory::new();
+        for (user, password) in users {
+            directory = directory.with_user(user, password);
+        }
+        let proxy = proxy.replace('\n', "\n  ");
+        AuthState::new(
+            crate::config::Config::from_yaml(&format!(
+                "ldap:\n  url: ldap://127.0.0.1:1\n  base_dn: dc=example,dc=com\n  user_filter: \"(uid={{username}})\"\n  allowed_users: [alice]\n  block_plaintext_ldap: false\nproxy:\n  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\n  {proxy}\n"
+            ))
+            .unwrap(),
+            Arc::new(directory),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn client_info_handles_missing_peers_and_trusted_chains() {
+        let state = test_state(
+            "secure_cookies: false\ntrusted_proxies: [\"127.0.0.1/32\"]",
+            &[],
+        );
+        let request = Request::builder()
+            .uri("/")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "unknown");
+        assert_eq!(info.direct_ip, "unknown");
+
+        let mut request = Request::builder()
+            .uri("/")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "127.0.0.1");
+
+        request.headers_mut().insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("10.1.1.1, 127.0.0.1, 127.0.0.1"),
+        );
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "10.1.1.1");
+
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "127.0.0.1");
+
+        request
+            .headers_mut()
+            .insert("x-forwarded-for", HeaderValue::from_static("not-an-ip"));
+        let info = client_info(&state, &request);
+        assert_eq!(info.ip, "127.0.0.1");
+    }
+
+    #[test]
+    fn effective_scheme_rejects_unknown_forwarded_protocols() {
+        let state = test_state(
+            "secure_cookies: false\ntrusted_proxies: [\"127.0.0.1/32\"]",
+            &[],
+        );
+        let mut request = Request::builder()
+            .uri("/")
+            .header("x-forwarded-proto", "ftp")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+        assert_eq!(effective_scheme(&state, &request), "http");
+        request
+            .headers_mut()
+            .insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        assert_eq!(effective_scheme(&state, &request), "http");
+        assert_eq!(
+            effective_scheme(&test_state("secure_cookies: false", &[]), &request),
+            "http"
+        );
+    }
+
+    #[test]
+    fn same_origin_rejects_a_missing_referer() {
+        let config: ProxyConfig = serde_yaml::from_str(
+            "secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\nsecure_cookies: false\n",
+        )
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("files.example"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://files.example"),
+        );
+        assert!(!same_origin(&config, &headers));
+    }
+
+    #[test]
+    fn unauthorized_omits_an_invalid_challenge() {
+        let state = test_state("secure_cookies: false\napp_name: \"bad\\nname\"", &[]);
+        let response = unauthorized(&state);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get(header::WWW_AUTHENTICATE).is_none());
+    }
+
+    #[test]
+    fn forwarded_headers_skip_missing_untrusted_and_unsafe_hosts() {
+        let state = test_state(
+            "secure_cookies: false\ntrusted_hosts: [\"files.example\"]",
+            &[],
+        );
+        let client = ClientInfo {
+            ip: "127.0.0.1".to_string(),
+            direct_ip: "127.0.0.1".to_string(),
+            user_agent: String::new(),
+        };
+        let mut request = Request::builder()
+            .uri("/")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        inject_forwarded_headers(&state, &mut request, &client, "https");
+        assert_eq!(request.headers()["x-forwarded-for"], "127.0.0.1");
+        assert_eq!(request.headers()["x-forwarded-proto"], "https");
+        assert!(request.headers().get("x-forwarded-host").is_none());
+
+        let mut request = Request::builder()
+            .uri("/")
+            .header(header::HOST, "other.example")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        inject_forwarded_headers(&state, &mut request, &client, "http");
+        assert!(request.headers().get("x-forwarded-host").is_none());
+
+        let mut request = Request::builder()
+            .uri("/")
+            .header(header::HOST, "bad/host")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        inject_forwarded_headers(&state, &mut request, &client, "https");
+        assert!(request.headers().get("x-forwarded-host").is_none());
+
+        let mut request = Request::builder()
+            .uri("/")
+            .header(header::HOST, "files.example")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        inject_forwarded_headers(&state, &mut request, &client, "https");
+        assert_eq!(request.headers()["x-forwarded-host"], "files.example");
+    }
+
+    #[tokio::test]
+    async fn basic_auth_ignores_an_expired_cache_entry() {
+        let state = test_state("secure_cookies: false", &[("alice", "secret")]);
+        let client = ClientInfo {
+            ip: "127.0.0.1".to_string(),
+            direct_ip: "127.0.0.1".to_string(),
+            user_agent: "ua".to_string(),
+        };
+        let credentials = STANDARD.encode("alice:secret");
+        state.inner.basic_cache.insert(
+            hash_header(&credentials),
+            BasicCacheEntry {
+                user: AuthUser {
+                    username: "stale".to_string(),
+                    display_name: None,
+                    groups: Vec::new(),
+                    method: AuthMethod::Basic,
+                },
+                expires: Instant::now() - Duration::from_secs(1),
+            },
+        );
+        let user = basic_auth(&state, &client, &credentials).await.unwrap();
+        assert_eq!(user.username, "alice");
+        assert_eq!(
+            state
+                .inner
+                .basic_cache
+                .get(&hash_header(&credentials))
+                .unwrap()
+                .user
+                .username,
+            "alice"
+        );
+    }
+
+    #[tokio::test]
+    async fn basic_auth_with_a_zero_cache_ttl_does_not_cache() {
+        let state = test_state(
+            "secure_cookies: false\nbasic_auth_cache_ttl: 0",
+            &[("alice", "secret")],
+        );
+        let client = ClientInfo {
+            ip: "127.0.0.1".to_string(),
+            direct_ip: "127.0.0.1".to_string(),
+            user_agent: "ua".to_string(),
+        };
+        let credentials = STANDARD.encode("alice:secret");
+        assert!(basic_auth(&state, &client, &credentials).await.is_ok());
+        assert!(state.inner.basic_cache.is_empty());
+    }
+
+    fn raw_config() -> crate::config::Config {
+        serde_yaml::from_str(
+            "ldap:\n  url: ldap://127.0.0.1:1\n  base_dn: dc=example,dc=com\n  user_filter: \"(uid={username})\"\n  allowed_users: [alice]\n  block_plaintext_ldap: false\nproxy:\n  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8\n  secure_cookies: false\n",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn auth_state_construction_reports_each_configuration_error() {
+        let directory = Arc::new(crate::directory::StaticDirectory::new());
+        let mut invalid = raw_config();
+        invalid.proxy.session_cookie_name = "bad name".to_string();
+        assert!(AuthState::new(invalid, directory.clone()).is_err());
+        let mut weak = raw_config();
+        weak.proxy.secret_key = "short".to_string();
+        assert!(AuthState::new(weak, directory.clone()).is_err());
+        let mut header = raw_config();
+        header.proxy.user_header = "bad header".to_string();
+        assert!(AuthState::new(header, directory.clone()).is_err());
+        assert!(AuthState::from_config(raw_config()).is_ok());
+        let mut broken = raw_config();
+        broken.ldap.tls_ca_cert_file = Some(std::path::PathBuf::from("/definitely/missing.pem"));
+        assert!(AuthState::from_config(broken).is_err());
+        assert!(AuthState::from_path(std::path::Path::new("/definitely/missing.yaml")).is_err());
+    }
+
+    #[test]
+    fn host_parsing_rejects_empty_and_malformed_hosts() {
+        assert!(host_parts("").is_none());
+        assert!(host_parts("bad host").is_none());
+        assert_eq!(
+            host_parts("files.example:8443"),
+            Some(("files.example".to_string(), Some(8443)))
+        );
     }
 }

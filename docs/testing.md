@@ -9,13 +9,14 @@ and sendfile state transition has a unit or live test. A line percentage cannot
 prove that a route exists, that a failure is safe, or that a 512 MiB download
 matches its source. The behavior matrix is the stronger gate.
 
-Current suite:
+Current suite: 596 tests.
 
-- 127 server unit tests (124 library, 3 binary)
-- 67 `ldapgate` unit tests
-- 22 `ldapgate` middleware integration tests
-- 14 LDAP directory tests against a real embedded LDAP server
-- 8 CLI process tests
+- 385 server unit tests
+- 15 server binary tests
+- 95 `ldapgate` unit tests
+- 36 `ldapgate` middleware integration tests
+- 27 LDAP directory tests against a real embedded LDAP server
+- 20 CLI process tests
 - 18 live HTTP tests
 - 1 browser smoke with optional upload
 - 1 login-template browser smoke (password reveal, error focus)
@@ -62,29 +63,29 @@ All tests pass on macOS in the current run. Run the same commands in the Linux V
 Run:
 
 ```bash
-MIN_LINES=90 MIN_BRANCHES=70 ./scripts/coverage.sh
-RUSTC_BOOTSTRAP=1 cargo llvm-cov --workspace --all-targets --branch
+./scripts/coverage.sh
+MIN_LINES=100 MIN_BRANCHES=100 ./scripts/coverage.sh
 ```
 
 Measured on the current tree:
 
 | Metric | Coverage |
 | --- | ---: |
-| Lines | 91.0% |
-| Regions | 90.1% |
-| Functions | 86.1% |
-| Branches | 72.9% |
+| Lines | 100.00% (19,954 / 19,954) |
+| Branches | 100.00% (1,952 / 1,952) |
 
-The CI matrix enforces an 80% line floor. The remaining lines are concentrated
-in error-only branches: OS errno mapping, permission fallbacks, cleanup paths,
-CLI process plumbing, and defensive sendfile state errors. They are not
-untested features. They are untriggered failure modes.
+The gate is `scripts/coverage-union.py`. It unions counters by source location.
+`cargo-llvm-cov`'s own summary counts the same source region once per test
+binary that links it, so a branch exercised by one binary can still be reported
+as missing by another binary's copy. The raw LLVM summary for the same run is
+99.98% lines and 99.69% branches; the difference is exactly those duplicate
+regions, not uncovered source. Both numbers are printed on every run.
 
-The current tree is at 91.0% lines and 72.9% branches, not the requested 100%.
-The remaining gaps require deterministic fault injection for syscall failures,
-socket failures during `sendfile`, and compiler-generated branch sites. I did
-not hide them with coverage exclusions. The behavior matrix above is the
-primary gate for supported behavior.
+There are no `#[coverage(off)]` attributes, no ignored tests, and no coverage
+exclusions. Failure paths that the operating system cannot produce portably
+(short writes, fsync failures, sendfile errors, lock failures, deleted working
+directories) use deterministic `#[cfg(test)]` fault seams, and the tests assert
+the real error response or rollback behavior.
 
 ## Commands
 

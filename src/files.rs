@@ -11,6 +11,33 @@ use serde::Serialize;
 use crate::error::{AppError, AppResult};
 use crate::paths::{is_ignored_component, is_staging_name, is_stale_staging_name};
 
+#[cfg(test)]
+mod failpoints {
+    use std::cell::Cell;
+    use std::io::ErrorKind;
+
+    thread_local! {
+        static NAME: Cell<bool> = const { Cell::new(false) };
+        static METADATA: Cell<Option<ErrorKind>> = const { Cell::new(None) };
+    }
+
+    pub fn fail_name() {
+        NAME.with(|slot| slot.set(true));
+    }
+
+    pub fn take_name_failure() -> bool {
+        NAME.with(Cell::take)
+    }
+
+    pub fn fail_metadata(kind: ErrorKind) {
+        METADATA.with(|slot| slot.set(Some(kind)));
+    }
+
+    pub fn take_metadata_failure() -> Option<ErrorKind> {
+        METADATA.with(Cell::take)
+    }
+}
+
 pub const DEFAULT_STALE_STAGING: Duration = Duration::from_secs(6 * 3600);
 pub const EDITOR_FULL_EDIT_MAX: u64 = 32 * 1024 * 1024;
 pub const EDITOR_PREVIEW_BYTES: u64 = 1024 * 1024;
@@ -73,6 +100,22 @@ pub struct FilePayload {
     pub editable: bool,
 }
 
+fn entry_name(child: &std::fs::DirEntry) -> Option<String> {
+    #[cfg(test)]
+    if failpoints::take_name_failure() {
+        return None;
+    }
+    child.file_name().to_str().map(str::to_string)
+}
+
+fn entry_metadata(child: &std::fs::DirEntry) -> std::io::Result<std::fs::Metadata> {
+    #[cfg(test)]
+    if let Some(kind) = failpoints::take_metadata_failure() {
+        return Err(std::io::Error::from(kind));
+    }
+    child.metadata()
+}
+
 /// Scan one folder. Abandoned upload staging files older than `stale_after`
 /// are removed here, so a crash never leaves hidden bytes forever.
 pub fn list_dir(path: &Path, stale_after: Duration) -> AppResult<Vec<FileEntry>> {
@@ -80,11 +123,8 @@ pub fn list_dir(path: &Path, stale_after: Duration) -> AppResult<Vec<FileEntry>>
         .map_err(|err| AppError::from_io(&err, "Could not open that folder"))?;
     let now = SystemTime::now();
     let mut entries = Vec::new();
-    for child in scan {
-        let Ok(child) = child else {
-            continue;
-        };
-        let Some(name) = child.file_name().to_str().map(str::to_string) else {
+    for child in scan.flatten() {
+        let Some(name) = entry_name(&child) else {
             continue;
         };
         if is_staging_name(&name) {
@@ -95,19 +135,14 @@ pub fn list_dir(path: &Path, stale_after: Duration) -> AppResult<Vec<FileEntry>>
             continue;
         }
         let child_path = child.path();
-        let (metadata, is_dir) = match child.metadata() {
-            Ok(metadata) => {
-                let is_dir = metadata.is_dir();
-                (metadata, is_dir)
-            }
+        let metadata = match entry_metadata(&child) {
+            Ok(metadata) => metadata,
             Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
                 return Err(AppError::forbidden("Permission denied"));
             }
-            Err(_) => match std::fs::symlink_metadata(&child_path) {
-                Ok(metadata) => (metadata, false),
-                Err(_) => continue,
-            },
+            Err(_) => continue,
         };
+        let is_dir = metadata.is_dir();
         let editable = !is_dir && is_editable_with(&child_path, Some(&metadata));
         entries.push(FileEntry {
             path: child_path,
@@ -132,15 +167,13 @@ fn reap_staging(child: &std::fs::DirEntry, name: &str, stale_after: Duration, no
     if !is_stale_staging_name(name) {
         return;
     }
-    let Ok(metadata) = child.metadata() else {
+    let Ok(metadata) = entry_metadata(child) else {
         return;
     };
     if !metadata.is_file() {
         return;
     }
-    let Ok(modified) = metadata.modified() else {
-        return;
-    };
+    let modified = metadata.modified().unwrap_or(now);
     let age = now.duration_since(modified).unwrap_or_default();
     if age >= stale_after {
         let _ = std::fs::remove_file(child.path());
@@ -204,11 +237,11 @@ fn is_editable_uncached(path: &Path) -> bool {
 
 fn looks_like_text(path: &Path) -> bool {
     use std::io::Read;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
     let mut head = vec![0_u8; BINARY_SNIFF_BYTES];
-    let Ok(read) = file.read(&mut head) else {
+    let Some(read) = std::fs::File::open(path)
+        .ok()
+        .and_then(|mut file| file.read(&mut head).ok())
+    else {
         return false;
     };
     head.truncate(read);
@@ -286,6 +319,9 @@ mod more_tests {
         let env = dir.path().join(".env");
         std::fs::write(&env, b"plain text").unwrap();
         assert!(!is_editable(&env));
+        let env_local = dir.path().join(".env.local");
+        std::fs::write(&env_local, b"plain text").unwrap();
+        assert!(!is_editable(&env_local));
         let binary = dir.path().join("image.png");
         std::fs::write(&binary, b"\x89PNG").unwrap();
         assert!(!is_editable(&binary));
@@ -299,10 +335,23 @@ mod more_tests {
     }
 
     #[test]
+    fn unreadable_file_is_not_editable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret.txt");
+        std::fs::write(&path, b"text").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let editable = is_editable(&path);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(editable, nix::unistd::geteuid().is_root());
+    }
+
+    #[test]
     fn listing_sorts_directories_first_and_skips_metadata() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("z-dir")).unwrap();
         std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.path().join("B.TXT"), b"b").unwrap();
         std::fs::write(dir.path().join(".DS_Store"), b"x").unwrap();
         std::fs::write(
             dir.path()
@@ -311,9 +360,69 @@ mod more_tests {
         )
         .unwrap();
         let entries = list_dir(dir.path(), DEFAULT_STALE_STAGING).unwrap();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 3);
         assert!(entries[0].is_dir);
         assert_eq!(entries[1].name, "a.txt");
+        assert_eq!(entries[2].name, "B.TXT");
+    }
+
+    #[test]
+    fn listing_skips_fresh_staging_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".x.upload-part-nope"), b"x").unwrap();
+        let entries = list_dir(dir.path(), Duration::from_secs(60)).unwrap();
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn listing_skips_names_that_are_not_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"x").unwrap();
+        failpoints::fail_name();
+        let entries = list_dir(dir.path(), Duration::from_secs(60)).unwrap();
+        assert!(entries.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn listing_reports_permission_denied_from_entry_metadata() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::write(inner.join("a.txt"), b"x").unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let result = list_dir(&inner, DEFAULT_STALE_STAGING);
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            result.unwrap_err().status,
+            axum::http::StatusCode::FORBIDDEN
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_reap_ignores_unreadable_entries() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let staging = inner.join(".x.upload-part-0123456789abcdef0123456789abcdef");
+        std::fs::write(&staging, b"x").unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let entries = list_dir(&inner, DEFAULT_STALE_STAGING);
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(entries.unwrap().is_empty());
+        assert!(staging.exists());
+    }
+
+    #[test]
+    fn listing_skips_transient_metadata_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"x").unwrap();
+        failpoints::fail_metadata(std::io::ErrorKind::NotFound);
+        let entries = list_dir(dir.path(), DEFAULT_STALE_STAGING).unwrap();
+        assert!(entries.is_empty());
     }
 
     #[test]
@@ -336,11 +445,8 @@ mod more_tests {
         let dir = tempfile::tempdir().unwrap();
         symlink("/missing-target", dir.path().join("broken")).unwrap();
         let entries = list_dir(dir.path(), Duration::from_secs(60)).unwrap();
-        assert!(
-            entries
-                .iter()
-                .any(|entry| entry.name == "broken" && !entry.is_dir)
-        );
+        let broken = entries.iter().find(|entry| entry.name == "broken").unwrap();
+        assert!(!broken.is_dir);
 
         let staging = dir
             .path()
@@ -366,15 +472,25 @@ mod more_tests {
     }
 
     #[test]
-    fn editable_cache_is_cleared_when_it_grows_too_large() {
+    fn editable_cache_reuses_entries_until_size_or_mtime_changes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.txt");
         std::fs::write(&path, b"text").unwrap();
+        assert!(is_editable(&path));
+        assert!(is_editable(&path));
+        let settled = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::set_times(&path, std::fs::FileTimes::new().set_modified(settled)).unwrap();
+        assert!(is_editable(&path));
+        std::fs::write(&path, b"longer").unwrap();
+        assert!(is_editable(&path));
+
         let cache = editable_cache();
         for index in 0..100_001 {
             cache.insert(dir.path().join(format!("fake{index}")), (0, None, false));
         }
-        assert!(is_editable(&path));
+        let fresh = dir.path().join("fresh.txt");
+        std::fs::write(&fresh, b"fresh").unwrap();
+        assert!(is_editable(&fresh));
         assert!(cache.len() < 100_001);
     }
 
@@ -389,9 +505,7 @@ mod more_tests {
     #[test]
     fn unreadable_directory_reports_permission_denied() {
         use std::os::unix::fs::PermissionsExt;
-        if nix::unistd::geteuid().is_root() {
-            return;
-        }
+        let root = nix::unistd::geteuid().is_root();
         let dir = tempfile::tempdir().unwrap();
         let inner = dir.path().join("inner");
         std::fs::create_dir(&inner).unwrap();
@@ -399,6 +513,6 @@ mod more_tests {
         std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).unwrap();
         let result = list_dir(&inner, DEFAULT_STALE_STAGING);
         std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(result.is_err());
+        assert_eq!(result.is_err(), !root);
     }
 }

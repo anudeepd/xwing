@@ -90,9 +90,6 @@ fn clean_relative(raw: &str) -> AppResult<PathBuf> {
         if part == ".." {
             return Err(AppError::forbidden("Forbidden"));
         }
-        if part.contains('\0') {
-            return Err(AppError::bad_request("Invalid path"));
-        }
         clean.push(part);
     }
     Ok(clean)
@@ -125,39 +122,33 @@ fn resolve_keeping_final(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
     Ok(parent.join(name))
 }
 
+fn canonicalize_existing(path: &Path) -> AppResult<Option<PathBuf>> {
+    match std::fs::canonicalize(path) {
+        Ok(path) => Ok(Some(path)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(AppError::from_io(&err, "Could not resolve that path")),
+    }
+}
+
 fn resolve_missing(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
     let mut ancestor = candidate.to_path_buf();
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     loop {
-        match std::fs::canonicalize(&ancestor) {
-            Ok(resolved) => {
-                if !is_within(root, &resolved) {
-                    return Err(AppError::forbidden("Forbidden"));
-                }
-                let mut result = resolved;
-                for part in tail.iter().rev() {
-                    result.push(part);
-                }
-                return Ok(result);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let Some(name) = ancestor.file_name() else {
-                    return Err(AppError::forbidden("Forbidden"));
-                };
-                tail.push(name.to_os_string());
-                let Some(parent) = ancestor.parent() else {
-                    return Err(AppError::forbidden("Forbidden"));
-                };
-                if parent == ancestor {
-                    return Err(AppError::forbidden("Forbidden"));
-                }
-                ancestor = parent.to_path_buf();
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+        if let Some(resolved) = canonicalize_existing(&ancestor)? {
+            if !is_within(root, &resolved) {
                 return Err(AppError::forbidden("Forbidden"));
             }
-            Err(err) => return Err(AppError::from_io(&err, "Could not resolve that path")),
+            let mut result = resolved;
+            for part in tail.iter().rev() {
+                result.push(part);
+            }
+            return Ok(result);
         }
+        let Some(name) = ancestor.file_name() else {
+            return Err(AppError::forbidden("Forbidden"));
+        };
+        tail.push(name.to_os_string());
+        ancestor.pop();
     }
 }
 
@@ -287,15 +278,10 @@ pub fn dedupe_top_level(paths: Vec<ResolvedPath>) -> Vec<ResolvedPath> {
     sorted.sort_by_key(|item| item.path.components().count());
     let mut result: Vec<ResolvedPath> = Vec::new();
     for item in sorted {
-        if result
-            .iter()
-            .any(|kept| item.path == kept.path || item.path.starts_with(&kept.path))
-        {
+        if result.iter().any(|kept| item.path.starts_with(&kept.path)) {
             continue;
         }
-        if !result.iter().any(|kept| kept.path == item.path) {
-            result.push(item);
-        }
+        result.push(item);
     }
     result
 }
@@ -349,12 +335,53 @@ mod more_tests {
     #[test]
     fn resolves_root_and_nested_paths() {
         let (_dir, settings) = settings();
+        let root = resolve(&settings, "", false).unwrap();
+        assert_eq!(root.rel, "/");
+        assert_eq!(root.display(), "/");
         assert_eq!(resolve(&settings, "", true).unwrap().rel, "/");
         assert_eq!(resolve(&settings, "/sub/", true).unwrap().rel, "/sub");
         assert_eq!(
             resolve(&settings, "file.txt", true).unwrap().rel,
             "/file.txt"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_missing_handles_escapes_loops_and_locked_parents() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (dir, settings) = settings();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        symlink(&outside, settings.root_dir.join("escape-dir")).unwrap();
+        assert!(resolve(&settings, "escape-dir/missing.txt", true).is_err());
+
+        symlink("loop", settings.root_dir.join("loop")).unwrap();
+        assert!(resolve(&settings, "loop", true).is_err());
+        assert!(resolve(&settings, "loop/missing", true).is_err());
+
+        let locked = settings.root_dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let nested = resolve(&settings, "locked/missing/file.txt", false);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(nested.is_err());
+
+        let loop_path = settings.root_dir.join("loop");
+        assert!(canonicalize_existing(&loop_path).is_err());
+        assert!(resolve_missing(&settings.root_dir, &loop_path).is_err());
+        assert!(resolve_missing(&settings.root_dir, Path::new("")).is_err());
+        assert!(resolve_missing(&settings.root_dir, Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn keeping_final_rejects_paths_without_a_file_name() {
+        let (_dir, settings) = settings();
+        assert_eq!(
+            resolve_keeping_final(&settings.root_dir, &settings.root_dir).unwrap(),
+            settings.root_dir
+        );
+        assert!(resolve_keeping_final(&settings.root_dir, Path::new("/")).is_err());
     }
 
     #[cfg(unix)]
@@ -402,6 +429,7 @@ mod more_tests {
             ".a.upload-part-0123456789abcdef0123456789abcdef"
         ));
         assert!(!is_stale_staging_name(".a.upload-part-nope"));
+        assert!(!is_stale_staging_name("plain-file"));
     }
 
     #[test]
@@ -433,14 +461,17 @@ mod more_tests {
     fn resolve_rejects_nul_invalid_encoding_and_permission_denied() {
         use std::os::unix::fs::PermissionsExt;
         let (_dir, settings) = settings();
-        assert!(decode_url_path("a%00b").is_err() || clean_relative("a\0b").is_err());
+        assert_eq!(decode_url_path("a%00b").unwrap(), "a\0b");
+        assert!(clean_relative("a\0b").is_err());
         assert!(decode_url_path("%FF").is_err());
         let locked = settings.root_dir.join("locked");
         std::fs::create_dir(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let result = resolve(&settings, "locked/file.txt", true);
+        let nested = resolve(&settings, "locked/missing/file.txt", false);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.is_err());
+        assert!(nested.is_err());
         assert!(!is_within(
             &settings.root_dir,
             Path::new("/definitely/outside")

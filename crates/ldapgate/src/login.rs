@@ -73,7 +73,6 @@ pub fn safe_redirect(raw: &str) -> String {
         && !raw.contains('\\')
         && !raw.contains("/..")
         && !lowered.contains("/%2e")
-        && !lowered.contains("\\%2e")
         && !lowered.contains(".%2e")
         && !lowered.contains("%2f")
         && !lowered.contains("%5c")
@@ -114,6 +113,10 @@ mod tests {
         assert_eq!(safe_redirect("/%2f%2fevil"), "/");
         assert_eq!(safe_redirect("/a/%2e%2e/b"), "/");
         assert_eq!(safe_redirect("/..%2fevil"), "/");
+        assert_eq!(safe_redirect("/\\evil"), "/");
+        assert_eq!(safe_redirect("/a\\%2e%2e/b"), "/");
+        assert_eq!(safe_redirect("/a.%2e/b"), "/");
+        assert_eq!(safe_redirect("/a%5cb"), "/");
     }
 
     #[test]

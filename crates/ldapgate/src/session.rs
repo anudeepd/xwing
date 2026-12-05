@@ -378,9 +378,8 @@ impl SessionManager {
         });
         if self.max_sessions_per_user > 0 && sessions.len() > self.max_sessions_per_user {
             while sessions.len() > self.max_sessions_per_user {
-                if let Some(oldest) = sessions.pop_front() {
-                    self.revocation.revoke(&oldest.sid, oldest.exp.max(now));
-                }
+                let oldest = sessions.pop_front().expect("tracked session");
+                self.revocation.revoke(&oldest.sid, oldest.exp.max(now));
             }
         }
     }
@@ -651,6 +650,9 @@ secure_cookies: false
             second.verify(&grant.token, ""),
             Err(SessionError::Revoked)
         ));
+        let grant = first.issue("alice", "").unwrap();
+        first.revoke(&grant.claims.sid);
+        assert_eq!(first.revoke_user("alice"), 0);
         first.clear_user_revocation("alice");
         let grant = first.issue("alice", "").unwrap();
         second.verify(&grant.token, "").unwrap();
@@ -678,6 +680,18 @@ secure_cookies: false
         assert!(refreshed.claims.seen >= claims.seen);
         let cookie = manager.cookie_header(&refreshed.token, &refreshed.claims);
         assert!(cookie.contains("SameSite=Strict"));
+        let clear = manager.clear_cookie();
+        assert!(clear.contains("Max-Age=0"));
+        assert!(!clear.contains("Secure"));
+        let mut secure_config = proxy();
+        secure_config.secure_cookies = true;
+        let secure = SessionManager::new(&secure_config).unwrap();
+        assert!(secure.clear_cookie().contains("Secure"));
+        assert!(
+            secure
+                .cookie_header("token", &grant.claims)
+                .contains("Partitioned")
+        );
     }
 
     #[test]
@@ -699,6 +713,9 @@ secure_cookies: false
         assert!(manager.verify(&manager.sign(&claims), "").is_err());
         let mut claims = grant.claims.clone();
         claims.seen = now() + 400;
+        assert!(manager.verify(&manager.sign(&claims), "").is_err());
+        let mut claims = grant.claims.clone();
+        claims.sub = "a".repeat(MAX_USERNAME_CHARS + 1);
         assert!(manager.verify(&manager.sign(&claims), "").is_err());
     }
 
@@ -796,5 +813,22 @@ secure_cookies: false
             manager.issue(&username, ""),
             Err(SessionError::Username)
         ));
+    }
+
+    #[test]
+    fn malformed_tokens_and_expired_tracked_sessions_are_safe() {
+        let manager = SessionManager::new(&proxy()).unwrap();
+        manager.revoke_token("not-a-token");
+        let grant = manager.issue("alice", "").unwrap();
+        manager.revoke(&grant.claims.sid);
+        assert_eq!(manager.revoke_user("alice"), 0);
+        manager.user_sessions.insert(
+            "bob".to_string(),
+            VecDeque::from([SessionRef {
+                sid: "expired".to_string(),
+                exp: now().saturating_sub(1),
+            }]),
+        );
+        assert_eq!(manager.revoke_user("bob"), 0);
     }
 }

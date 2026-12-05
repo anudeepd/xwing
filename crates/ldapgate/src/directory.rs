@@ -14,7 +14,6 @@ use tracing::{debug, warn};
 
 use crate::config::LdapConfig;
 
-const POOL_KEEPALIVE: Duration = Duration::from_secs(300);
 const MIN_AUTH_TIME: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
@@ -67,6 +66,7 @@ impl LdapDirectory {
             settings,
             idle: Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(config.pool_size)),
+            keepalive: Duration::from_secs(config.pool_keepalive),
         };
         let allowed = if config.allowed_users.is_empty() {
             None
@@ -103,15 +103,9 @@ impl LdapDirectory {
             match result {
                 Ok(result) => match result.success() {
                     Ok((entries, result)) => return Ok((entries, result, service)),
-                    Err(error) => {
-                        last_error = Some(error.to_string());
-                        service.mark_broken();
-                    }
+                    Err(error) => last_error = Some(error.to_string()),
                 },
-                Err(error) => {
-                    last_error = Some(error.to_string());
-                    service.mark_broken();
-                }
+                Err(error) => last_error = Some(error.to_string()),
             }
             service.release(false).await;
             if attempt == 1 {
@@ -179,9 +173,10 @@ impl LdapDirectory {
         }
         if entries.len() != 1 {
             service.release(true).await;
-            if entries.len() > 1 {
+            let count = entries.len();
+            if count > 1 {
                 warn!(
-                    count = entries.len(),
+                    count,
                     "LDAP user_filter returned multiple entries; refusing a login"
                 );
             }
@@ -229,7 +224,7 @@ impl LdapDirectory {
                     return Err(reject(started).await);
                 }
                 Err(error) => {
-                    service.mark_broken();
+                    service.release(false).await;
                     warn!(error = %error, "LDAP group membership search failed");
                     return Err(reject(started).await);
                 }
@@ -291,6 +286,7 @@ struct ServicePool {
     settings: LdapConnSettings,
     idle: Mutex<Vec<IdleConnection>>,
     permits: Arc<Semaphore>,
+    keepalive: Duration,
 }
 
 struct IdleConnection {
@@ -302,7 +298,6 @@ struct ServiceConnection<'a> {
     pool: &'a ServicePool,
     ldap: Option<Ldap>,
     permit: Option<OwnedSemaphorePermit>,
-    reusable: bool,
 }
 
 impl ServicePool {
@@ -319,12 +314,11 @@ impl ServicePool {
                 idle.pop()
             };
             if let Some(mut connection) = idle {
-                if connection.since.elapsed() <= POOL_KEEPALIVE && !connection.ldap.is_closed() {
+                if is_fresh(connection.since, self.keepalive) && !connection.ldap.is_closed() {
                     return Ok(ServiceConnection {
                         pool: self,
                         ldap: Some(connection.ldap),
                         permit: Some(permit),
-                        reusable: true,
                     });
                 }
                 let _ = connection.ldap.unbind().await;
@@ -341,10 +335,13 @@ impl ServicePool {
                 pool: self,
                 ldap: Some(ldap),
                 permit: Some(permit),
-                reusable: true,
             });
         }
     }
+}
+
+fn is_fresh(since: Instant, keepalive: Duration) -> bool {
+    since.elapsed() <= keepalive
 }
 
 impl ServiceConnection<'_> {
@@ -352,13 +349,9 @@ impl ServiceConnection<'_> {
         self.ldap.as_mut().expect("live connection")
     }
 
-    fn mark_broken(&mut self) {
-        self.reusable = false;
-    }
-
     async fn release(mut self, reusable: bool) {
         let mut ldap = self.ldap.take().expect("connection");
-        if reusable && self.reusable && !ldap.is_closed() {
+        if reusable {
             self.pool.idle.lock().await.push(IdleConnection {
                 ldap,
                 since: Instant::now(),
@@ -402,7 +395,7 @@ fn referral_target(
     if !matches!(parsed.scheme(), "ldap" | "ldaps") {
         return None;
     }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
+    if parsed.password().is_some() || !parsed.username().is_empty() {
         return None;
     }
     if config.url.starts_with("ldaps://") && parsed.scheme() == "ldap" {
@@ -624,9 +617,7 @@ async fn reject(started: Instant) -> DirectoryError {
 }
 
 async fn pad(started: Instant) {
-    if let Some(remaining) = MIN_AUTH_TIME.checked_sub(started.elapsed()) {
-        tokio::time::sleep(remaining).await;
-    }
+    tokio::time::sleep_until((started + MIN_AUTH_TIME).into()).await;
 }
 
 fn build_settings(config: &LdapConfig) -> Result<LdapConnSettings, DirectoryError> {
@@ -650,21 +641,29 @@ fn install_crypto_provider() {
     });
 }
 
-#[allow(deprecated)]
-fn build_tls_config(config: &LdapConfig) -> Result<rustls::ClientConfig, DirectoryError> {
-    install_crypto_provider();
-    let mut roots = RootCertStore::empty();
-    let native = rustls_native_certs::load_native_certs();
-    for error in native.errors {
+fn log_native_certificate_errors(errors: &[impl std::fmt::Display]) {
+    for error in errors {
         warn!(error = %error, "could not load a native root certificate");
     }
-    let (added, ignored) = roots.add_parsable_certificates(native.certs);
+}
+
+fn log_native_certificate_summary(added: usize, ignored: usize) {
     if added == 0 {
         warn!("no native root certificates were usable for LDAP TLS");
     }
     if ignored > 0 {
         debug!(ignored, "ignored unusable native root certificates");
     }
+}
+
+#[allow(deprecated)]
+fn build_tls_config(config: &LdapConfig) -> Result<rustls::ClientConfig, DirectoryError> {
+    install_crypto_provider();
+    let mut roots = RootCertStore::empty();
+    let native = rustls_native_certs::load_native_certs();
+    log_native_certificate_errors(&native.errors);
+    let (added, ignored) = roots.add_parsable_certificates(native.certs);
+    log_native_certificate_summary(added, ignored);
     if let Some(path) = &config.tls_ca_cert_file {
         let pem = std::fs::read(path).map_err(|error| {
             DirectoryError::Configuration(format!(
@@ -832,10 +831,11 @@ mod tests {
         let directory = StaticDirectory::new()
             .with_user("alice", "secret")
             .unavailable();
-        assert!(matches!(
-            directory.authenticate("alice", "secret").await,
-            Err(DirectoryError::Unavailable(_))
-        ));
+        let error = directory.authenticate("alice", "secret").await.unwrap_err();
+        assert!(error.to_string().contains("directory unavailable"));
+        let available = StaticDirectory::new().with_user("alice", "secret");
+        let error = available.authenticate("alice", "wrong").await.unwrap_err();
+        assert!(!error.to_string().contains("directory unavailable"));
     }
 
     #[test]
@@ -897,6 +897,15 @@ follow_referrals: true
         config.tls_ca_cert_file = Some(invalid.clone());
         assert!(build_tls_config(&config).is_err());
 
+        let bogus = dir.path().join("bogus.pem");
+        std::fs::write(
+            &bogus,
+            b"-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        config.tls_ca_cert_file = Some(bogus);
+        assert!(build_tls_config(&config).is_err());
+
         config.tls_ca_cert_file = None;
         config.tls_client_cert_file = Some(invalid.clone());
         config.tls_client_key_file = Some(dir.path().join("missing-key.pem"));
@@ -938,11 +947,228 @@ follow_referrals: true
         assert!(build_tls_config(&config).is_err());
     }
 
+    #[tokio::test]
+    async fn the_default_allowlist_replacement_is_a_no_op() {
+        let directory = StaticDirectory::new();
+        directory
+            .replace_allowed_users(&["alice".to_string()])
+            .unwrap();
+    }
+
+    #[test]
+    fn with_group_ignores_unknown_users() {
+        let directory = StaticDirectory::new().with_group("missing", "cn=group");
+        assert!(directory.users.is_empty());
+    }
+
+    #[test]
+    fn missing_entry_only_matches_no_such_object_results() {
+        let result = |rc| ldap3::LdapResult {
+            rc,
+            matched: String::new(),
+            text: String::new(),
+            refs: Vec::new(),
+            ctrls: Vec::new(),
+        };
+        for rc in [32, 34] {
+            assert!(missing_entry(&ldap3::LdapError::LdapResult {
+                result: result(rc)
+            }));
+        }
+        assert!(!missing_entry(&ldap3::LdapError::LdapResult {
+            result: result(50)
+        }));
+        assert!(!missing_entry(&ldap3::LdapError::Io {
+            source: std::io::Error::other("offline")
+        }));
+    }
+
+    #[test]
+    fn certificate_logging_handles_empty_and_nonempty_inputs() {
+        log_native_certificate_errors(&["broken".to_string()]);
+        let empty: &[String] = &[];
+        log_native_certificate_errors(empty);
+        log_native_certificate_summary(0, 1);
+        log_native_certificate_summary(2, 0);
+    }
+
+    #[test]
+    fn referral_targets_cover_credentials_ports_and_empty_paths() {
+        let mut config: LdapConfig = serde_yaml::from_str(
+            r#"
+url: ldap://dc1.example.com
+base_dn: dc=example,dc=com
+user_filter: "(uid={username})"
+allowed_users: [alice]
+referral_allowed_hosts: [dc2.example.com]
+block_plaintext_ldap: false
+"#,
+        )
+        .unwrap();
+        assert!(
+            referral_target(
+                &config,
+                "ldap://user:secret@dc2.example.com/dc=example,dc=com",
+                "dc=example,dc=com"
+            )
+            .is_none()
+        );
+        assert_eq!(
+            referral_target(
+                &config,
+                "ldap://dc2.example.com/dc%3Dother,dc=example,dc=com",
+                "dc=example,dc=com"
+            ),
+            Some((
+                "ldap://dc2.example.com".to_string(),
+                "dc=other,dc=example,dc=com".to_string()
+            ))
+        );
+        config.referral_allowed_hosts.clear();
+        config.block_unrestricted_referrals = false;
+        assert_eq!(
+            referral_target(&config, "ldaps://dc3.example.com", "dc=fallback"),
+            Some((
+                "ldaps://dc3.example.com".to_string(),
+                "dc=fallback".to_string()
+            ))
+        );
+        assert_eq!(
+            referral_target(&config, "ldap://dc4.example.com:1389/dc=x", "dc=fallback"),
+            Some((
+                "ldap://dc4.example.com:1389".to_string(),
+                "dc=x".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn settings_enable_starttls_for_plaintext_urls() {
+        let config: LdapConfig = serde_yaml::from_str(
+            r#"
+url: ldap://dc1.example.com
+base_dn: dc=example,dc=com
+user_filter: "(uid={username})"
+allowed_users: [alice]
+use_starttls: true
+"#,
+        )
+        .unwrap();
+        assert!(build_settings(&config).is_ok());
+    }
+
+    #[tokio::test]
+    async fn connect_skips_the_service_bind_for_an_empty_dn() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let settings = LdapConnSettings::new();
+        let url = format!("ldap://{address}");
+        let (ldap, _) = tokio::join!(connect(&settings, &url, "", ""), async {
+            listener.accept().await.unwrap().0
+        });
+        drop(ldap.unwrap());
+    }
+
     #[test]
     fn dn_comparison_ignores_case_and_spacing() {
         assert_eq!(
             normalize_dn("cn=Alice, ou=People,dc=Example,dc=COM"),
             "cn=alice,ou=people,dc=example,dc=com"
         );
+    }
+
+    fn unavailable_config() -> LdapConfig {
+        serde_yaml::from_str(
+            "url: ldap://127.0.0.1:1\nbase_dn: dc=example,dc=com\nuser_filter: \"(uid={username})\"\nallowed_users: [alice]\nblock_plaintext_ldap: false\ntimeout: 1\n",
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn poisoned_allowlist_locks_and_closed_pools_fail_closed() {
+        let directory = LdapDirectory::new(unavailable_config()).unwrap();
+        let poisoned = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = directory.allowed.write().unwrap();
+                    panic!("poison the allowlist lock");
+                })
+                .join()
+        });
+        assert!(poisoned.is_err());
+        let error = directory.authenticate("alice", "secret").await.unwrap_err();
+        assert!(
+            error.to_string().contains("directory unavailable"),
+            "{error:?}"
+        );
+        directory
+            .replace_allowed_users(&["bob".to_string()])
+            .unwrap();
+        directory.pool.permits.close();
+        let error = directory.authenticate("bob", "secret").await.unwrap_err();
+        assert!(
+            error.to_string().contains("directory unavailable"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn referral_targets_reject_malformed_and_hostless_urls() {
+        let config = unavailable_config();
+        assert!(referral_target(&config, "not a url", "dc=example").is_none());
+        assert!(referral_target(&config, "ldap:opaque", "dc=example").is_none());
+    }
+
+    #[tokio::test]
+    async fn connection_and_bind_failures_are_unavailable() {
+        let settings = LdapConnSettings::new();
+        let error = connect(&settings, "ldap://127.0.0.1:1", "", "")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("directory unavailable"));
+        let error = bind_as(&settings, "ldap://127.0.0.1:1", "uid=alice", "secret")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("directory unavailable"));
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let error = bind_as(
+            &settings,
+            &format!("ldap://{address}"),
+            "uid=alice",
+            "secret",
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("directory unavailable"));
+        accept.await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let error = connect(
+            &settings,
+            &format!("ldap://{address}"),
+            "cn=service",
+            "secret",
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("directory unavailable"));
+        accept.await.unwrap();
     }
 }

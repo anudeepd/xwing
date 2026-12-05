@@ -60,9 +60,8 @@ impl Metrics {
             let metric = format!("xwing_{name}");
             let help = metric.replace('_', " ");
             out.push_str(&format!("# HELP {metric} {help}\n# TYPE {metric} gauge\n"));
-            if let Some(number) = value.as_u64() {
-                out.push_str(&format!("{metric} {number}\n"));
-            }
+            let number = value.as_u64().unwrap_or_default();
+            out.push_str(&format!("{metric} {number}\n"));
         }
         out
     }

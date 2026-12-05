@@ -643,3 +643,400 @@ async fn rejects_a_referral_outside_the_allowlist() {
 }
 
 use tokio::io::AsyncWriteExt;
+
+#[derive(Clone)]
+struct ScriptedEntry {
+    dn: String,
+    attributes: Vec<(String, Vec<String>)>,
+}
+
+impl ScriptedEntry {
+    fn new(dn: &str, attributes: &[(&str, &[&str])]) -> Self {
+        Self {
+            dn: dn.to_string(),
+            attributes: attributes
+                .iter()
+                .map(|(name, values)| {
+                    (
+                        (*name).to_string(),
+                        values.iter().map(|value| (*value).to_string()).collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+enum Reply {
+    Entries(Vec<ScriptedEntry>),
+    Empty,
+    Referral(String),
+    Error(u8),
+    Drop,
+}
+
+struct ScriptedLdap {
+    url: String,
+}
+
+impl ScriptedLdap {
+    async fn start(replies: Vec<Reply>) -> Self {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let replies = std::sync::Arc::new(tokio::sync::Mutex::new(
+            std::collections::VecDeque::from(replies),
+        ));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let replies = replies.clone();
+                tokio::spawn(async move {
+                    loop {
+                        let Some((tag, body)) = read_ldap_message(&mut stream).await else {
+                            break;
+                        };
+                        if tag != 0x30 {
+                            break;
+                        }
+                        let Some(message_id) = ldap_message_id(&body) else {
+                            break;
+                        };
+                        let Some(operation) = ldap_operation_tag(&body) else {
+                            break;
+                        };
+                        match operation {
+                            0x60 => {
+                                let response = ldap_response(
+                                    message_id,
+                                    0x61,
+                                    &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00],
+                                );
+                                if stream.write_all(&response).await.is_err() {
+                                    break;
+                                }
+                            }
+                            0x63 => {
+                                let reply =
+                                    replies.lock().await.pop_front().unwrap_or(Reply::Empty);
+                                let mut messages = Vec::new();
+                                match reply {
+                                    Reply::Entries(entries) => {
+                                        for entry in entries {
+                                            messages.push(scripted_entry(message_id, &entry));
+                                        }
+                                        messages.push(ldap_response(
+                                            message_id,
+                                            0x65,
+                                            &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00],
+                                        ));
+                                    }
+                                    Reply::Empty => messages.push(ldap_response(
+                                        message_id,
+                                        0x65,
+                                        &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00],
+                                    )),
+                                    Reply::Referral(url) => {
+                                        messages.push(ldap_message(
+                                            message_id,
+                                            &tlv(0x73, &tlv(0x04, url.as_bytes())),
+                                        ));
+                                        messages.push(ldap_response(
+                                            message_id,
+                                            0x65,
+                                            &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00],
+                                        ));
+                                    }
+                                    Reply::Error(rc) => messages.push(ldap_response(
+                                        message_id,
+                                        0x65,
+                                        &[0x0a, 0x01, rc, 0x04, 0x00, 0x04, 0x00],
+                                    )),
+                                    Reply::Drop => break,
+                                }
+                                let mut failed = false;
+                                for message in messages {
+                                    if stream.write_all(&message).await.is_err() {
+                                        failed = true;
+                                        break;
+                                    }
+                                }
+                                if failed {
+                                    break;
+                                }
+                            }
+                            0x42 => break,
+                            _ => {}
+                        }
+                    }
+                });
+            }
+        });
+        Self {
+            url: format!("ldap://{address}"),
+        }
+    }
+}
+
+fn scripted_entry(message_id: u64, entry: &ScriptedEntry) -> Vec<u8> {
+    let mut attributes = Vec::new();
+    for (name, values) in &entry.attributes {
+        let mut encoded = tlv(0x04, name.as_bytes());
+        let mut values_tlv = Vec::new();
+        for value in values {
+            values_tlv.extend(tlv(0x04, value.as_bytes()));
+        }
+        encoded.extend(tlv(0x31, &values_tlv));
+        attributes.extend(tlv(0x30, &encoded));
+    }
+    let mut contents = tlv(0x04, entry.dn.as_bytes());
+    contents.extend(tlv(0x30, &attributes));
+    ldap_response(message_id, 0x64, &contents)
+}
+
+fn alice_entry() -> ScriptedEntry {
+    ScriptedEntry::new(
+        "uid=alice,ou=users,dc=example,dc=com",
+        &[
+            ("cn", &["Alice Example"]),
+            ("displayName", &["Alice Example"]),
+            ("memberOf", &["cn=xwing-users,dc=example,dc=com"]),
+        ],
+    )
+}
+
+fn scripted_config(url: &str) -> LdapConfig {
+    let mut config = config(url);
+    config.group_dn = None;
+    config.allowed_users = vec!["alice".to_string()];
+    config.pool_size = 2;
+    config
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_transport_failures_are_retried_and_reported() {
+    let server = ScriptedLdap::start(vec![Reply::Drop, Reply::Drop]).await;
+    let directory = LdapDirectory::new(scripted_config(&server.url)).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::Unavailable(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ambiguous_search_warns_and_rejects() {
+    let bob = ScriptedEntry::new(
+        "uid=bob,ou=users,dc=example,dc=com",
+        &[("cn", &["Bob Example"])],
+    );
+    let server = ScriptedLdap::start(vec![Reply::Entries(vec![alice_entry(), bob])]).await;
+    let directory = LdapDirectory::new(scripted_config(&server.url)).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_group_search_rejects_the_login() {
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Error(0x52),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_group_entry_is_not_a_membership() {
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Error(32),
+        Reply::Error(34),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fallback_group_search_accepts_unique_member() {
+    let group = ScriptedEntry::new(
+        "cn=xwing-users,dc=example,dc=com",
+        &[("uniqueMember", &["uid=alice,ou=users,dc=example,dc=com"])],
+    );
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Empty,
+        Reply::Entries(vec![group]),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    config.follow_referrals = true;
+    config.referral_allowed_hosts = vec!["127.0.0.1".to_string()];
+    let directory = LdapDirectory::new(config).unwrap();
+    let user = directory
+        .authenticate("alice", "alice-secret")
+        .await
+        .unwrap();
+    assert_eq!(user.username, "alice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_referral_can_supply_the_membership_entry() {
+    let target = ScriptedLdap::start(vec![Reply::Entries(vec![ScriptedEntry::new(
+        "cn=xwing-users,dc=example,dc=com",
+        &[("member", &["uid=alice,ou=users,dc=example,dc=com"])],
+    )])])
+    .await;
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Referral("ldap://not-allowed.invalid/dc=example,dc=com".to_string()),
+        Reply::Referral(format!("{}/cn=xwing-users,dc=example,dc=com", target.url)),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    config.follow_referrals = true;
+    config.referral_allowed_hosts = vec!["127.0.0.1".to_string()];
+    let directory = LdapDirectory::new(config).unwrap();
+    let user = directory
+        .authenticate("alice", "alice-secret")
+        .await
+        .unwrap();
+    assert_eq!(user.username, "alice");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_expired_idle_connection_is_replaced() {
+    let server = MockLdap::start().await;
+    let mut config = config(&server.url);
+    config.group_dn = None;
+    config.allowed_users = vec!["alice".to_string()];
+    config.pool_keepalive = 0;
+    let directory = LdapDirectory::new(config).unwrap();
+    directory
+        .authenticate("alice", "alice-secret")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    directory
+        .authenticate("alice", "alice-secret")
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_credentials_are_rejected_before_searching() {
+    let server = MockLdap::start().await;
+    let directory = LdapDirectory::new(scripted_config(&server.url)).unwrap();
+    assert!(matches!(
+        directory.authenticate(&"a".repeat(257), "secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+    assert!(matches!(
+        directory.authenticate("alice", &"p".repeat(1025)).await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_fallback_referral_still_rejects() {
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Empty,
+        Reply::Referral("ldap://not-allowed.invalid/dc=example,dc=com".to_string()),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    config.follow_referrals = true;
+    config.referral_allowed_hosts = vec!["127.0.0.1".to_string()];
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_group_search_rejects_the_login() {
+    let server = ScriptedLdap::start(vec![Reply::Entries(vec![alice_entry()]), Reply::Drop]).await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_referral_search_that_drops_is_ignored() {
+    let target = ScriptedLdap::start(vec![Reply::Drop]).await;
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Referral(format!("{}/dc=example,dc=com", target.url)),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    config.follow_referrals = true;
+    config.referral_allowed_hosts = vec!["127.0.0.1".to_string()];
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_referral_search_with_an_error_is_ignored() {
+    let target = ScriptedLdap::start(vec![Reply::Error(32)]).await;
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Referral(format!("{}/dc=example,dc=com", target.url)),
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    config.follow_referrals = true;
+    config.referral_allowed_hosts = vec!["127.0.0.1".to_string()];
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_fallback_group_search_rejects() {
+    let server = ScriptedLdap::start(vec![
+        Reply::Entries(vec![alice_entry()]),
+        Reply::Empty,
+        Reply::Drop,
+    ])
+    .await;
+    let mut config = scripted_config(&server.url);
+    config.group_dn = Some("cn=xwing-users,dc=example,dc=com".to_string());
+    let directory = LdapDirectory::new(config).unwrap();
+    assert!(matches!(
+        directory.authenticate("alice", "alice-secret").await,
+        Err(DirectoryError::InvalidCredentials)
+    ));
+}

@@ -334,3 +334,726 @@ async fn metrics(State(state): State<AppState>) -> Response {
         .insert(header::CACHE_CONTROL, "no-store".parse().expect("valid"));
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use axum::http::{HeaderValue, Request as HttpRequest};
+    use tempfile::TempDir;
+    use tower::ServiceExt;
+    use tower_http::compression::predicate::Predicate;
+
+    use crate::auth::{Identity, RequestMeta};
+    use crate::config::{PermissionManager, Settings, UserPerms};
+    use crate::metrics::Metrics;
+    use crate::state::Inner;
+
+    struct Fixture {
+        _dir: TempDir,
+        root: PathBuf,
+        state: AppState,
+    }
+
+    fn build_fixture(with_ldap: bool) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("hello.txt"), b"hello").unwrap();
+        std::fs::write(root.join("edit.txt"), b"editable").unwrap();
+        std::fs::write(root.join("raw.bin"), [0_u8, 1, 2, 3]).unwrap();
+        let mut settings = Settings::new(root.clone());
+        if with_ldap {
+            let path = dir.path().join("ldap.yaml");
+            std::fs::write(
+                &path,
+                r#"
+ldap:
+  url: ldap://127.0.0.1:1389
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={username})"
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  idle_timeout: 900
+  secure_cookies: false
+"#,
+            )
+            .unwrap();
+            settings.ldap_config = Some(path);
+            settings.audit_db = Some(dir.path().join("audit.db"));
+        }
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        Fixture {
+            _dir: dir,
+            root,
+            state,
+        }
+    }
+
+    fn fixture() -> Fixture {
+        build_fixture(false)
+    }
+
+    fn meta_with(user: &str, read: bool, write: bool, delete: bool) -> RequestMeta {
+        RequestMeta::new(
+            Identity {
+                user: user.to_string(),
+                authenticated: user != "anonymous",
+                trusted_header: false,
+                perms: UserPerms {
+                    read,
+                    write,
+                    delete,
+                },
+            },
+            None,
+            None,
+            "test-request".to_string(),
+        )
+    }
+
+    fn full_meta() -> RequestMeta {
+        meta_with("alice", true, true, true)
+    }
+
+    fn webdav(name: &str) -> Method {
+        Method::from_bytes(name.as_bytes()).unwrap()
+    }
+
+    fn request(
+        method: Method,
+        uri: &str,
+        meta: RequestMeta,
+        body: Body,
+        headers: &[(&str, &str)],
+    ) -> Request {
+        let mut builder = HttpRequest::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let mut request = builder.body(body).unwrap();
+        request.extensions_mut().insert(meta);
+        request
+    }
+
+    async fn dispatch_request(
+        state: &AppState,
+        method: Method,
+        raw: &str,
+        uri: &str,
+        meta: RequestMeta,
+        body: Body,
+        headers: &[(&str, &str)],
+    ) -> Response {
+        dispatch(
+            state.clone(),
+            raw.to_string(),
+            request(method, uri, meta, body, headers),
+        )
+        .await
+    }
+
+    async fn router_request(
+        router: &Router,
+        method: Method,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> Response {
+        let mut builder = HttpRequest::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        router
+            .clone()
+            .oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    fn response_with(
+        status: StatusCode,
+        headers: &[(&str, &str)],
+        sendfile: bool,
+    ) -> Response<Body> {
+        let mut builder = Response::builder().status(status);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let mut response = builder.body(Body::empty()).unwrap();
+        if sendfile {
+            response
+                .extensions_mut()
+                .insert(crate::sendfile::SendfileMark);
+        }
+        response
+    }
+
+    fn compressible(response: &Response<Body>) -> bool {
+        Compressible.should_compress(response)
+    }
+
+    #[test]
+    fn compression_predicate_covers_every_rejection_and_type() {
+        assert!(!compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "text/html"), ("content-length", "4096"),],
+            true,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::NOT_FOUND,
+            &[("content-type", "text/html"), ("content-length", "4096"),],
+            false,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::PARTIAL_CONTENT,
+            &[("content-type", "text/html"), ("content-length", "4096"),],
+            false,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::OK,
+            &[
+                ("content-type", "text/html"),
+                ("content-length", "4096"),
+                ("content-range", "bytes 0-1/2"),
+            ],
+            false,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "text/html"), ("content-length", "100")],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "text/html"), ("content-length", "1024"),],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "text/html")],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[
+                ("content-type", "application/json"),
+                ("content-length", "4096"),
+            ],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[
+                ("content-type", "application/javascript"),
+                ("content-length", "4096"),
+            ],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[
+                ("content-type", "application/xml"),
+                ("content-length", "4096"),
+            ],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[
+                ("content-type", "image/svg+xml"),
+                ("content-length", "4096"),
+            ],
+            false,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "image/png"), ("content-length", "4096"),],
+            false,
+        )));
+        assert!(compressible(&response_with(
+            StatusCode::OK,
+            &[("content-type", "text/plain"), ("content-length", "4096"),],
+            false,
+        )));
+        assert!(!compressible(&response_with(
+            StatusCode::OK,
+            &[("content-length", "4096")],
+            false,
+        )));
+
+        let mut invalid_length =
+            response_with(StatusCode::OK, &[("content-type", "text/html")], false);
+        invalid_length.headers_mut().insert(
+            header::CONTENT_LENGTH,
+            HeaderValue::from_bytes(b"\xff").unwrap(),
+        );
+        assert!(compressible(&invalid_length));
+
+        let mut unparsable_length =
+            response_with(StatusCode::OK, &[("content-type", "text/html")], false);
+        unparsable_length
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from_static("many"));
+        assert!(compressible(&unparsable_length));
+
+        let mut invalid_type = response_with(StatusCode::OK, &[("content-length", "4096")], false);
+        invalid_type.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_bytes(b"\xff").unwrap(),
+        );
+        assert!(!compressible(&invalid_type));
+    }
+
+    #[tokio::test]
+    async fn router_serves_status_asset_and_fallback_endpoints() {
+        let fx = fixture();
+        let router = router(fx.state.clone());
+
+        let response = router_request(&router, Method::GET, "/_xwing/healthz", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+
+        let response = router_request(&router, Method::GET, "/_xwing/readyz", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+
+        let response = router_request(&router, Method::GET, "/_xwing/metrics", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; version=0.0.4; charset=utf-8"
+        );
+
+        for uri in ["/favicon.svg", "/static/favicon.svg"] {
+            let response = router_request(&router, Method::GET, uri, &[]).await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert!(
+                response
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .contains("svg")
+            );
+        }
+
+        let response = router_request(&router, Method::GET, "/", &[("accept", "text/html")]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = router_request(&router, Method::GET, "/hello.txt", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"hello");
+
+        let response = router_request(&router, Method::GET, "/missing.txt", &[]).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = router_request(&router, Method::OPTIONS, "/", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get("dav").unwrap(), "1, 2");
+
+        let response = router_request(&router, Method::PATCH, "/", &[]).await;
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert!(response.headers().get(header::ALLOW).is_some());
+    }
+
+    #[tokio::test]
+    async fn ready_reports_a_missing_root() {
+        let fx = fixture();
+        let router = router(fx.state.clone());
+        std::fs::remove_dir_all(&fx.root).unwrap();
+        let response = router_request(&router, Method::GET, "/_xwing/readyz", &[]).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["status"], "unavailable");
+        assert_eq!(value["root"], false);
+    }
+
+    #[tokio::test]
+    async fn router_mounts_the_embedded_auth_layer() {
+        let fx = build_fixture(true);
+        assert!(fx.state.auth.is_some());
+        let router = router(fx.state.clone());
+        let response = router_request(&router, Method::GET, "/_xwing/healthz", &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = router_request(&router, Method::GET, "/", &[]).await;
+        assert!(!response.status().is_success());
+    }
+
+    #[tokio::test]
+    async fn dispatch_covers_every_method_and_handler_branch() {
+        let fx = fixture();
+        let state = &fx.state;
+
+        let response = dispatch_request(
+            state,
+            Method::GET,
+            "",
+            "/",
+            full_meta(),
+            Body::empty(),
+            &[("accept", "text/html")],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = dispatch_request(
+            state,
+            Method::HEAD,
+            "",
+            "/",
+            full_meta(),
+            Body::empty(),
+            &[("accept", "text/html")],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        for (path, uri) in [
+            ("hello.txt", "/hello.txt"),
+            ("hello.txt", "/hello.txt?download=1"),
+            ("raw.bin", "/raw.bin?edit=1"),
+            ("edit.txt", "/edit.txt?edit=1"),
+        ] {
+            let response = dispatch_request(
+                state,
+                Method::GET,
+                path,
+                uri,
+                full_meta(),
+                Body::empty(),
+                &[],
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        }
+
+        let response = dispatch_request(
+            state,
+            Method::HEAD,
+            "hello.txt",
+            "/hello.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = dispatch_request(
+            state,
+            Method::GET,
+            "missing.txt",
+            "/missing.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = dispatch_request(
+            state,
+            Method::PUT,
+            "written.txt",
+            "/written.txt",
+            full_meta(),
+            Body::from("data"),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(std::fs::read(fx.root.join("written.txt")).unwrap(), b"data");
+
+        let response = dispatch_request(
+            state,
+            Method::DELETE,
+            "written.txt",
+            "/written.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = dispatch_request(
+            state,
+            webdav("MKCOL"),
+            "made",
+            "/made",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let response = dispatch_request(
+            state,
+            webdav("COPY"),
+            "hello.txt",
+            "/hello.txt",
+            full_meta(),
+            Body::empty(),
+            &[("destination", "/hello-copy.txt")],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let response = dispatch_request(
+            state,
+            webdav("MOVE"),
+            "hello-copy.txt",
+            "/hello-copy.txt",
+            full_meta(),
+            Body::empty(),
+            &[("destination", "/hello-moved.txt")],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let response = dispatch_request(
+            state,
+            webdav("PROPFIND"),
+            "missing.txt",
+            "/missing.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = dispatch_request(
+            state,
+            webdav("PROPFIND"),
+            "hello.txt",
+            "/hello.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+
+        for (method, status) in [
+            (webdav("LOCK"), StatusCode::OK),
+            (webdav("UNLOCK"), StatusCode::NO_CONTENT),
+        ] {
+            let response = dispatch_request(
+                state,
+                method,
+                "hello.txt",
+                "/hello.txt",
+                full_meta(),
+                Body::empty(),
+                &[],
+            )
+            .await;
+            assert_eq!(response.status(), status);
+        }
+
+        let response = dispatch_request(
+            state,
+            Method::PATCH,
+            "hello.txt",
+            "/hello.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        let response = dispatch_request(
+            state,
+            Method::OPTIONS,
+            "hello.txt",
+            "/hello.txt",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = dispatch_request(
+            state,
+            Method::GET,
+            ".xwing-uploads",
+            "/.xwing-uploads",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = dispatch_request(
+            state,
+            Method::GET,
+            "../outside",
+            "/../outside",
+            full_meta(),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let response = dispatch_request(
+            state,
+            Method::GET,
+            "hello.txt",
+            "/hello.txt",
+            meta_with("anonymous", false, false, false),
+            Body::empty(),
+            &[],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn dispatch_requires_request_metadata() {
+        let fx = fixture();
+        let request = HttpRequest::builder().uri("/").body(Body::empty()).unwrap();
+        let response = dispatch(fx.state.clone(), String::new(), request).await;
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn browser_errors_cover_html_json_and_render_failures() {
+        let fx = fixture();
+        let state = &fx.state;
+        let html = [("accept", "text/html")];
+        let mut headers = HeaderMap::new();
+        for (name, value) in html {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+
+        let response = browser_error(
+            state,
+            &headers,
+            &Method::GET,
+            AppError::not_found("missing"),
+        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("text/html")
+        );
+
+        let response = browser_error(state, &headers, &Method::POST, AppError::bad_request("bad"));
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let mut upper = HeaderMap::new();
+        upper.insert(header::ACCEPT, HeaderValue::from_static("TEXT/HTML"));
+        let response = browser_error(state, &upper, &Method::HEAD, AppError::not_found("x"));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let mut invalid = HeaderMap::new();
+        invalid.insert(header::ACCEPT, HeaderValue::from_bytes(b"\xff").unwrap());
+        let response = browser_error(state, &invalid, &Method::GET, AppError::not_found("x"));
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let response = browser_error(
+            state,
+            &HeaderMap::new(),
+            &Method::GET,
+            AppError::message(StatusCode::INTERNAL_SERVER_ERROR, "boom"),
+        );
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let broken = broken_template_state(fx.root.clone());
+        let response = browser_error(
+            &broken,
+            &headers,
+            &Method::GET,
+            AppError::not_found("missing"),
+        );
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    fn broken_template_state(root: PathBuf) -> AppState {
+        let settings = Settings::new(root);
+        let uploads = Arc::new(crate::upload::UploadStore::new(&settings));
+        let trash = Arc::new(crate::trash::TrashStore::new(
+            settings.root_dir.clone(),
+            settings.trash_dir(),
+        ));
+        AppState {
+            inner: Arc::new(Inner {
+                settings: Arc::new(settings),
+                permissions: Arc::new(PermissionManager::new(None).unwrap()),
+                uploads,
+                trash,
+                audit: crate::audit::AuditStore::disabled(),
+                auth: None,
+                metrics: Metrics::default(),
+                templates: minijinja::Environment::new(),
+                zip_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+                diagnostics: parking_lot::Mutex::new(std::collections::VecDeque::new()),
+                storage_cache: parking_lot::Mutex::new(None),
+                started_unix: 0,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn read_json_limited_covers_every_outcome() {
+        let value = read_json_limited(Body::from(r#"{"ok":true}"#), 1024)
+            .await
+            .unwrap();
+        assert_eq!(value["ok"], true);
+
+        let stream = futures_util::stream::iter(vec![
+            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"{\"ok\":")),
+            Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"true}")),
+        ]);
+        let value = read_json_limited(Body::from_stream(stream), 1024)
+            .await
+            .unwrap();
+        assert_eq!(value["ok"], true);
+
+        let error = read_json_limited(Body::from("{}"), 1).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::PAYLOAD_TOO_LARGE);
+
+        let error = read_json_limited(Body::empty(), 1024).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+
+        let error = read_json_limited(Body::from("{"), 1024).await.unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+
+        let stream = futures_util::stream::iter(vec![Err::<bytes::Bytes, std::io::Error>(
+            std::io::Error::other("broken"),
+        )]);
+        let error = read_json_limited(Body::from_stream(stream), 1024)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    }
+}

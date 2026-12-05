@@ -272,7 +272,8 @@ fn read_shared<T: DeserializeOwned>(path: &Path) -> Option<T> {
     match serde_json::from_slice(&bytes) {
         Ok(value) => Some(value),
         Err(error) => {
-            warn!(path = %path.display(), error = %error, "ignoring corrupt shared auth state");
+            let path = path.display();
+            warn!("ignoring corrupt shared auth state at {path}: {error}");
             None
         }
     }
@@ -284,7 +285,8 @@ where
 {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if let Err(error) = std::fs::create_dir_all(parent) {
-        warn!(path = %parent.display(), error = %error, "could not create shared auth state directory");
+        let parent = parent.display();
+        warn!("could not create shared auth state directory {parent}: {error}");
         return;
     }
     #[cfg(unix)]
@@ -306,19 +308,53 @@ where
         options.mode(0o600);
     }
     let Ok(lock) = options.open(&lock_path) else {
-        warn!(path = %lock_path.display(), "could not open shared auth state lock");
+        let lock_path = lock_path.display();
+        warn!("could not open shared auth state lock {lock_path}");
         return;
     };
-    if let Err(error) = lock.lock_exclusive() {
-        warn!(path = %lock_path.display(), error = %error, "could not lock shared auth state");
+    if let Err(error) = lock_exclusive(&lock) {
+        let lock_path = lock_path.display();
+        warn!("could not lock shared auth state {lock_path}: {error}");
         return;
     }
     let mut state = read_shared::<T>(path).unwrap_or_default();
     update(&mut state);
     if let Err(error) = write_state(path, &state) {
-        warn!(path = %path.display(), error = %error, "could not write shared auth state");
+        let path = path.display();
+        warn!("could not write shared auth state {path}: {error}");
     }
     let _ = lock.unlock();
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn write_bytes(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_WRITE.with(|flag| flag.get()) {
+        return Err(std::io::Error::other("injected write failure"));
+    }
+    file.write_all(bytes)
+}
+
+fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_SYNC.with(|flag| flag.get()) {
+        return Err(std::io::Error::other("injected sync failure"));
+    }
+    file.sync_all()
+}
+
+fn lock_exclusive(lock: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_LOCK.with(|flag| flag.get()) {
+        return Err(std::io::Error::other("injected lock failure"));
+    }
+    lock.lock_exclusive()
 }
 
 fn write_state<T: Serialize>(path: &Path, state: &T) -> std::io::Result<()> {
@@ -338,13 +374,11 @@ fn write_state<T: Serialize>(path: &Path, state: &T) -> std::io::Result<()> {
     }
     let result = (|| {
         let mut file = options.open(&temp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        write_bytes(&mut file, &bytes)?;
+        sync_file(&file)?;
         drop(file);
         std::fs::rename(&temp, path)?;
-        if let Ok(directory) = std::fs::File::open(parent) {
-            let _ = directory.sync_all();
-        }
+        let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
         Ok(())
     })();
     let _ = std::fs::remove_file(&temp);
@@ -529,7 +563,7 @@ mod tests {
         let parent_file = dir.path().join("parent-file");
         std::fs::write(&parent_file, b"x").unwrap();
         let path = parent_file.join("state.json");
-        update_shared::<HashMap<String, u64>>(&path, |_| {});
+        update_shared::<HashMap<String, u64>>(&path, no_op);
         assert!(!path.exists());
 
         let path = dir.path().join("state.json");
@@ -540,7 +574,7 @@ mod tests {
 
         let path = dir.path().join("locked.json");
         std::fs::create_dir(path.with_file_name("locked.json.lock")).unwrap();
-        update_shared::<HashMap<String, u64>>(&path, |_| {});
+        update_shared::<HashMap<String, u64>>(&path, no_op);
     }
 
     #[test]
@@ -557,5 +591,182 @@ mod tests {
         assert!(limiter.check("1.2.3.4", "alice").is_err());
         limiter.record_success("1.2.3.4", "alice");
         assert!(limiter.check("1.2.3.4", "alice").is_ok());
+    }
+
+    #[inline(never)]
+    fn no_op(state: &mut HashMap<String, u64>) {
+        state.shrink_to_fit();
+    }
+
+    #[test]
+    fn a_valid_state_update_executes_the_no_op_callback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        update_shared::<HashMap<String, u64>>(&path, no_op);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn shared_lockouts_are_visible_before_the_local_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rate.json");
+        let now = now_unix();
+        let state = HashMap::from([(
+            "ip:1.2.3.4".to_string(),
+            RateEntry {
+                failures: vec![now],
+                locked_until: Some(now.saturating_add(60)),
+            },
+        )]);
+        std::fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        let limiter = RateLimiter::new(
+            Some(path),
+            RatePolicy {
+                max_failures: 1,
+                window_seconds: 60,
+                lockout_seconds: 60,
+            },
+        );
+        assert!(limiter.check("1.2.3.4", "alice").is_err());
+    }
+
+    #[test]
+    fn blank_usernames_only_use_the_ip_key() {
+        assert_eq!(rate_keys("1.2.3.4", ""), vec!["ip:1.2.3.4"]);
+        assert_eq!(rate_keys("1.2.3.4", "   "), vec!["ip:1.2.3.4"]);
+        assert_eq!(
+            rate_keys("1.2.3.4", "Alice"),
+            vec!["ip:1.2.3.4", "user:alice"]
+        );
+    }
+
+    #[test]
+    fn unusable_shared_state_paths_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocked");
+        std::fs::write(&blocker, b"file").unwrap();
+        let store = RevocationStore::new(Some(blocker.join("state.json")));
+        store.revoke("sid", now_unix().saturating_add(60));
+
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let mut permissions = std::fs::metadata(&locked).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(0o500);
+        }
+        std::fs::set_permissions(&locked, permissions).unwrap();
+        let store = RevocationStore::new(Some(locked.join("state.json")));
+        store.revoke("sid", now_unix().saturating_add(60));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = std::fs::metadata(&locked).unwrap().permissions();
+            permissions.set_mode(0o700);
+            std::fs::set_permissions(&locked, permissions).unwrap();
+        }
+
+        let as_directory = dir.path().join("state.json");
+        std::fs::create_dir(&as_directory).unwrap();
+        std::fs::write(as_directory.join("child"), b"x").unwrap();
+        let store = RevocationStore::new(Some(as_directory));
+        store.revoke("sid", now_unix().saturating_add(60));
+    }
+
+    #[test]
+    fn a_failed_file_lock_is_logged_and_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = RevocationStore::new(Some(dir.path().join("revoked.json")));
+        FAIL_LOCK.with(|flag| flag.set(true));
+        store.revoke("sid", now_unix().saturating_add(60));
+        FAIL_LOCK.with(|flag| flag.set(false));
+        assert!(store.contains("sid", now_unix()));
+    }
+
+    #[test]
+    fn capping_keeps_active_lockouts_and_prunes_quiet_entries() {
+        let policy = RatePolicy {
+            max_failures: 1,
+            window_seconds: 60,
+            lockout_seconds: 60,
+        };
+        let now = now_unix();
+        let limiter = RateLimiter::new(None, policy);
+        limiter.entries.insert(
+            "ip:locked".to_string(),
+            RateEntry {
+                failures: Vec::new(),
+                locked_until: Some(now.saturating_add(60)),
+            },
+        );
+        for index in 0..10_001 {
+            limiter.entries.insert(
+                format!("ip:10.0.0.{index}"),
+                RateEntry {
+                    failures: vec![now],
+                    locked_until: None,
+                },
+            );
+        }
+        limiter.cap_local(now);
+        assert!(limiter.entries.contains_key("ip:locked"));
+
+        let mut state = HashMap::from([(
+            "ip:locked".to_string(),
+            RateEntry {
+                failures: Vec::new(),
+                locked_until: Some(now.saturating_add(60)),
+            },
+        )]);
+        for index in 0..10_001 {
+            state.insert(
+                format!("ip:10.0.0.{index}"),
+                RateEntry {
+                    failures: vec![now],
+                    locked_until: None,
+                },
+            );
+        }
+        prune_rate_state(&mut state, now, policy);
+        assert!(state.contains_key("ip:locked"));
+        assert!(state.len() <= MAX_RATE_ENTRIES);
+    }
+
+    struct Unserializable;
+
+    impl serde::Serialize for Unserializable {
+        fn serialize<S>(&self, _serializer: S) -> Result<S::Ok, S::Error>
+        where
+            S: serde::Serializer,
+        {
+            Err(serde::ser::Error::custom("nope"))
+        }
+    }
+
+    #[test]
+    fn write_state_reports_serialization_and_io_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_state(&dir.path().join("state.json"), &Unserializable).is_err());
+        assert!(write_state(Path::new("/"), &Unserializable).is_err());
+        FAIL_WRITE.with(|flag| flag.set(true));
+        let error = write_state(
+            &dir.path().join("state.json"),
+            &HashMap::from([("a".to_string(), 1_u64)]),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        FAIL_WRITE.with(|flag| flag.set(false));
+        FAIL_SYNC.with(|flag| flag.set(true));
+        assert!(
+            write_state(
+                &dir.path().join("state.json"),
+                &HashMap::from([("a".to_string(), 1_u64)])
+            )
+            .is_err()
+        );
+        FAIL_SYNC.with(|flag| flag.set(false));
+        assert!(write_state(Path::new("/"), &HashMap::from([("a".to_string(), 1_u64)])).is_err());
+        update_shared::<HashMap<String, u64>>(Path::new("/"), no_op);
     }
 }

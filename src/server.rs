@@ -26,18 +26,30 @@ use crate::sendfile::{SendfileSlot, SendfileStream};
 const MAX_CONNECTIONS: usize = 16_384;
 const GRACEFUL_DRAIN: Duration = Duration::from_secs(60);
 
-pub async fn serve(
+pub async fn serve(listener: TcpListener, router: Router, shutdown: watch::Receiver<bool>) {
+    serve_with(listener, router, shutdown, GRACEFUL_DRAIN, 0).await;
+}
+
+/// Accept loop with explicit tuning knobs for deterministic socket tests.
+///
+/// Production code always passes [`GRACEFUL_DRAIN`] and zero injected accept
+/// failures; tests use the other values to cover OS failure paths without
+/// exhausting file descriptors.
+#[doc(hidden)]
+pub async fn serve_with(
     listener: TcpListener,
     router: Router,
     mut shutdown: watch::Receiver<bool>,
-) -> std::io::Result<()> {
+    graceful_drain: Duration,
+    mut accept_failures: usize,
+) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks: JoinSet<()> = JoinSet::new();
     loop {
         tokio::select! {
             _ = wait_for_shutdown(&mut shutdown) => break,
             Some(_) = tasks.join_next(), if !tasks.is_empty() => continue,
-            accepted = listener.accept() => {
+            accepted = accept_one(&listener, &mut accept_failures) => {
                 let (stream, peer) = match accepted {
                     Ok(accepted) => accepted,
                     Err(err) => {
@@ -46,35 +58,46 @@ pub async fn serve(
                     }
                 };
                 let _ = stream.set_nodelay(true);
-                let permit = match slots.clone().acquire_owned().await {
-                    Ok(permit) => permit,
-                    Err(_) => break,
-                };
+                let permit = slots
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("connection semaphore is never closed");
                 let slot = Arc::new(SendfileSlot::new());
                 let router = router.clone();
                 let mut connection_shutdown = shutdown.clone();
                 tasks.spawn(async move {
                     let _permit = permit;
-                    serve_connection(stream, peer, router, slot, &mut connection_shutdown).await;
+                    serve_connection(
+                        stream,
+                        peer,
+                        router,
+                        slot,
+                        &mut connection_shutdown,
+                        graceful_drain,
+                    )
+                    .await;
                 });
             }
         }
     }
 
-    let deadline = tokio::time::sleep(GRACEFUL_DRAIN);
-    tokio::pin!(deadline);
-    loop {
-        tokio::select! {
-            _ = &mut deadline => break,
-            joined = tasks.join_next() => {
-                if joined.is_none() {
-                    break;
-                }
-            }
-        }
-    }
+    let _ = tokio::time::timeout(graceful_drain, async {
+        while tasks.join_next().await.is_some() {}
+    })
+    .await;
     tasks.abort_all();
-    Ok(())
+}
+
+async fn accept_one(
+    listener: &TcpListener,
+    accept_failures: &mut usize,
+) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    if *accept_failures > 0 {
+        *accept_failures -= 1;
+        return Err(std::io::Error::other("injected accept failure"));
+    }
+    listener.accept().await
 }
 
 async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
@@ -90,6 +113,7 @@ async fn serve_connection(
     router: Router,
     slot: Arc<SendfileSlot>,
     shutdown: &mut watch::Receiver<bool>,
+    graceful_drain: Duration,
 ) {
     let io = TokioIo::new(SendfileStream::new(stream, slot.clone()));
     let service = service_fn(move |request: Request<Incoming>| {
@@ -99,10 +123,7 @@ async fn serve_connection(
             let mut request = request.map(axum::body::Body::new);
             request.extensions_mut().insert(slot);
             request.extensions_mut().insert(ConnectInfo(peer));
-            router
-                .oneshot(request)
-                .await
-                .map_err(|_| std::io::Error::other("router failed"))
+            router.oneshot(request).await
         }
     });
     let connection = http1::Builder::new()
@@ -117,7 +138,150 @@ async fn serve_connection(
         }
         _ = shutdown.changed() => {
             connection.as_mut().graceful_shutdown();
-            let _ = tokio::time::timeout(GRACEFUL_DRAIN, connection.as_mut()).await;
+            let _ = tokio::time::timeout(graceful_drain, connection.as_mut()).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn router() -> Router {
+        Router::new().route("/", axum::routing::get(|| async { "ok" }))
+    }
+
+    async fn listener() -> TcpListener {
+        TcpListener::bind("127.0.0.1:0").await.unwrap()
+    }
+
+    async fn request(addr: SocketAddr, payload: &[u8]) -> String {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(payload).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    #[tokio::test]
+    async fn serves_a_request_and_drains_the_connection() {
+        let listener = listener().await;
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = watch::channel(false);
+        let server = tokio::spawn(serve_with(
+            listener,
+            router(),
+            rx,
+            Duration::from_secs(1),
+            0,
+        ));
+        let response = request(
+            addr,
+            b"GET / HTTP/1.1\r\nHost: example\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_already_requested_skips_accepting() {
+        let listener = listener().await;
+        let (_tx, rx) = watch::channel(true);
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            serve_with(listener, router(), rx, Duration::from_millis(1), 0),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn injected_accept_failure_is_retried() {
+        let listener = listener().await;
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = watch::channel(false);
+        let server = tokio::spawn(serve_with(
+            listener,
+            router(),
+            rx,
+            Duration::from_secs(1),
+            1,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let response = request(
+            addr,
+            b"GET / HTTP/1.1\r\nHost: example\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn idle_connection_is_gracefully_shut_down() {
+        let listener = listener().await;
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = watch::channel(false);
+        let server = tokio::spawn(serve_with(
+            listener,
+            router(),
+            rx,
+            Duration::from_millis(1),
+            0,
+        ));
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: example\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut buffer = Vec::new();
+        let _ = client.read_to_end(&mut buffer).await;
+    }
+
+    #[tokio::test]
+    async fn malformed_request_is_logged() {
+        let listener = listener().await;
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = watch::channel(false);
+        let server = tokio::spawn(serve_with(
+            listener,
+            router(),
+            rx,
+            Duration::from_secs(1),
+            0,
+        ));
+        let response = request(addr, b"not http at all\r\n\r\n").await;
+        assert!(!response.contains("200"));
+        tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn serve_wrapper_returns_when_shutdown_is_ready() {
+        let listener = listener().await;
+        let (_tx, rx) = watch::channel(true);
+        tokio::time::timeout(Duration::from_secs(3), serve(listener, router(), rx))
+            .await
+            .unwrap();
     }
 }

@@ -181,7 +181,8 @@ pub fn commit(
 
 fn restore(path: &Path, bytes: &[u8]) {
     if let Err(error) = crate::fsutil::write_private_atomic(path, bytes) {
-        warn!(path = %path.display(), error = %error, "config rollback failed");
+        let path = path.display();
+        warn!("config rollback failed for {path}: {error}");
     }
 }
 
@@ -437,5 +438,87 @@ proxy:
             std::fs::read_to_string(&users).unwrap(),
             "users:\n  bob: r\n"
         );
+    }
+
+    #[tokio::test]
+    async fn prepare_allows_an_empty_allowlist_without_an_authorization_rule() {
+        let config = valid_config()
+            .replace("  group_dn: cn=xwing,dc=example,dc=com\n", "")
+            .replace(
+                "require_authorization_rule: true",
+                "require_authorization_rule: false",
+            );
+        let (_dir, state) = state_with_ldap(&config, &[]);
+        let prepared = prepare(&state, &entries(&[])).unwrap().unwrap();
+        assert!(prepared.new_allowed.is_empty());
+        assert!(prepared.text.contains("allowed_users: []"));
+    }
+
+    #[tokio::test]
+    async fn commit_without_ldap_rolls_back_a_permission_reload_failure() {
+        let (_dir, state) = state_with_ldap(&valid_config(), &["admin"]);
+        let users_path = state.settings.users_config.clone().unwrap();
+        let original = std::fs::read(&users_path).unwrap();
+        assert!(commit(&state, &users_path, "users: [", None).is_err());
+        assert_eq!(std::fs::read(&users_path).unwrap(), original);
+    }
+
+    #[tokio::test]
+    async fn commit_without_an_auth_state_skips_the_live_allowlist() {
+        let (_dir, mut state) = state_with_ldap(&valid_config(), &["admin"]);
+        std::sync::Arc::get_mut(&mut state.inner).unwrap().auth = None;
+        let prepared = prepare(&state, &entries(&["alice"])).unwrap().unwrap();
+        let users_path = state.settings.users_config.clone().unwrap();
+        commit(&state, &users_path, "users:\n  alice: r\n", Some(&prepared)).unwrap();
+        assert!(
+            std::fs::read_to_string(&prepared.path)
+                .unwrap()
+                .contains("alice")
+        );
+    }
+
+    #[test]
+    fn a_failed_rollback_write_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::create_dir(&path).unwrap();
+        restore(&path, b"users: []\n");
+    }
+
+    #[tokio::test]
+    async fn the_failing_directory_reports_invalid_credentials() {
+        let error = ldapgate::Directory::authenticate(&FailingDirectory, "alice", "secret")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("invalid credentials"));
+    }
+
+    #[tokio::test]
+    async fn prepare_keeps_an_admin_when_the_group_is_empty() {
+        let config = valid_config()
+            .replace("cn=xwing,dc=example,dc=com", "")
+            .replace(
+                "require_authorization_rule: true",
+                "require_authorization_rule: true\n  allowed_users: [seed]",
+            );
+        let (_dir, state) = state_with_ldap(&config, &["admin"]);
+        let prepared = prepare(&state, &entries(&[])).unwrap().unwrap();
+        assert_eq!(prepared.new_allowed, vec!["admin"]);
+    }
+
+    #[tokio::test]
+    async fn commit_reports_a_users_write_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, state) = state_with_ldap(&valid_config(), &["admin"]);
+        let users_path = state.settings.users_config.clone().unwrap();
+        let parent = users_path.parent().unwrap().to_path_buf();
+        let mut permissions = std::fs::metadata(&parent).unwrap().permissions();
+        permissions.set_mode(0o500);
+        std::fs::set_permissions(&parent, permissions).unwrap();
+        let result = commit(&state, &users_path, "users:\n  alice: r\n", None);
+        let mut permissions = std::fs::metadata(&parent).unwrap().permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(&parent, permissions).unwrap();
+        assert!(result.is_err());
     }
 }

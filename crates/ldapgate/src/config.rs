@@ -159,6 +159,10 @@ pub struct LdapConfig {
     pub block_unrestricted_referrals: bool,
     #[serde(default = "default_pool_size")]
     pub pool_size: usize,
+    /// Seconds an idle service connection stays reusable. `0` forces a fresh
+    /// connection for every authentication.
+    #[serde(default = "default_pool_keepalive")]
+    pub pool_keepalive: u64,
 }
 
 impl std::fmt::Debug for LdapConfig {
@@ -616,6 +620,9 @@ fn default_hsts_max_age() -> u64 {
 fn default_pool_size() -> usize {
     1
 }
+fn default_pool_keepalive() -> u64 {
+    300
+}
 fn default_cookie_name() -> String {
     DEFAULT_COOKIE_NAME.to_string()
 }
@@ -911,5 +918,74 @@ proxy:
         );
         let config = Config::from_yaml(&body).unwrap();
         assert_eq!(config.proxy.secure_cookie_name(), "__Host-xwing");
+    }
+
+    #[test]
+    fn remaining_validation_edges_are_covered() {
+        let config = Config::from_yaml(&yaml(
+            "",
+            "tls_validate: NONE\n  block_tls_verify_none: false",
+        ))
+        .unwrap();
+        assert!(!config.ldap.tls_verify());
+
+        let body = yaml("", "").replace(
+            "  url: ldap://127.0.0.1:1389",
+            "  url: ldap://127.0.0.1:389\n  use_starttls: true",
+        );
+        assert!(Config::from_yaml(&body).is_ok(), "{body}");
+
+        let body = yaml("", "").replace("allowed_users: [alice]", "group_dn: \"\"");
+        assert!(matches!(
+            Config::from_yaml(&body),
+            Err(ConfigError::NoAuthorizationRule)
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        std::fs::write(&ca, "certificate").unwrap();
+        let body = yaml("", &format!("tls_ca_cert_file: {}", ca.display()));
+        assert!(Config::from_yaml(&body).is_ok(), "{body}");
+
+        let cert = dir.path().join("cert.pem");
+        let key = dir.path().join("key.pem");
+        std::fs::write(&cert, "certificate").unwrap();
+        std::fs::write(&key, "key").unwrap();
+        let body = yaml(
+            "",
+            &format!(
+                "tls_client_cert_file: {}\n  tls_client_key_file: {}",
+                cert.display(),
+                key.display()
+            ),
+        );
+        assert!(Config::from_yaml(&body).is_ok(), "{body}");
+        let body = yaml("", &format!("tls_client_cert_file: {}", cert.display()));
+        assert!(Config::from_yaml(&body).is_err(), "{body}");
+
+        let body = yaml("idle_timeout: 3600\n  session_ttl: 3600", "");
+        assert!(Config::from_yaml(&body).is_ok());
+        let body = yaml("rate_limit_lockout_seconds: 0", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("login_path: \"\"", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("logout_path: \"\"", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("session_cookie_name: \"\"", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("static_paths: [\"/_auth/logout\"]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml("static_paths: [\"/_auth/login\"]", "");
+        assert!(Config::from_yaml(&body).is_err());
+        let body = yaml(
+            "static_paths: [\"/static/\"]\n  login_path: /static/login",
+            "",
+        );
+        assert!(Config::from_yaml(&body).is_err());
+
+        let body = yaml("", "").replace("allowed_users: [alice]", "group_dn: cn=group");
+        let config = Config::from_yaml(&body).unwrap();
+        assert!(config.ldap.has_authorization_rule());
+        assert!(!is_safe_host("http://files.example"));
     }
 }
