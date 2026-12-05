@@ -26,14 +26,39 @@ impl Identity {
     }
 }
 
-/// Resolve the user exactly like the Python app: a header is honoured only when
-/// the direct peer is a configured trusted proxy. An untrusted header is either
-/// ignored (optional auth) or rejected (required auth).
+/// Resolve the user. Embedded LDAP authentication always wins when its
+/// middleware inserted an `AuthUser` extension. Otherwise a header is honoured
+/// only when the direct peer is a configured trusted proxy.
 pub fn identity(
     headers: &HeaderMap,
     settings: &Settings,
     peer: Option<SocketAddr>,
+    embedded: Option<&ldapgate::AuthUser>,
 ) -> AppResult<Identity> {
+    if let Some(user) = embedded {
+        let user = user.username.trim().to_ascii_lowercase();
+        if user.is_empty() || user == "anonymous" {
+            if settings.require_auth || settings.ldap_config.is_some() {
+                return Err(AppError::message(
+                    StatusCode::FORBIDDEN,
+                    "Authentication required",
+                ));
+            }
+            return Ok(Identity::anonymous());
+        }
+        return Ok(Identity {
+            user,
+            authenticated: true,
+            trusted_header: false,
+            perms: UserPerms::default(),
+        });
+    }
+    if settings.ldap_config.is_some() {
+        return Err(AppError::message(
+            StatusCode::FORBIDDEN,
+            "Authentication required",
+        ));
+    }
     let header_name = settings.user_header.as_str();
     let Some(value) = headers.get(header_name) else {
         if settings.require_auth {
@@ -117,13 +142,13 @@ pub fn admin_identity(identity: &Identity, settings: &Settings) -> AppResult<()>
     if settings.ldap_config.is_none() && settings.trusted_auth_proxies.is_empty() {
         return Err(AppError::message(
             StatusCode::FORBIDDEN,
-            "The admin console needs an LDAPGate session. Start LDAPGate as a reverse proxy in front of X-wing, or pass --trusted-auth-proxy, then sign in and reload this page.",
+            "The admin console needs an LDAP session. Start X-wing with --ldap-config, or pass --trusted-auth-proxy, then sign in and reload this page.",
         ));
     }
     if !identity.authenticated || identity.user == "anonymous" {
         return Err(AppError::message(
             StatusCode::FORBIDDEN,
-            "Admin console requires an authenticated LDAPGate user",
+            "Admin console requires an authenticated LDAP user",
         ));
     }
     if !settings.is_admin_user(&identity.user) {
@@ -188,6 +213,7 @@ mod tests {
             &headers("Alice"),
             &settings(),
             Some(SocketAddr::from(([127, 0, 0, 1], 1234))),
+            None,
         )
         .unwrap();
         assert_eq!(identity.user, "alice");
@@ -200,6 +226,7 @@ mod tests {
             &headers("alice"),
             &settings(),
             Some(SocketAddr::from(([10, 0, 0, 2], 1234))),
+            None,
         )
         .unwrap();
         assert_eq!(identity.user, "anonymous");
@@ -214,7 +241,44 @@ mod tests {
             identity(
                 &headers("alice"),
                 &settings,
-                Some(SocketAddr::from(([10, 0, 0, 2], 1234)))
+                Some(SocketAddr::from(([10, 0, 0, 2], 1234))),
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn embedded_identity_wins_over_a_spoofed_header() {
+        let mut settings = settings();
+        settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
+        let user = ldapgate::AuthUser {
+            username: "Alice".to_string(),
+            display_name: None,
+            groups: Vec::new(),
+            method: ldapgate::AuthMethod::Session,
+        };
+        let identity = identity(
+            &headers("mallory"),
+            &settings,
+            Some(SocketAddr::from(([127, 0, 0, 1], 1234))),
+            Some(&user),
+        )
+        .unwrap();
+        assert_eq!(identity.user, "alice");
+        assert!(identity.authenticated);
+    }
+
+    #[test]
+    fn ldap_config_without_the_middleware_fails_closed() {
+        let mut settings = settings();
+        settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
+        assert!(
+            identity(
+                &HeaderMap::new(),
+                &settings,
+                Some(SocketAddr::from(([127, 0, 0, 1], 1234))),
+                None,
             )
             .is_err()
         );

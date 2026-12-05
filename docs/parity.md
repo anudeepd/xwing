@@ -31,7 +31,7 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Permission hot reload | Yes | One-second mtime check; invalid edits keep last good |
 | Trusted auth proxy | Yes | Direct peer IP/CIDR only, same trust rule |
 | Admin page | Yes | Same bundle and bootstrap |
-| Admin users API | Partial | Reads/writes YAML and applies live; no LDAPGate `allowed_users` sync |
+| Admin users API | Partial | Reads/writes YAML and applies live; no `ldap.allowed_users` sync |
 | Admin trash API | Yes | List, restore one, restore many, delete one, empty |
 | Admin metrics | Yes | Storage scan cached 30 s |
 | Admin activity | Yes | Same SQLite schema, filters, summaries, purge |
@@ -45,12 +45,13 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Directory traversal race (openat2) | No | Local-attacker race remains, as documented |
 | Styled error page | Yes | Same template, with node, process, mode, and access details |
 | Generic audit request bodies | Yes | Bounded JSON/text capture, 16 KiB cap, password/token redaction |
-| LDAPGate in-process middleware | External | Run LDAPGate standalone in front; trust its address. `--ldap-config` without a trusted proxy fails closed |
-| LDAPGate user/session sync | No | Manage `allowed_users` in LDAPGate directly |
+| Embedded LDAP authentication | Yes | `--ldap-config`: login, logout, sessions, Basic auth, allowlist/group checks, rate limiting, idle timeout, header stripping |
+| LDAP user/session sync | Partial | Logout and per-user revocation exist in the crate; the admin console does not rewrite `ldap.allowed_users` |
+| LDAP referrals | No | `follow_referrals: true` is rejected; use a complete directory view |
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 13 live HTTP, 5 CLI, and 72 unit tests cover the core; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 14 live HTTP, 7 CLI, and unit tests for both crates cover the core; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend
@@ -66,7 +67,7 @@ bytes. No console or page errors were seen.
 
 1. Populate the error page's per-node filesystem permission report.
 2. Capture bounded JSON/text request bodies in generic audit.
-3. Implement LDAPGate `allowed_users` synchronization if the admin console is
+3. Implement `ldap.allowed_users` synchronization if the admin console is
    expected to manage the LDAP allowlist.
 4. Port the remaining Python edge-case tests to HTTP-level Rust tests.
 5. Add `openat2(RESOLVE_BENEATH)` on Linux for race-free confinement.

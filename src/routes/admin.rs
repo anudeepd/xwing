@@ -23,10 +23,12 @@ pub async fn page(
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
+    // The Rust admin API edits users.yaml only. It does not rewrite
+    // ldap.allowed_users, so the bundle must not claim live LDAP sync.
     let html = crate::templates::render_admin(
         &state.templates,
         &meta.identity.user,
-        state.settings.ldap_config.is_some(),
+        false,
         state.settings.auth_idle_timeout,
     )?;
     Ok(Html(html).into_response())
@@ -107,12 +109,24 @@ pub async fn upsert_user(
     );
     document.write()?;
     state.permissions.replace(&document.path)?;
+    let revoked_sessions = if original != username {
+        state
+            .auth
+            .as_ref()
+            .map_or(0, |auth| auth.sessions().revoke_user(&original))
+    } else {
+        0
+    };
     semantic_audit(
         &state,
         &meta,
         "admin_user_upsert",
         "/api/admin/users",
-        Some(json!({"username": username, "ldap_synced": false})),
+        Some(json!({
+            "username": username,
+            "ldap_synced": false,
+            "revoked_sessions": revoked_sessions,
+        })),
         200,
     )
     .await;
@@ -120,6 +134,7 @@ pub async fn upsert_user(
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
     map.insert("restart_required".to_string(), json!(false));
+    map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
     let _ = actor;
     Ok(Json(response).into_response())
 }
@@ -147,12 +162,20 @@ pub async fn delete_user(
     document.entries.remove(&key);
     document.write()?;
     state.permissions.replace(&document.path)?;
+    let revoked_sessions = state
+        .auth
+        .as_ref()
+        .map_or(0, |auth| auth.sessions().revoke_user(&username));
     semantic_audit(
         &state,
         &meta,
         "admin_user_delete",
         &format!("/api/admin/users/{username}"),
-        Some(json!({"username": username, "ldap_synced": false})),
+        Some(json!({
+            "username": username,
+            "ldap_synced": false,
+            "revoked_sessions": revoked_sessions,
+        })),
         200,
     )
     .await;
@@ -160,7 +183,7 @@ pub async fn delete_user(
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
     map.insert("restart_required".to_string(), json!(false));
-    map.insert("revoked_sessions".to_string(), json!(0));
+    map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
     Ok(Json(response).into_response())
 }
 

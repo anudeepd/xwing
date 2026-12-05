@@ -66,7 +66,7 @@ impl tower_http::compression::predicate::Predicate for Compressible {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let mut router = Router::new()
         .route("/", any(root))
         .route("/favicon.svg", get(assets::favicon))
         .route("/static/{*path}", get(assets::static_asset))
@@ -124,8 +124,14 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::middleware::context,
         ))
-        .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible))
-        .with_state(state)
+        .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible));
+    if let Some(auth) = state.auth.clone() {
+        router = router.layer(axum::middleware::from_fn_with_state(
+            auth,
+            ldapgate::middleware,
+        ));
+    }
+    router.with_state(state)
 }
 
 pub async fn read_json_limited(body: Body, max: usize) -> AppResult<Value> {

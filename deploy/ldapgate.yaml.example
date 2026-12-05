@@ -1,5 +1,6 @@
-# LDAPGate standalone reverse proxy in front of xwing-rs.
-# Copy this file, replace every placeholder, and restrict its permissions.
+# Embedded LDAP authentication for xwing-rs.
+# Reuse this file with: xwing serve --ldap-config /etc/xwing/ldapgate.yaml
+# Copy it, replace every placeholder, and restrict permissions to 0600.
 
 ldap:
   url: ldaps://dc.example.com:636
@@ -7,25 +8,24 @@ ldap:
   bind_password: replace-me
   base_dn: DC=example,DC=com
   user_filter: "(sAMAccountName={username})"
+  # Use group_dn, allowed_users, or both. At least one is required unless
+  # require_authorization_rule is false.
   group_dn: CN=xwing-users,CN=Users,DC=example,DC=com
+  # allowed_users: [alice, bob]
   timeout: 10
   tls_validate: REQUIRED
+  # Bounded pool of service-account connections. Raise for login bursts.
+  pool_size: 4
 
 proxy:
-  listen_host: 127.0.0.1
-  listen_port: 9000
-  backend_url: http://127.0.0.1:8989
-  secret_key: replace-with-a-long-random-value
+  # Generate with: openssl rand -base64 48
+  secret_key: "u7Qm2xK9pR4sT8vW6yC3nH5jF1dL0aZb"
   session_ttl: 3600
   idle_timeout: 900
-  user_header: X-Forwarded-User
-  # LDAPGate proxies the whole request and response in standalone mode.
-  # These defaults are 10 MiB and will break 512 MiB downloads and 16 MiB
-  # upload windows. Raise both to at least the largest file and chunk.
-  max_body_size: 33554432
-  max_response_size: 12000000000
-  login_path: /_auth/login
-  logout_path: /_auth/logout
   app_name: X-wing
-  mask_usernames_in_logs: true
-  secure_cookies: false
+  # Keep true behind HTTPS. The proxy must send X-Forwarded-Proto: https from
+  # an address listed below.
+  secure_cookies: true
+  trusted_proxies: ["127.0.0.1/32"]
+  # Optional: lock the Host header used for login Origin/Referer checks.
+  # trusted_hosts: ["files.example.com"]

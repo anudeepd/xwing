@@ -61,6 +61,8 @@ pub enum ConfigError {
     },
     #[error("users config file not found: {0}")]
     UsersNotFound(PathBuf),
+    #[error("LDAP config file not found: {0}")]
+    LdapNotFound(PathBuf),
     #[error("invalid YAML in users config {path}: {message}")]
     UsersYaml { path: PathBuf, message: String },
     #[error("users config {0} has no 'users' key")]
@@ -81,6 +83,8 @@ pub enum ConfigError {
     UserHeader(String),
     #[error("invalid path {0}")]
     Path(PathBuf),
+    #[error("invalid LDAP authentication config: {0}")]
+    Ldap(#[from] ldapgate::ConfigError),
 }
 
 #[derive(Debug)]
@@ -308,6 +312,7 @@ pub struct Settings {
     pub audit_db: Option<PathBuf>,
     pub ldap_config: Option<PathBuf>,
     pub auth_idle_timeout: u64,
+    pub(crate) embedded_ldap: Option<ldapgate::Config>,
     pub default_file_mode: u32,
     pub trust_forwarded_headers: bool,
     internal_dirs: Vec<PathBuf>,
@@ -344,6 +349,7 @@ impl Settings {
             audit_db: None,
             ldap_config: None,
             auth_idle_timeout: 0,
+            embedded_ldap: None,
             default_file_mode: 0o644,
             trust_forwarded_headers: false,
             internal_dirs: Vec::new(),
@@ -378,9 +384,15 @@ impl Settings {
             )?);
         }
         if let Some(path) = &self.ldap_config {
-            let path = canonical_file(path)?;
-            self.auth_idle_timeout = read_ldap_idle_timeout(&path);
+            let path =
+                std::fs::canonicalize(path).map_err(|_| ConfigError::LdapNotFound(path.clone()))?;
+            let mut config = ldapgate::Config::from_path(&path)?;
+            self.auth_idle_timeout = config.proxy.idle_timeout;
+            augment_embedded_auth(&mut config, self);
+            self.embedded_ldap = Some(config);
             self.ldap_config = Some(path);
+        } else {
+            self.embedded_ldap = None;
         }
         if let Some(path) = &self.audit_db {
             self.audit_db = Some(absolute_parent(path)?);
@@ -538,18 +550,36 @@ fn detect_file_mode(dir: &Path) -> u32 {
     0o644
 }
 
-fn read_ldap_idle_timeout(path: &Path) -> u64 {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return 0;
-    };
-    let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return 0;
-    };
-    document
-        .get("proxy")
-        .and_then(|proxy| proxy.get("idle_timeout"))
-        .and_then(serde_yaml::Value::as_u64)
-        .unwrap_or(0)
+fn augment_embedded_auth(config: &mut ldapgate::Config, settings: &Settings) {
+    for path in [
+        "/static",
+        "/favicon.svg",
+        "/favicon.ico",
+        "/_xwing/healthz",
+        "/_xwing/readyz",
+    ] {
+        if !config
+            .proxy
+            .static_paths
+            .iter()
+            .any(|existing| existing == path)
+        {
+            config.proxy.static_paths.push(path.to_string());
+        }
+    }
+    if config.proxy.session_cookie_name == ldapgate::DEFAULT_COOKIE_NAME {
+        config.proxy.session_cookie_name = "xwing_session".to_string();
+    }
+    if config.proxy.app_name == "ldapgate" {
+        config.proxy.app_name = "X-wing".to_string();
+    }
+    if config.proxy.trusted_proxies.is_empty() {
+        config.proxy.trusted_proxies = settings
+            .trusted_auth_proxies
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+    }
 }
 
 pub fn parse_proxies(values: &[String]) -> Result<Vec<IpNet>, ConfigError> {
@@ -701,19 +731,62 @@ mod more_tests {
     }
 
     #[test]
-    fn ldap_idle_timeout_is_read() {
+    fn ldap_config_is_loaded_and_xwing_defaults_are_applied() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
         std::fs::create_dir(&root).unwrap();
         let ldap = dir.path().join("ldap.yaml");
-        std::fs::write(&ldap, "proxy:\n  idle_timeout: 900\n").unwrap();
+        std::fs::write(
+            &ldap,
+            r#"
+ldap:
+  url: ldap://127.0.0.1:1389
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={username})"
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  idle_timeout: 900
+  secure_cookies: false
+"#,
+        )
+        .unwrap();
         let mut settings = Settings::new(root);
         settings.ldap_config = Some(ldap.clone());
         settings.trusted_auth_proxies = vec!["127.0.0.1/32".parse().unwrap()];
         settings.validate().unwrap();
         assert_eq!(settings.auth_idle_timeout, 900);
-        assert_eq!(read_ldap_idle_timeout(&ldap), 900);
-        assert_eq!(read_ldap_idle_timeout(&dir.path().join("missing.yaml")), 0);
+        let embedded = settings.embedded_ldap.as_ref().unwrap();
+        assert_eq!(embedded.proxy.session_cookie_name, "xwing_session");
+        assert_eq!(embedded.proxy.app_name, "X-wing");
+        assert_eq!(embedded.proxy.trusted_proxies, vec!["127.0.0.1/32"]);
+        assert!(
+            embedded
+                .proxy
+                .static_paths
+                .iter()
+                .any(|path| path == "/static")
+        );
+        assert!(
+            embedded
+                .proxy
+                .static_paths
+                .iter()
+                .any(|path| path == "/_xwing/healthz")
+        );
+    }
+
+    #[test]
+    fn invalid_ldap_config_fails_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let ldap = dir.path().join("ldap.yaml");
+        std::fs::write(&ldap, "ldap: []\n").unwrap();
+        let mut settings = Settings::new(root);
+        settings.ldap_config = Some(ldap);
+        assert!(settings.validate().is_err());
     }
 
     #[test]

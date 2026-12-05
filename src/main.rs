@@ -60,7 +60,7 @@ struct ServeArgs {
     /// Upload session TTL in minutes.
     #[arg(long)]
     session_ttl_minutes: Option<u64>,
-    /// Require a trusted authentication header.
+    /// Require authentication from a trusted header or embedded LDAP.
     #[arg(long)]
     require_auth: bool,
     /// YAML file with per-user read/write/delete permissions.
@@ -72,11 +72,11 @@ struct ServeArgs {
     /// Header carrying the authenticated username.
     #[arg(long, default_value = "X-Forwarded-User")]
     user_header: String,
-    /// Trusted proxy IP/CIDR allowed to supply the user header. Repeatable.
+    /// Trusted proxy IP/CIDR for the user header and forwarded scheme.
+    /// Repeatable.
     #[arg(long = "trusted-auth-proxy")]
     trusted_auth_proxies: Vec<String>,
-    /// LDAPGate config path. Reads proxy.idle_timeout only; LDAPGate itself
-    /// must run as a standalone reverse proxy.
+    /// LDAPGate-compatible YAML config. Authentication runs in-process.
     #[arg(long)]
     ldap_config: Option<PathBuf>,
     /// Frontend session idle timeout in seconds. Overrides the value read from
@@ -164,14 +164,12 @@ async fn serve(args: ServeArgs) -> Result<()> {
     }
     settings.validate()?;
 
-    if settings.ldap_config.is_some() && settings.trusted_auth_proxies.is_empty() {
+    if settings.require_auth
+        && settings.trusted_auth_proxies.is_empty()
+        && settings.ldap_config.is_none()
+    {
         anyhow::bail!(
-            "--ldap-config only supplies the frontend idle timer. LDAPGate must run as a standalone reverse proxy; pass --trusted-auth-proxy <LDAPGate IP/CIDR> so the backend can verify the injected user header."
-        );
-    }
-    if settings.require_auth && settings.trusted_auth_proxies.is_empty() {
-        anyhow::bail!(
-            "--require-auth needs at least one --trusted-auth-proxy. Without it every request would be rejected."
+            "--require-auth needs either --ldap-config or at least one --trusted-auth-proxy. Without it every request would be rejected."
         );
     }
     if let Some(idle) = args.auth_idle_timeout {
@@ -181,9 +179,10 @@ async fn serve(args: ServeArgs) -> Result<()> {
     if settings.users_config.is_none() {
         warn!("No --users-config provided — all users are read-only");
     }
-    if settings.ldap_config.is_some() {
+    if let Some(path) = &settings.ldap_config {
         info!(
-            "LDAPGate config detected. Run LDAPGate as a standalone reverse proxy and trust its address with --trusted-auth-proxy."
+            path = %path.display(),
+            "embedded LDAP authentication enabled"
         );
     }
 

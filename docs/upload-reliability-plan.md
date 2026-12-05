@@ -604,7 +604,7 @@ Decide in PR-06 with a measured prototype, not by preference. The acceptance cri
 These are safe to test in the fault lab and then on the corporate network:
 
 1. Set parallel uploads to 2 in the UI.
-2. Run with `--max-chunk-mb 8` and set the LDAPGate `proxy.max_body_size` to the same value.
+2. Run with `--max-chunk-mb 8` and keep the TLS proxy body cap at or above the same value. Embedded LDAP adds no body cap.
 3. Capture one Chrome HAR and one Safari HAR for the same file.
 4. Test an HTTP/1.1-only reverse proxy path for the upload host.
 

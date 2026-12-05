@@ -6,20 +6,21 @@
 browser / WebDAV / admin
         |
         v
-  reverse proxy (TLS, HTTP/2, LDAPGate standalone)
+  reverse proxy (TLS, HTTP/2)
         |
-        v  HTTP/1.1 + trusted X-Forwarded-User
+        v  HTTP/1.1
   +------------------- xwing process -------------------+
   | accept loop (server.rs)                              |
   |   one SendfileStream per connection                  |
   |   one SendfileSlot per connection                    |
   |                                                      |
   |   Axum router                                        |
+  |     middleware: embedded LDAP auth (optional)        |
   |     middleware: identity, CSP/cache, audit, metrics  |
   |     routes: browser, upload, WebDAV, bulk, admin     |
   |                                                      |
   |   state (state.rs)                                   |
-  |     Settings + PermissionManager                     |
+  |     Settings + PermissionManager + AuthState         |
   |     UploadStore + TrashStore + AuditStore            |
   |     metrics, templates, storage cache                |
   +------------------------------------------------------+
@@ -37,21 +38,30 @@ is no runtime static path to deploy and no CDN dependency.
    `SendfileStream`. A 16,384-connection semaphore bounds in-flight sockets.
 2. The per-connection service inserts `ConnectInfo`, a `SendfileSlot`, and the
    request into the Axum router.
-3. `middleware::context` resolves the identity from the direct peer and trusted
-   proxy list, computes the permission set, generates a CSP nonce when the query
-   contains `edit`, and inserts `RequestMeta`.
-4. The catch-all resolves the URL path to a path under the root, rejects
+3. When `--ldap-config` is active, the outer `ldapgate` middleware handles
+   `/_auth/login` and `/_auth/logout`, validates the signed session or Basic
+   credentials, strips client identity headers, and inserts an `AuthUser`
+   extension. TLS and the optional reverse proxy are still outside the process.
+4. `middleware::context` resolves the identity from the `AuthUser` extension,
+   or from the direct peer and trusted proxy list in header mode, computes the
+   permission set, generates a CSP nonce when the query contains `edit`, and
+   inserts `RequestMeta`.
+5. The catch-all resolves the URL path to a path under the root, rejects
    traversal, internal files, `.env`, and OS metadata, then dispatches by method.
-5. The response passes back through the security/cache middleware, generic audit,
+6. The response passes back through the security/cache middleware, generic audit,
    and the optional gzip layer.
-6. For a file response at or above 64 KiB, the handler arms the `SendfileSlot`
+7. For a file response at or above 64 KiB, the handler arms the `SendfileSlot`
    with the file descriptor and range. Hyper writes the response head; the
    connection wrapper sees `\r\n\r\n`, then turns the placeholder body bytes into
    `sendfile(2)` calls. Content length and framing are unchanged.
 
 ## Core types
 
-- `Settings`: immutable process configuration plus pre-resolved internal paths.
+- `Settings`: immutable process configuration plus pre-resolved internal paths
+  and the parsed embedded LDAP config.
+- `AuthState`: signed sessions, LDAP directory pool, Basic-auth cache, login and
+  logout routes, and rate limiting. Lives in the `ldapgate` crate and can be
+  mounted by any Axum application.
 - `PermissionManager`: a `users.yaml` table behind an `RwLock`, checked against
   the file mtime at most once per second. Invalid reloads keep the last good
   table.
@@ -151,7 +161,6 @@ existing database.
 
 ## Deliberate non-goals in this branch
 
-- In-process LDAPGate middleware
 - TLS termination
 - HTTP/2 on the backend
 - Multi-node shared upload/trash state

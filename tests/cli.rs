@@ -137,3 +137,78 @@ fn settings_can_be_built_without_the_cli() {
     settings.validate().unwrap();
     assert_eq!(settings.listen_port, 8989);
 }
+
+#[test]
+fn ldap_config_runs_in_process_without_a_trusted_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let config = dir.path().join("ldap.yaml");
+    std::fs::write(
+        &config,
+        r#"
+ldap:
+  url: ldap://127.0.0.1:1
+  base_dn: dc=example,dc=com
+  user_filter: "(uid={username})"
+  allowed_users: [alice]
+  block_plaintext_ldap: false
+proxy:
+  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secure_cookies: false
+"#,
+    )
+    .unwrap();
+    let port = free_port();
+    let mut child = Command::new(bin())
+        .args(["serve", "--root"])
+        .arg(&root)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .args(["--no-open", "--require-auth", "--ldap-config"])
+        .arg(&config)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if let Ok(response) = std::process::Command::new("curl")
+            .args(["-fsS", &format!("http://127.0.0.1:{port}/_xwing/healthz")])
+            .output()
+            && response.status.success()
+        {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        ready,
+        "xwing did not start with --ldap-config and no trusted proxy"
+    );
+}
+
+#[test]
+fn invalid_ldap_config_fails_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let config = dir.path().join("ldap.yaml");
+    std::fs::write(&config, "ldap: []\n").unwrap();
+    let output = Command::new(bin())
+        .args(["serve", "--root"])
+        .arg(&root)
+        .args(["--no-open", "--ldap-config"])
+        .arg(&config)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("LDAP") || text.contains("YAML"), "{text}");
+}

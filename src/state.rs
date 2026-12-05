@@ -20,6 +20,7 @@ pub struct Inner {
     pub uploads: Arc<UploadStore>,
     pub trash: Arc<TrashStore>,
     pub audit: AuditStore,
+    pub auth: Option<ldapgate::AuthState>,
     pub metrics: Metrics,
     pub templates: minijinja::Environment<'static>,
     pub zip_slots: Arc<Semaphore>,
@@ -43,6 +44,13 @@ impl std::ops::Deref for AppState {
 
 impl AppState {
     pub fn new(settings: Settings) -> Result<Self, ConfigError> {
+        let auth = match settings.embedded_ldap.clone() {
+            Some(mut config) => {
+                config.proxy.idle_timeout = settings.auth_idle_timeout;
+                Some(ldapgate::AuthState::from_config(config)?)
+            }
+            None => None,
+        };
         let settings = Arc::new(settings);
         let permissions = Arc::new(PermissionManager::new(settings.users_config.as_deref())?);
         let uploads = Arc::new(UploadStore::new(&settings));
@@ -65,6 +73,7 @@ impl AppState {
                 uploads,
                 trash,
                 audit,
+                auth,
                 metrics: Metrics::default(),
                 templates: crate::templates::environment(),
                 zip_slots: Arc::new(Semaphore::new(1)),

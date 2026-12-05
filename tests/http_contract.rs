@@ -1,5 +1,7 @@
 //! End-to-end HTTP contract tests against the real binary.
 
+mod ldap_support;
+
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -133,6 +135,49 @@ async fn start(work: &Work, require_auth: bool) -> Server {
         eprintln!("retrying after early exit on port {port}:\n{log}");
     }
     panic!("xwing did not become ready after 10 attempts");
+}
+
+fn spawn_ldap(work: &Work, port: u16, ldap: &std::path::Path) -> Server {
+    let log = work._dir.path().join(format!("server-{port}.log"));
+    let out = std::fs::File::create(&log).expect("log");
+    let err = out.try_clone().expect("log clone");
+    let child = Command::new(env!("CARGO_BIN_EXE_xwing"))
+        .arg("serve")
+        .arg("--root")
+        .arg(&work.root)
+        .arg("--users-config")
+        .arg(&work.users)
+        .arg("--audit-db")
+        .arg(&work.audit)
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--no-open")
+        .arg("--ldap-config")
+        .arg(ldap)
+        .arg("--admin-user")
+        .arg("alice")
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err))
+        .spawn()
+        .expect("spawn xwing with ldap");
+    Server {
+        child,
+        base: format!("http://127.0.0.1:{port}"),
+        log,
+    }
+}
+
+async fn start_ldap(work: &Work, ldap: &std::path::Path) -> Server {
+    for _ in 0..10 {
+        let port = free_port();
+        let mut server = spawn_ldap(work, port, ldap);
+        if wait_ready(&mut server).await {
+            return server;
+        }
+        let log = std::fs::read_to_string(&server.log).unwrap_or_default();
+        eprintln!("retrying LDAP server after early exit on port {port}:\n{log}");
+    }
+    panic!("xwing with LDAP did not become ready after 10 attempts");
 }
 
 fn auth(request: reqwest::RequestBuilder, user: &str) -> reqwest::RequestBuilder {
@@ -1484,30 +1529,6 @@ async fn zip_copy_overwrite_and_diagnostics() {
 }
 
 #[test]
-fn ldap_config_without_a_trusted_proxy_fails_closed() {
-    let work = Work::new();
-    let ldap = work._dir.path().join("ldapgate.yaml");
-    std::fs::write(&ldap, "proxy:\n  idle_timeout: 900\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_xwing"))
-        .arg("serve")
-        .arg("--root")
-        .arg(&work.root)
-        .arg("--port")
-        .arg(free_port().to_string())
-        .arg("--no-open")
-        .arg("--ldap-config")
-        .arg(&ldap)
-        .output()
-        .expect("run xwing");
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("standalone reverse proxy"),
-        "unexpected stderr: {stderr}"
-    );
-}
-
-#[test]
 fn require_auth_without_a_trusted_proxy_fails_closed() {
     let work = Work::new();
     let output = Command::new(env!("CARGO_BIN_EXE_xwing"))
@@ -1758,4 +1779,409 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(bytes))
+}
+
+fn csrf_from_html(html: &str) -> String {
+    let marker = "name=\"csrf_token\" value=\"";
+    let start = html.find(marker).expect("csrf field") + marker.len();
+    html[start..].split('"').next().unwrap().to_string()
+}
+
+fn form_body(pairs: &[(&str, &str)]) -> String {
+    let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in pairs {
+        serializer.append_pair(key, value);
+    }
+    serializer.finish()
+}
+
+fn no_redirect_client() -> Client {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("client")
+}
+
+async fn login_form(
+    client: &Client,
+    base: &str,
+    username: &str,
+    password: &str,
+) -> (reqwest::Response, String) {
+    let login = client
+        .get(format!("{base}/_auth/login"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let csrf = csrf_from_html(&login.text().await.unwrap());
+    let body = form_body(&[
+        ("username", username),
+        ("password", password),
+        ("csrf_token", &csrf),
+        ("redirect", "/"),
+    ]);
+    let response = client
+        .post(format!("{base}/_auth/login"))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Origin", base)
+        .header("Referer", format!("{base}/_auth/login"))
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    (response, csrf)
+}
+
+#[tokio::test]
+async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
+    let work = Work::new();
+    std::fs::write(&work.users, "users:\n  \"*\": rwd\n  bob: r\n  dave: r\n").unwrap();
+    let ldap = ldap_support::MockLdap::start().await;
+    let config_path = work._dir.path().join("ldap.yaml");
+    std::fs::write(&config_path, ldap_support::ldap_yaml(&ldap.url, 2)).unwrap();
+    let server = start_ldap(&work, &config_path).await;
+    let client = no_redirect_client();
+
+    let response = client
+        .get(format!("{}/_xwing/healthz", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{}/favicon.svg", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{}/_xwing/metrics", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(location.starts_with("/_auth/login?redirect="));
+
+    let login_page = client
+        .get(format!("{}/_auth/login", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login_page.status(), StatusCode::OK);
+    assert!(
+        login_page
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("'nonce-")
+    );
+    assert_eq!(login_page.headers().get("x-frame-options").unwrap(), "DENY");
+    assert_eq!(
+        login_page.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+    assert!(
+        login_page
+            .text()
+            .await
+            .unwrap()
+            .contains("name=\"csrf_token\"")
+    );
+
+    let (response, _) = login_form(&client, &server.base, "alice", "wrong").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.text().await.unwrap().contains("Invalid username"));
+
+    let (response, _) = login_form(&client, &server.base, "alice", "alice-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let session_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(session_cookie.starts_with("xwing_session="));
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &session_cookie)
+        .header("X-Forwarded-User", "mallory")
+        .header("Accept", "application/vnd.xwing.directory+json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bootstrap = json(response).await;
+    assert_eq!(bootstrap["user"]["name"], "alice");
+    assert_eq!(bootstrap["user"]["authenticated"], true);
+    assert_eq!(bootstrap["admin"], true);
+
+    let response = client
+        .get(format!("{}/admin", server.base))
+        .header("Cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = client
+        .get(format!("{}/_xwing/metrics", server.base))
+        .header("Cookie", &session_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .basic_auth("alice", Some("alice-secret"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.text().await.unwrap(), "hello world\n");
+
+    let response = client
+        .request(
+            reqwest::Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/", server.base),
+        )
+        .basic_auth("alice", Some("alice-secret"))
+        .header("Depth", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+    let xml = response.text().await.unwrap();
+    assert!(xml.contains("<D:href>/hello.txt</D:href>"));
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .basic_auth("bob", Some("bob-secret"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let (response, _) = login_form(&client, &server.base, "carol", "carol-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let carol_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = client
+        .get(format!("{}/admin", server.base))
+        .header("Cookie", &carol_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let (response, _) = login_form(&client, &server.base, "dave", "dave-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let dave_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let (response, _) = login_form(&client, &server.base, "alice", "alice-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let admin_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = client
+        .delete(format!("{}/api/admin/users/dave", server.base))
+        .header("Cookie", &admin_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let deleted = json(response).await;
+    assert_eq!(deleted["revoked_sessions"], 1);
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &dave_cookie)
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &session_cookie)
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(
+        response
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("/_auth/login")
+    );
+
+    let (response, _) = login_form(&client, &server.base, "alice", "alice-secret").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let response = client
+        .post(format!("{}/_auth/logout", server.base))
+        .header("Cookie", &cookie)
+        .header("Origin", &server.base)
+        .header("Referer", format!("{}/", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers().get("location").unwrap(), "/_auth/login");
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &cookie)
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn embedded_ldap_secure_cookies_require_forwarded_https() {
+    let work = Work::new();
+    let ldap = ldap_support::MockLdap::start().await;
+    let config_path = work._dir.path().join("ldap-secure.yaml");
+    let config = ldap_support::ldap_yaml(&ldap.url, 0).replace(
+        "secure_cookies: false",
+        "secure_cookies: true\n  trusted_proxies: [\"127.0.0.1/32\"]",
+    );
+    std::fs::write(&config_path, config).unwrap();
+    let server = start_ldap(&work, &config_path).await;
+    let client = no_redirect_client();
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+
+    let response = client
+        .get(format!("{}/_xwing/healthz", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = client
+        .get(format!("{}/_auth/login", server.base))
+        .header("X-Forwarded-Proto", "https")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let csrf = csrf_from_html(&response.text().await.unwrap());
+    let form = form_body(&[
+        ("username", "alice"),
+        ("password", "alice-secret"),
+        ("csrf_token", &csrf),
+        ("redirect", "/"),
+    ]);
+    let response = client
+        .post(format!("{}/_auth/login", server.base))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("X-Forwarded-Proto", "https")
+        .header("Origin", &server.base.replace("http://", "https://"))
+        .header(
+            "Referer",
+            format!("{}/_auth/login", server.base.replace("http://", "https://")),
+        )
+        .body(form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let set_cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(set_cookie.starts_with("__Host-xwing_session="));
+    assert!(set_cookie.contains("Secure"));
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &cookie)
+        .header("X-Forwarded-Proto", "https")
+        .header("Accept", "application/vnd.xwing.directory+json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["user"]["name"], "alice");
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Cookie", &cookie)
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
 }

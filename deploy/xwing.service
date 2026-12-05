@@ -7,6 +7,9 @@ Wants=network-online.target
 Type=simple
 User=xwing
 Group=xwing
+# Add --ldap-config /etc/xwing/ldapgate.yaml to run LDAP authentication
+# in-process. Keep --trusted-auth-proxy only when another proxy authenticates
+# the user and supplies X-Forwarded-User.
 ExecStart=/usr/local/bin/xwing serve \
     --root /srv/xwing \
     --users-config /etc/xwing/users.yaml \

@@ -27,7 +27,7 @@ The Rust core is designed for a side-by-side cutover, not a data export.
      --root /srv/xwing \
      --users-config /etc/xwing/users.yaml \
      --admin-user alice \
-     --trusted-auth-proxy 127.0.0.1/32 \
+     --ldap-config /etc/xwing/ldapgate.yaml \
      --host 127.0.0.1 --port 9089 --no-open
    ```
 
@@ -42,29 +42,47 @@ The Rust core is designed for a side-by-side cutover, not a data export.
 
 ## LDAPGate
 
-Python X-wing embeds LDAPGate as ASGI middleware. The Rust binary does not.
-Switch to LDAPGate's standalone reverse-proxy mode:
+Python X-wing embeds LDAPGate as ASGI middleware. The Rust binary embeds the
+same behavior natively through the `ldapgate` crate. Reuse the existing
+LDAPGate YAML and start the Rust server with `--ldap-config`:
 
 ```yaml
+ldap:
+  url: ldaps://dc.example.com:636
+  bind_dn: CN=svc-xwing,CN=Users,DC=example,DC=com
+  bind_password: "replace-with-the-service-password"
+  base_dn: DC=example,DC=com
+  user_filter: "(sAMAccountName={username})"
+  group_dn: CN=xwing-users,CN=Users,DC=example,DC=com
 proxy:
-  backend_url: http://127.0.0.1:8989
-  user_header: X-Forwarded-User
+  # Generate with: openssl rand -base64 48
+  secret_key: "u7Qm2xK9pR4sT8vW6yC3nH5jF1dL0aZb"
   secure_cookies: true
+  trusted_proxies: ["127.0.0.1/32"]
 ```
-
-Then start the Rust server with:
 
 ```bash
---trusted-auth-proxy 127.0.0.1/32
+xwing serve --root /srv/xwing --users-config /etc/xwing/users.yaml \
+  --ldap-config /etc/xwing/ldapgate.yaml \
+  --admin-user alice --no-open
 ```
 
-This is the same header contract the Python integration uses. Browsers get the
-LDAPGate login form; WebDAV clients get the Basic challenge; xwing-rs receives
-only the authenticated username.
+There is no separate LDAPGate process and no `--trusted-auth-proxy` requirement
+for the LDAP path. Browsers get the login form and signed session cookie;
+WebDAV clients get the Basic challenge. The embedded middleware strips
+client-supplied identity headers and `Authorization` before forwarding the
+authenticated username.
 
-The admin user API no longer edits LDAPGate's `ldap.allowed_users`. Manage that
-list in LDAPGate directly, or keep the Python admin for that specific action
-during a transition.
+Unsupported or changed settings:
+
+- `proxy.backend_url`, `listen_host`, `listen_port`, `max_body_size`, and
+  `max_response_size` are accepted but ignored; X-wing is not proxying bytes.
+- `follow_referrals: true` is rejected. Use a directory view that returns
+  complete results from `base_dn`.
+- `secure_cookies: true` requires `X-Forwarded-Proto: https` from a trusted
+  proxy. Set it false only for plain HTTP development.
+- The admin user API edits `users.yaml` only. It does not rewrite
+  `ldap.allowed_users`; use `group_dn` or edit the LDAP config.
 
 ## Rollback
 
@@ -82,7 +100,8 @@ node-local and should be allowed to finish or expire before a switch.
 
 - In-flight upload sessions owned by a different process. Let them finish, or
   let the TTL sweep remove the staged bytes.
-- Admin LDAP allowlist edits.
+- Admin LDAP allowlist edits. The Rust admin API does not rewrite
+  `ldap.allowed_users`.
 - Any deployment-specific `--reload` development workflow. Use a process
   supervisor instead.
 

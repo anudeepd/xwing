@@ -3,66 +3,90 @@
 ## Recommended deployment
 
 ```
-client -> TLS / HTTP/2 / LDAPGate -> xwing-rs :8989 -> local storage
+client -> TLS / HTTP/2 reverse proxy -> xwing-rs :8989 -> local storage
 ```
 
-- Terminate TLS and HTTP/2 at nginx, Envoy, or LDAPGate standalone.
-- Run LDAPGate in standalone reverse-proxy mode with `backend_url` pointing at
-  this binary. It injects `X-Forwarded-User` and handles login, logout, Basic
-  auth for WebDAV, and cookies.
-- Start xwing-rs with `--trusted-auth-proxy <proxy IP/CIDR>` and the matching
-  `--user-header`.
-- Keep the backend listener on loopback or a private network. It speaks
-  HTTP/1.1 without TLS.
+- Terminate TLS and HTTP/2 at nginx, Envoy, or another proxy.
+- Run one xwing process per storage root, on loopback or a private interface.
+- Choose one identity source:
+  - **Embedded LDAP** with `--ldap-config`: X-wing handles the login form,
+    sessions, WebDAV Basic auth, group checks, and idle timeout in-process.
+  - **Trusted header** with `--trusted-auth-proxy`: another proxy authenticates
+    the user and supplies the configured user header.
+- Keep the backend listener private. It speaks HTTP/1.1 without TLS.
 
-### LDAPGate example
+## Embedded LDAP
 
-`ldapgate.yaml`:
+`--ldap-config` reads the LDAPGate YAML shape. No LDAPGate process, reverse proxy
+hop, or body-size cap is involved.
 
 ```yaml
+ldap:
+  url: ldaps://dc.example.com:636
+  bind_dn: CN=svc-xwing,CN=Users,DC=example,DC=com
+  bind_password: "replace-with-the-service-password"
+  base_dn: DC=example,DC=com
+  user_filter: "(sAMAccountName={username})"
+  group_dn: CN=xwing-users,CN=Users,DC=example,DC=com
+  timeout: 10
+  tls_validate: REQUIRED
+  pool_size: 4
+
 proxy:
-  listen_host: 0.0.0.0
-  listen_port: 9000
-  backend_url: http://127.0.0.1:8989
-  secret_key: replace-with-a-long-random-value
+  # Generate with: openssl rand -base64 48
+  secret_key: "u7Qm2xK9pR4sT8vW6yC3nH5jF1dL0aZb"
   session_ttl: 3600
   idle_timeout: 900
-  user_header: X-Forwarded-User
   secure_cookies: true
+  trusted_proxies: ["127.0.0.1/32"]
 ```
 
-A fill-in config is in
-[`deploy/ldapgate.yaml.example`](../deploy/ldapgate.yaml.example). Run
-`ldapgate serve --config /etc/ldapgate.yaml` and:
+A fill-in file is in
+[`deploy/ldapgate.yaml.example`](../deploy/ldapgate.yaml.example).
 
 ```bash
 xwing serve \
   --root /data \
   --users-config /etc/xwing/users.yaml \
   --admin-user alice \
-  --trusted-auth-proxy 127.0.0.1/32 \
+  --ldap-config /etc/xwing/ldapgate.yaml \
   --host 127.0.0.1 --port 8989 --no-open
 ```
 
-LDAPGate strips any client-supplied user header, `Authorization`, and
-`X-Forwarded-*` headers before it injects the authenticated username. That is
-why the Rust trust check is direct-peer only.
+The embedded middleware:
 
-Standalone mode is a data-path proxy, not middleware. It streams every upload
-and download through the LDAPGate Python process. Its defaults cap request and
-response bodies at 10 MiB. Set `proxy.max_body_size` to at least the upload
-window plus multipart overhead, and `proxy.max_response_size` to at least the
-largest file. The example config raises both. If large-file throughput matters,
-measure the proxy hop before production.
+- Redirects browser requests to `/_auth/login` and serves the login form.
+- Accepts `Authorization: Basic` for WebDAV and API clients, with a short
+  successful-auth cache.
+- Issues an HMAC-signed, HttpOnly session cookie. Logout revokes the session.
+- Applies `ldap.allowed_users` and `ldap.group_dn`, with a 500 ms floor on the
+  authentication path to reduce timing differences.
+- Enforces `proxy.idle_timeout` on each request without a server-side session
+  table.
+- Strips client-supplied user headers, `Authorization`, and `X-Forwarded-*`
+  before setting the authenticated identity.
+- Adds a per-IP and per-username login/Basic failure lockout.
 
-`--ldap-config` is accepted only to read `proxy.idle_timeout` for the frontend
-session timer. It does not embed LDAPGate; the standalone proxy is required.
-Startup fails if `--ldap-config` is passed without at least one
-`--trusted-auth-proxy`, so a mistaken flag cannot silently become an
-unauthenticated deployment. Use `--auth-idle-timeout` when no LDAPGate YAML is
-available; it overrides the value read from the file.
+Set `secure_cookies: false` only for plain-HTTP development. When it is true,
+login, logout, and authenticated requests must arrive with
+`X-Forwarded-Proto: https` from a peer in `proxy.trusted_proxies`; otherwise
+X-wing returns `421 HTTPS required`. Public assets and health probes are exempt
+so a local load balancer can still reach them.
 
-### nginx sketch
+`--auth-idle-timeout` overrides `proxy.idle_timeout` for both the embedded
+session and the browser inactivity timer. The value must not exceed
+`proxy.session_ttl`.
+
+The Rust client rejects `follow_referrals: true` rather than following
+attacker-controlled referrals. Point `base_dn` at a directory view that returns
+complete results. Plain `ldap://` without STARTTLS and `tls_validate: NONE` are
+refused by default; disable `block_plaintext_ldap` or `block_tls_verify_none`
+only for a local test. LDAP config changes require a restart; `users.yaml`
+permissions still hot-reload. The admin user API edits `users.yaml` and revokes
+the removed user's sessions, but it does not rewrite `ldap.allowed_users`. Use
+`group_dn`, or edit the LDAP config, for directory-side authorization.
+
+### Reverse proxy sketch
 
 ```nginx
 server {
@@ -74,10 +98,9 @@ server {
     proxy_pass http://127.0.0.1:8989;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
-    # Set this only when nginx itself authenticated the user (for example
-    # $remote_user after auth_basic or an auth_request subrequest). If LDAPGate
-    # is the front proxy, nginx should target LDAPGate and must not overwrite it.
-    # proxy_set_header X-Forwarded-User $remote_user;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Do not set X-Forwarded-User when X-wing runs embedded LDAP auth.
     proxy_request_buffering off;
     proxy_buffering off;
     proxy_read_timeout 3600s;
@@ -89,6 +112,25 @@ server {
 Set `client_max_body_size` and any proxy body cap at or above the upload window.
 `proxy_request_buffering off` matters for large uploads and streamed downloads.
 
+## Trusted header mode
+
+If another proxy already authenticates the user, pass its address and the header
+it sets:
+
+```bash
+xwing serve \
+  --root /data \
+  --users-config /etc/xwing/users.yaml \
+  --admin-user alice \
+  --trusted-auth-proxy 127.0.0.1/32 \
+  --user-header X-Forwarded-User \
+  --host 127.0.0.1 --port 8989 --no-open
+```
+
+A header is honoured only when the direct peer is in the trusted list. An
+untrusted header is ignored, or rejected when `--require-auth` is set. Do not
+combine this mode with `--ldap-config`; the embedded identity always wins.
+
 ## Systemd
 
 A hardened unit is in [`deploy/xwing.service`](../deploy/xwing.service). It
@@ -98,6 +140,9 @@ assumes:
 - data at `/srv/xwing`
 - config at `/etc/xwing/users.yaml`
 - a dedicated `xwing` user
+
+Add `--ldap-config /etc/xwing/ldapgate.yaml` to `ExecStart` when using embedded
+LDAP. Then:
 
 ```bash
 sudo systemctl daemon-reload
@@ -110,9 +155,10 @@ sudo systemctl enable --now xwing
 - `GET /_xwing/readyz` checks that the served root is a readable directory.
 - `GET /_xwing/metrics` is Prometheus text.
 
-Both health endpoints are public so a load balancer can probe before auth. The
-metrics endpoint is not authenticated; bind the listener to a private network or
-block the path at the proxy if metrics must stay internal.
+Both health endpoints are public so a load balancer can probe before auth.
+Without LDAP, the metrics endpoint is unauthenticated; bind the listener to a
+private network or block the path at the proxy if metrics must stay internal.
+With `--ldap-config`, metrics require a session or Basic credentials.
 
 ## Capacity
 
@@ -168,8 +214,10 @@ send `SIGHUP`-free restarts, or log to stdout/journald and let journald rotate.
 ## Security checklist
 
 - Bind the backend to loopback or a private interface.
-- Always pass `--trusted-auth-proxy`; without it, an `X-Forwarded-User` header is
-  ignored and requests are anonymous.
+- With embedded LDAP, keep `proxy.secret_key` random and at least 32 characters,
+  and keep the LDAP bind password out of world-readable files.
+- With trusted headers, always pass `--trusted-auth-proxy`; without it, an
+  `X-Forwarded-User` header is ignored and requests are anonymous.
 - Use `--require-auth` when the proxy must be the only entry point.
 - Keep `users.yaml` mode `0600`; it is created/updated with private permissions.
 - Do not grant write/delete to `"*"` on an internet-facing instance.
@@ -184,13 +232,19 @@ send `SIGHUP`-free restarts, or log to stdout/journald and let journald rotate.
 ## Troubleshooting
 
 - **413 before the upload reaches xwing**: the proxy body cap is below the
-  upload window. Raise it and `client_max_body_size`.
-- **403 on every request behind LDAPGate**: `--trusted-auth-proxy` does not
-  include the proxy's source address, or `--user-header` does not match.
+  upload window. Raise it and `client_max_body_size`. Embedded LDAP adds no body
+  cap of its own.
+- **421 HTTPS required**: `secure_cookies` is true and X-wing did not see
+  `X-Forwarded-Proto: https` from a trusted proxy. Fix the proxy header or the
+  `trusted_proxies` list.
+- **403 on every request behind a trusted proxy**: `--trusted-auth-proxy` does
+  not include the proxy's source address, or `--user-header` does not match.
+- **403 after login with embedded LDAP**: the user is outside `allowed_users` or
+  `group_dn`, or the sandbox test directory cannot bind the user DN.
 - **Large download is slower than expected**: confirm the file is at least
   64 KiB, the connection is HTTP/1.1, and `sendfile` is available on the platform.
-- **Admin console 403**: it requires LDAPGate or a trusted proxy, a signed-in
-  non-anonymous user, and that user in `--admin-user`.
+- **Admin console 403**: it requires embedded LDAP or a trusted proxy, a
+  signed-in non-anonymous user, and that user in `--admin-user`.
 - **Uploads resume after restart but the page reloads**: the browser keeps the
   upload key; the server manifest recovery is independent of the process.
 - **Disk full**: 507 is returned for `ENOSPC`/`EDQUOT`; staging files are removed

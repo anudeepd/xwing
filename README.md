@@ -24,6 +24,8 @@ original README is preserved as [`README.python.md`](README.python.md).
 - ZIP downloads for folders and selections
 - Optional zero-copy `sendfile(2)` on Linux, macOS, iOS, and FreeBSD
 - Embedded frontend assets and templates: one binary, no runtime asset path
+- Embedded LDAP authentication: login form, signed sessions, WebDAV Basic auth,
+  allowlist/group checks, idle timeout, and header stripping
 - Graceful shutdown, connection cap, health/readiness, Prometheus metrics
 
 ## Build and run
@@ -47,6 +49,47 @@ Open `http://127.0.0.1:8989`.
 The local listener is HTTP/1.1 and has no TLS. Put TLS and HTTP/2 at the reverse
 proxy, as the Python deployment does. See [`docs/operations.md`](docs/operations.md).
 
+### LDAP authentication
+
+`--ldap-config` reads the same YAML shape as LDAPGate and runs authentication in
+the X-wing process. There is no sidecar, reverse proxy hop, or body-size cap:
+
+```yaml
+ldap:
+  url: ldaps://dc.example.com:636
+  bind_dn: CN=svc-xwing,CN=Users,DC=example,DC=com
+  bind_password: replace-with-the-service-password
+  base_dn: DC=example,DC=com
+  user_filter: "(sAMAccountName={username})"
+  group_dn: CN=xwing-users,CN=Users,DC=example,DC=com
+  tls_validate: REQUIRED
+
+proxy:
+  # Generate with: openssl rand -base64 48
+  secret_key: "u7Qm2xK9pR4sT8vW6yC3nH5jF1dL0aZb"
+  session_ttl: 3600
+  idle_timeout: 900
+  secure_cookies: true
+  trusted_proxies: ["127.0.0.1/32"]
+  static_paths: ["/static", "/favicon.svg", "/favicon.ico"]
+```
+
+```bash
+xwing serve --root /data --users-config /etc/xwing/users.yaml \
+  --ldap-config /etc/xwing/ldapgate.yaml \
+  --host 127.0.0.1 --port 8989 --no-open
+```
+
+Browsers get the login form and a signed session cookie. WebDAV clients get a
+`401` Basic challenge and use LDAP credentials. The middleware strips any
+client-supplied user header, `Authorization`, and `X-Forwarded-*` before it
+forwards the authenticated username. Set `secure_cookies: false` only for plain
+HTTP development.
+
+`--trusted-auth-proxy` remains available for deployments where another proxy
+already authenticated the user. Do not combine the two header-trust paths; the
+embedded user always wins when `--ldap-config` is present.
+
 ### CLI compatibility
 
 The common `xwing serve` flags are supported:
@@ -55,7 +98,9 @@ The common `xwing serve` flags are supported:
 `--max-chunk-mb`, `--upload-concurrency`, `--max-chunks`,
 `--session-ttl-minutes`, `--require-auth`, `--users-config`, `--admin-user`,
 `--user-header`, `--trusted-auth-proxy`, `--ldap-config`,
-`--auth-idle-timeout`, `--audit-db`, `--log-file`.
+`--auth-idle-timeout`, `--audit-db`, `--log-file`. With `--ldap-config`, the
+LDAP session idle timeout comes from `proxy.idle_timeout` unless
+`--auth-idle-timeout` overrides it.
 
 `xwing audit` and `xwing audit purge` read and purge the same SQLite schema as
 Python X-wing.
@@ -76,8 +121,8 @@ binary, and `users.yaml` already hot-reloads.
 ## Measured performance
 
 Interleaved loopback runs, five runs per side, 12-core `Mac18,5`, 16 GB,
-Linux/macOS page cache warm. Full method and caveats in
-[`benchmark/README.md`](benchmark/README.md).
+Linux/macOS page cache warm. These runs use the unauthenticated path. Full
+method and caveats in [`benchmark/README.md`](benchmark/README.md).
 
 | workload | Rust | Python X-wing | copyparty | Rust vs Python | Rust vs copyparty |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -100,10 +145,12 @@ are substantially faster.
 - A single process cannot serve millions of authenticated users by itself. The
   measured numbers are an origin node, not a capacity promise. Scale with a
   load balancer, read replicas, and a CDN; see [`docs/operations.md`](docs/operations.md).
-- In-process LDAPGate middleware is not reproduced. Use LDAPGate's standalone
-  reverse-proxy mode in front of this binary. Startup fails closed if
-  `--ldap-config` is supplied without a `--trusted-auth-proxy`. This is also how
-  the Python app is commonly deployed.
+- LDAP authentication is embedded, but LDAP referrals are rejected rather than
+  followed. Keep `follow_referrals: false` or use a directory view that returns
+  complete results from the configured base DN.
+- The admin users API edits `users.yaml`. It does not rewrite
+  `ldap.allowed_users`; manage directory authorization with `group_dn` or edit
+  the LDAP config directly.
 - Upload sessions and the trash index are node-local. Writes need a single owner
   per storage root, or a shared session/trash store that is not part of this
   change.
@@ -120,15 +167,17 @@ are substantially faster.
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets
-cargo test
+cargo clippy --workspace --all-targets
+cargo test --workspace
 ```
 
-The test suite includes 72 unit tests, 13 live HTTP tests, and 5 CLI process
-tests. It covers browser JSON/HTML, ranges and conditionals, PUT, editor,
-delete/restore, WebDAV, resumable binary and multipart uploads, permission
-reload, traversal rejection, admin users/metrics/activity/trash, audit body
-capture, trash restart, and sendfile-backed files over 64 KiB. See
+The test suite includes unit tests for the server and the embedded auth crate,
+14 live HTTP tests, and 7 CLI process tests. It covers browser JSON/HTML, ranges
+and conditionals, PUT, editor, delete/restore, WebDAV, resumable binary and
+multipart uploads, permission reload, traversal rejection, admin
+users/metrics/activity/trash, audit body capture, trash restart, sendfile-backed
+files over 64 KiB, and a real local LDAP server for login, Basic auth, group
+checks, header stripping, logout, and idle expiry. See
 [docs/testing.md](docs/testing.md) for the full matrix and coverage gate.
 
 An optional browser smoke against a running instance:

@@ -31,6 +31,10 @@ copyless path, not cold disk.
 All three run as single processes. No side is given a multi-worker deployment
 because the X-wing reference deployment is one uvicorn process.
 
+The runs use the unauthenticated path. Embedded LDAP adds one HMAC-SHA256
+verification and a few header operations per authenticated request; it does not
+buffer request or response bodies.
+
 ## Procedure
 
 ```bash

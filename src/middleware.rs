@@ -29,15 +29,17 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
                 .get::<PeerAddr>()
                 .and_then(|peer| peer.0)
         });
-    let public_asset = path.starts_with("/static/")
+    let public_asset = path == "/static"
+        || path.starts_with("/static/")
         || path == "/favicon.svg"
         || path == "/favicon.ico"
         || path == "/_xwing/healthz"
         || path == "/_xwing/readyz";
+    let embedded = request.extensions().get::<ldapgate::AuthUser>().cloned();
     let mut identity = if public_asset {
         crate::auth::Identity::anonymous()
     } else {
-        match auth::identity(request.headers(), &state.settings, peer) {
+        match auth::identity(request.headers(), &state.settings, peer, embedded.as_ref()) {
             Ok(identity) => identity,
             Err(error) => {
                 state

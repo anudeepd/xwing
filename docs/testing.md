@@ -11,12 +11,15 @@ matches its source. The behavior matrix is the stronger gate.
 
 Current suite:
 
-- 72 unit tests
-- 5 CLI process tests
-- 13 live HTTP tests
+- 75 server unit tests
+- 33 `ldapgate` unit tests
+- 7 `ldapgate` middleware integration tests
+- 5 LDAP directory tests against a real embedded LDAP server
+- 7 CLI process tests
+- 14 live HTTP tests
 - 1 browser smoke with optional upload
 
-All tests pass on macOS and in the Linux VM.
+All tests pass on macOS in the current run. Run the same commands in the Linux VM before release.
 
 ## Route and behavior matrix
 
@@ -37,7 +40,11 @@ All tests pass on macOS and in the Linux VM.
 | Oversized chunk cannot overwrite a credited range | `resumable_upload_binary_and_multipart` |
 | Upload restart, sweep, corrupt manifest, publish mode | `upload` tests |
 | Permissions reload, trusted and untrusted proxy identity | `permissions_reload_and_readiness`, `auth` tests |
-| LDAP config without a proxy fails closed | `ldap_config_without_a_trusted_proxy_fails_closed` |
+| Embedded LDAP browser login, logout, signed cookie, header stripping, idle timeout | `embedded_ldap_login_basic_webdav_admin_and_idle_timeout`, `crates/ldapgate/tests/embedded.rs` |
+| Embedded LDAP WebDAV Basic auth, challenge, successful-auth cache | `embedded_ldap_login_basic_webdav_admin_and_idle_timeout`, `basic_auth_challenges_accepts_caches_and_strips_headers` |
+| LDAP allowlist, group membership, ambiguous search, outage, bounded pool | `crates/ldapgate/tests/ldap_directory.rs` |
+| Login CSRF one-time use, Origin/Referer check, rate lockout, secure-cookie HTTPS gate | `crates/ldapgate/tests/embedded.rs`, `embedded_ldap_secure_cookies_require_forwarded_https` |
+| Invalid LDAP config fails startup; valid config runs without a trusted proxy | `invalid_ldap_config_fails_startup`, `ldap_config_runs_in_process_without_a_trusted_proxy` |
 | Permission denial technical report, read/write/mkdir/delete | `permission_denial_includes_filesystem_context`, `write_paths_report_permission_context` |
 | Audit text and JSON bodies, secret redaction | `bulk_admin_and_trash_restart` |
 | Admin page, users, metrics, activity, trash, diagnostics | `bulk_admin_and_trash_restart`, `protocol_matrix` |
@@ -59,8 +66,8 @@ Measured on the current tree:
 | Metric | Coverage |
 | --- | ---: |
 | Lines | 83.7% |
-| Regions | 82.9% |
-| Functions | 76.8% |
+| Regions | 83.0% |
+| Functions | 78.4% |
 
 The CI matrix enforces an 80% line floor. The remaining lines are concentrated
 in error-only branches: OS errno mapping, permission fallbacks, cleanup paths,
@@ -75,8 +82,8 @@ with exclusions.
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets
-cargo test --release
+cargo clippy --workspace --all-targets
+cargo test --workspace --release
 ./benchmark/verify.sh
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \

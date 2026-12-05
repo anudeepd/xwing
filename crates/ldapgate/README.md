@@ -1,0 +1,96 @@
+# ldapgate
+
+Embedded LDAP authentication for Axum applications.
+
+This crate is the in-process successor to the LDAPGate Python middleware. It
+never proxies request or response bodies and adds no network hop: the
+application owns the listener, and authentication runs as an outer Axum layer.
+
+## Use
+
+```rust,no_run
+use axum::{Router, routing::get};
+use ldapgate::{AuthState, middleware};
+
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+let auth = AuthState::from_path("/etc/xwing/ldapgate.yaml")?;
+let app: Router = Router::new()
+    .route("/", get(|| async { "hello" }))
+    .layer(axum::middleware::from_fn_with_state(auth, middleware));
+# Ok(())
+# }
+```
+
+The middleware:
+
+- serves `proxy.login_path` (`/_auth/login` by default),
+- handles `proxy.logout_path` on `POST`,
+- accepts signed session cookies and HTTP Basic credentials,
+- injects `AuthUser` into request extensions and the configured user header,
+- strips client-supplied identity headers, `Authorization`, and
+  `X-Forwarded-*` before forwarding.
+
+An application reads the authenticated identity with:
+
+```rust
+use axum::Extension;
+use ldapgate::AuthUser;
+
+async fn handler(Extension(user): Extension<AuthUser>) -> String {
+    user.username
+}
+```
+
+## Core pieces
+
+- `Config` / `ProxyConfig` / `LdapConfig`: LDAPGate-compatible YAML.
+- `LdapDirectory`: `ldap3` bind/search, allowlist and group checks, bounded
+  service-connection pool, TLS and STARTTLS, and a 500 ms timing floor.
+- `SessionManager`: HMAC-signed stateless cookies, idle and absolute expiry,
+  one-time CSRF tokens, logout and per-user revocation, and per-user session
+  caps.
+- `StaticDirectory`: an in-memory directory for tests and local development.
+- `login_page`: the self-contained login form, with a CSP nonce.
+
+The session, config, and directory types do not depend on Axum. The `middleware`
+function is the Axum adapter; another framework can adapt the same core.
+
+## Configuration
+
+The file is compatible with the LDAPGate `ldap:` and `proxy:` sections. A
+minimal config:
+
+```yaml
+ldap:
+  url: ldaps://dc.example.com:636
+  bind_dn: CN=svc-app,CN=Users,DC=example,DC=com
+  bind_password: "service-password"
+  base_dn: DC=example,DC=com
+  user_filter: "(sAMAccountName={username})"
+  group_dn: CN=app-users,CN=Users,DC=example,DC=com
+
+proxy:
+  secret_key: "u7Qm2xK9pR4sT8vW6yC3nH5jF1dL0aZb" # generate your own
+  secure_cookies: true
+  trusted_proxies: ["127.0.0.1/32"]
+```
+
+Standalone-only fields (`backend_url`, `listen_host`, `listen_port`,
+`max_body_size`, `max_response_size`) are accepted but ignored. Referral
+chasing is intentionally rejected.
+
+## Limits
+
+- The login form and Basic challenge protect every path except
+  `proxy.static_paths`, login, and logout.
+- `secure_cookies: true` requires an HTTPS request or
+  `X-Forwarded-Proto: https` from a trusted proxy for login, logout, and
+  protected paths. Static paths and health probes stay reachable over HTTP.
+- Session revocation is per-process. A multi-node deployment needs sticky
+  sessions or a shared revocation layer.
+- LDAP config changes require a restart. `users.yaml` hot reload belongs to the
+  host application.
+
+## License
+
+MIT.
