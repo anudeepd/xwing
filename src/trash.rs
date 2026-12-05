@@ -42,6 +42,7 @@ pub struct Transaction {
     pub user: String,
     pub created: f64,
     pub items: Vec<TrashItem>,
+    pub pending: bool,
 }
 
 pub struct TrashStore {
@@ -95,8 +96,7 @@ impl TrashStore {
 
         let id = uuid::Uuid::new_v4().simple().to_string();
         let created = unix_now();
-        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-        let mut items = Vec::new();
+        let mut planned: Vec<(PathBuf, TrashItem)> = Vec::new();
         for (index, item) in paths.iter().enumerate() {
             let original = originals
                 .as_ref()
@@ -110,44 +110,66 @@ impl TrashStore {
                 .unwrap_or_else(|| "item".to_string());
             let trash_name = format!("{}-{}-{}-{}", created as i64, &id[..8], index, safe_name);
             let trash = self.dir.join(&trash_name);
-            if let Err(err) = move_path(&item.path, &trash) {
+            let kind = std::fs::symlink_metadata(&item.path)
+                .map(|metadata| {
+                    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                        TrashKind::Directory
+                    } else {
+                        TrashKind::File
+                    }
+                })
+                .unwrap_or(TrashKind::File);
+            planned.push((
+                item.path.clone(),
+                TrashItem {
+                    original,
+                    trash,
+                    kind,
+                },
+            ));
+        }
+
+        // Write the pending transaction first. A crash after any move can then
+        // be rolled back on the next startup instead of stranding user data.
+        let transaction = Transaction {
+            id: id.clone(),
+            user: user.to_string(),
+            created,
+            items: planned.iter().map(|(_, item)| item.clone()).collect(),
+            pending: true,
+        };
+        self.transactions.write().insert(id.clone(), transaction);
+        if let Err(err) = self.persist() {
+            self.transactions.write().remove(&id);
+            return Err(err);
+        }
+
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for (source, item) in &planned {
+            if let Err(err) = move_path(source, &item.trash) {
                 for (from, to) in moved.iter().rev() {
                     if let Err(rollback) = move_path(from, to) {
                         error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback failed");
                     }
                 }
+                self.transactions.write().remove(&id);
+                let _ = self.persist();
                 return Err(AppError::from_io(&err, "Delete failed"));
             }
-            moved.push((item.path.clone(), trash.clone()));
-            let kind = if std::fs::symlink_metadata(&trash)
-                .map(|metadata| metadata.is_dir())
-                .unwrap_or(false)
-            {
-                TrashKind::Directory
-            } else {
-                TrashKind::File
-            };
-            items.push(TrashItem {
-                original,
-                trash,
-                kind,
-            });
+            moved.push((source.clone(), item.trash.clone()));
         }
 
-        let transaction = Transaction {
-            id: id.clone(),
-            user: user.to_string(),
-            created,
-            items,
-        };
-        self.transactions.write().insert(id.clone(), transaction);
+        if let Some(transaction) = self.transactions.write().get_mut(&id) {
+            transaction.pending = false;
+        }
         if let Err(err) = self.persist() {
-            self.transactions.write().remove(&id);
             for (from, to) in moved.iter().rev() {
                 if let Err(rollback) = move_path(from, to) {
                     error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback after index failure failed");
                 }
             }
+            self.transactions.write().remove(&id);
+            let _ = self.persist();
             return Err(err);
         }
         Ok(DeleteOutcome {
@@ -334,6 +356,7 @@ impl TrashStore {
                         "transaction_id": transaction.id,
                         "user": transaction.user,
                         "created": transaction.created,
+                        "state": if transaction.pending { "pending" } else { "committed" },
                         "items": items,
                     }))
                 })
@@ -372,6 +395,32 @@ impl TrashStore {
         crate::fsutil::fsync_dir(&self.dir);
         Ok(())
     }
+}
+
+fn reconcile_pending(items: &[TrashItem]) -> bool {
+    let mut ok = true;
+    for item in items {
+        if std::fs::symlink_metadata(&item.trash).is_err() {
+            continue;
+        }
+        let target = if std::fs::symlink_metadata(&item.original).is_err() {
+            item.original.clone()
+        } else {
+            restore_candidate(&item.original, item.kind)
+        };
+        if let Some(parent) = target.parent()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            error!(path = %parent.display(), error = %err, "could not recreate trash rollback parent");
+            ok = false;
+            continue;
+        }
+        if let Err(err) = move_path(&item.trash, &target) {
+            error!(from = %item.trash.display(), to = %target.display(), error = %err, "could not roll back pending trash item");
+            ok = false;
+        }
+    }
+    ok
 }
 
 fn load_transactions(root: &Path, dir: &Path, index: &Path) -> HashMap<String, Transaction> {
@@ -440,6 +489,10 @@ fn load_transactions(root: &Path, dir: &Path, index: &Path) -> HashMap<String, T
             });
         }
         if valid && !parsed.is_empty() {
+            let pending = record.get("state").and_then(Value::as_str) == Some("pending");
+            if pending && reconcile_pending(&parsed) {
+                continue;
+            }
             transactions.insert(
                 id.to_string(),
                 Transaction {
@@ -451,6 +504,7 @@ fn load_transactions(root: &Path, dir: &Path, index: &Path) -> HashMap<String, T
                         .to_string(),
                     created: record.get("created").and_then(Value::as_f64).unwrap_or(0.0),
                     items: parsed,
+                    pending: false,
                 },
             );
         }
@@ -653,7 +707,7 @@ mod tests {
     #[tokio::test]
     async fn delete_restore_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("a.txt"), b"hello").unwrap();
         let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
         let resolved = ResolvedPath {
@@ -675,9 +729,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_transaction_is_rolled_back_on_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"hello").unwrap();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        let resolved = ResolvedPath {
+            path: root.join("a.txt"),
+            rel: "/a.txt".to_string(),
+        };
+        store
+            .soft_delete(vec![resolved], "alice", None)
+            .await
+            .unwrap();
+        let index = root.join(".xwing-trash").join(INDEX_NAME);
+        let mut records: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+        records[0]["state"] = Value::String("pending".to_string());
+        std::fs::write(&index, serde_json::to_string(&records).unwrap()).unwrap();
+
+        let recovered = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        assert_eq!(recovered.transaction_count(), 0);
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "hello"
+        );
+    }
+
+    #[tokio::test]
     async fn restore_conflict_uses_restored_suffix() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("a.txt"), b"old").unwrap();
         let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
         let resolved = ResolvedPath {

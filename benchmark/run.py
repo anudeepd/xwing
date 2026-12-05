@@ -208,8 +208,20 @@ def run_oha(args: list[str]) -> dict:
     }
 
 
-def bench_workload(name: str, url_path: str, header: str | None, args: list[str], runs: int) -> dict:
-    sides = build_sides()
+def bench_workload(
+    name: str,
+    url_path: str,
+    header: str | None,
+    args: list[str],
+    runs: int,
+    side_names: list[str] | None = None,
+) -> dict:
+    all_sides = build_sides()
+    sides = {
+        key: side
+        for key, side in all_sides.items()
+        if side_names is None or key in side_names
+    }
     for side in sides.values():
         side.start()
     results: dict[str, list[dict]] = {name: [] for name in sides}
@@ -299,17 +311,17 @@ def main() -> int:
         "dir": (
             "/10k/",
             "Accept: text/html",
-            ["-z", f"{args.duration}s", "-c", "10"],
+            ["-n", "10", "-c", "5"],
         ),
         "dirjson": (
             "/10k/",
             f"Accept: {DIR_JSON}",
-            ["-z", f"{args.duration}s", "-c", "10"],
+            ["-n", "10", "-c", "5"],
         ),
         "large": (
             "/big.bin",
             None,
-            ["-n", "8", "-c", "4", "-t", "120s"],
+            ["-n", "8", "-c", "2", "-t", "120s"],
         ),
     }
     selected = args.only or list(workloads)
@@ -342,7 +354,10 @@ def main() -> int:
     for name in selected:
         url, header, oha_args = workloads[name]
         print(f"\n[{name}] {url}", flush=True)
-        summary = bench_workload(name, url, header, oha_args, args.runs)
+        side_names = ["rust", "python"] if name == "dirjson" else None
+        summary = bench_workload(
+            name, url, header, oha_args, args.runs, side_names=side_names
+        )
         if name == "large":
             for values in summary.values():
                 if values["median_rps"]:

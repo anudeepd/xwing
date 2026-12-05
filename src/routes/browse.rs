@@ -403,6 +403,13 @@ pub async fn serve_file(
     }
 
     if method == Method::HEAD {
+        if content_length >= 64 * 1024 {
+            // GET takes the identity sendfile path for this size; keep HEAD's
+            // headers in agreement instead of advertising gzip.
+            response
+                .extensions_mut()
+                .insert(crate::sendfile::SendfileMark);
+        }
         *response.body_mut() = Body::empty();
         return Ok(response);
     }

@@ -211,11 +211,16 @@ pub async fn chunk(
         )
         .map_err(|_| AppError::bad_request("Invalid multipart boundary"))?;
         let mut multipart = multer::Multipart::new(body.into_data_stream(), boundary);
+        let mut field_count = 0_usize;
         while let Some(mut field) = multipart
             .next_field()
             .await
             .map_err(|err| AppError::bad_request(&format!("Invalid multipart body: {err}")))?
         {
+            field_count += 1;
+            if field_count > 16 {
+                return Err(AppError::bad_request("Too many multipart fields"));
+            }
             let name = field.name().unwrap_or("").to_string();
             if name == "file" {
                 // Metadata must be available by the time the file field starts.
@@ -331,12 +336,14 @@ where
 
     futures_util::pin_mut!(stream);
     let _write_guard = session.chunk_lock.lock().await;
-    let overlaps = {
-        let session_state = session.state.lock();
-        let end = declared_length
-            .map(|length| offset + length)
-            .unwrap_or(session.size);
-        session_state.ranges.overlaps(offset, end)
+    let overlaps = match declared_length {
+        Some(length) => {
+            let session_state = session.state.lock();
+            session_state.ranges.overlaps(offset, offset + length)
+        }
+        // Without a declared length the eventual extent is unknown, so the
+        // direct path cannot prove it will not overwrite a credited range.
+        None => true,
     };
 
     let mut hasher = Sha256::new();
@@ -345,7 +352,7 @@ where
     if !overlaps {
         let file = staging_file(session)?;
         let mut direct = DirectSink {
-            file,
+            file: file.clone(),
             offset,
             written: 0,
         };
@@ -353,6 +360,13 @@ where
             let chunk = chunk.map_err(|err| {
                 AppError::bad_request(&format!("Could not read request body: {err}"))
             })?;
+            if let Some(declared) = declared_length
+                && written + chunk.len() as u64 > declared
+            {
+                return Err(AppError::bad_request(
+                    "Body length does not match declaration",
+                ));
+            }
             written += chunk.len() as u64;
             check_chunk_bounds(written, remaining, state.uploads.max_request_bytes)?;
             direct.write(&chunk)?;
@@ -363,6 +377,10 @@ where
         if written == 0 {
             return Err(AppError::bad_request("Empty chunk"));
         }
+        // Credit is a durable claim: flush the staged bytes before writing the
+        // manifest that says this range is committed.
+        file.sync_data()
+            .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
         let mut session_state = session.state.lock();
         if session_state.closing {
             return Err(AppError::conflict("Upload session is closing"));
@@ -401,6 +419,9 @@ where
         .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
     verify_overlap(session, offset, offset + written, &temp_path)?;
     copy_range_to_staging(session, &temp_path, offset, offset + written)?;
+    staging_file(session)?
+        .sync_data()
+        .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
     {
         let mut session_state = session.state.lock();
         if session_state.closing {
@@ -763,9 +784,7 @@ pub async fn diagnostics_get(
     State(state): State<AppState>,
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
-    if !state.settings.is_admin_user(&meta.identity.user) {
-        return Err(AppError::forbidden("Administrator access required"));
-    }
+    crate::auth::admin_identity(&meta.identity, &state.settings)?;
     let reports: Vec<Value> = state.diagnostics.lock().iter().cloned().collect();
     Ok(Json(json!({"reports": reports})).into_response())
 }

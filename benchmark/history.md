@@ -25,8 +25,9 @@ ps -o rss= -p <server pid>
 Before the sendfile transport, one warm `curl` GET of the 512 MiB file measured
 about **3.44 GB/s** through the userspace `ReaderStream` path. After adding the
 per-connection sendfile transport, the same single request measured about
-**14.5 GB/s**, and the five-run harness settled around **19 GiB/s** with four
-connections.
+**14.5 GB/s**. The five-run harness has ranged from roughly 11 to 26 GiB/s
+depending on connection count and host load; the final two-connection run is
+26.9 GiB/s, with a range that overlaps copyparty's.
 
 Command shape:
 

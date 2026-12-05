@@ -160,3 +160,61 @@ impl RequestMeta {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+    use std::net::SocketAddr;
+
+    fn settings() -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::new(dir.path().to_path_buf());
+        settings.trusted_auth_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+        settings
+    }
+
+    fn headers(user: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-user", HeaderValue::from_str(user).unwrap());
+        headers
+    }
+
+    #[test]
+    fn trusted_proxy_header_is_lowercased() {
+        let identity = identity(
+            &headers("Alice"),
+            &settings(),
+            Some(SocketAddr::from(([127, 0, 0, 1], 1234))),
+        )
+        .unwrap();
+        assert_eq!(identity.user, "alice");
+        assert!(identity.authenticated);
+    }
+
+    #[test]
+    fn untrusted_proxy_header_is_ignored_when_auth_is_optional() {
+        let identity = identity(
+            &headers("alice"),
+            &settings(),
+            Some(SocketAddr::from(([10, 0, 0, 2], 1234))),
+        )
+        .unwrap();
+        assert_eq!(identity.user, "anonymous");
+        assert!(!identity.authenticated);
+    }
+
+    #[test]
+    fn untrusted_proxy_header_is_rejected_when_auth_is_required() {
+        let mut settings = settings();
+        settings.require_auth = true;
+        assert!(
+            identity(
+                &headers("alice"),
+                &settings,
+                Some(SocketAddr::from(([10, 0, 0, 2], 1234)))
+            )
+            .is_err()
+        );
+    }
+}

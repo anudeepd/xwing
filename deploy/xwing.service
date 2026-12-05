@@ -18,7 +18,7 @@ ExecStart=/usr/local/bin/xwing serve \
     --log-file /var/log/xwing/xwing.log
 Restart=on-failure
 RestartSec=2s
-TimeoutStopSec=20s
+TimeoutStopSec=70s
 LogsDirectory=xwing
 LimitNOFILE=65536
 NoNewPrivileges=yes
@@ -26,7 +26,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/srv/xwing /var/log/xwing
+ReadWritePaths=/srv/xwing /var/log/xwing /etc/xwing
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

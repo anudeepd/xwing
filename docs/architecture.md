@@ -108,6 +108,8 @@ init -> open --chunk--> ranges accumulate --complete--> publish (rename)
 - Manifests live in `.xwing-uploads`; staged files live beside their destination
   as `.<name>.upload-part-<id>`, so publish is a same-filesystem rename.
 - Expired sessions are swept every five minutes and on startup.
+- Shutdown drains active connections for up to 60 seconds; upload staging is
+  durable and resumes after restart.
 
 ## Delete and trash
 

@@ -26,6 +26,7 @@ impl Work {
         std::fs::write(root.join("page.html"), b"<h1>page</h1>").expect("page");
         let large: Vec<u8> = (0..256 * 1024).map(|index| (index % 251) as u8).collect();
         std::fs::write(root.join("large.bin"), &large).expect("large");
+        std::fs::write(root.join("large.txt"), vec![b'a'; 128 * 1024]).expect("large text");
         let users = dir.path().join("users.yaml");
         std::fs::write(&users, "users:\n  \"*\": rwd\n  bob: r\n").expect("users");
         let audit = dir.path().join("audit.db");
@@ -289,6 +290,26 @@ async fn browser_download_and_ranges() {
         response.bytes().await.unwrap().as_ref(),
         &expected[65536..131072]
     );
+
+    let response = client
+        .get(format!("{}/large.txt", server.base))
+        .header("Accept-Encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("content-encoding").is_none());
+    assert_eq!(response.headers().get("content-length").unwrap(), "131072");
+
+    let response = client
+        .head(format!("{}/large.txt", server.base))
+        .header("Accept-Encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("content-encoding").is_none());
+    assert_eq!(response.headers().get("content-length").unwrap(), "131072");
 
     let response = client
         .get(format!("{}/page.html", server.base))
@@ -564,6 +585,80 @@ async fn resumable_upload_binary_and_multipart() {
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
+    // A chunk may not extend past its declared window and overwrite a
+    // credited range. Commit the tail, then try a long body with a tiny
+    // declaration that would cover the tail.
+    let full = b"0123456789ABCDEFGHIJ";
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({
+        "upload_key": "overlap-guard-12345678",
+        "filename": "guarded.bin",
+        "size": full.len(),
+        "dir": "/",
+    }))
+    .send()
+    .await
+    .unwrap();
+    let init = json(response).await;
+    let guarded = init["upload_id"].as_str().unwrap().to_string();
+    let tail = &full[10..];
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{guarded}/chunk?offset=10&sha256={}&length=10",
+            server.base,
+            sha256_hex(tail)
+        )),
+        "alice",
+    )
+    .body(tail.to_vec())
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bad = b"XXXXXXXXXXXXXXXXXXXX";
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{guarded}/chunk?offset=0&sha256={}&length=5",
+            server.base,
+            sha256_hex(bad)
+        )),
+        "alice",
+    )
+    .body(bad.to_vec())
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let head = &full[..10];
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{guarded}/chunk?offset=0&sha256={}&length=10",
+            server.base,
+            sha256_hex(head)
+        )),
+        "alice",
+    )
+    .body(head.to_vec())
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.post(format!("{}/_upload/{guarded}/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read(work.root.join("guarded.bin")).unwrap(),
+        full.to_vec()
+    );
+
     // Multipart transport.
     let second = b"multipart upload payload";
     let digest = sha256_hex(second);
@@ -700,6 +795,148 @@ async fn security_boundaries_and_require_auth() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn zip_copy_overwrite_and_diagnostics() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = auth(client.post(format!("{}/_bulk/zip", server.base)), "alice")
+        .json(&json!({"paths": ["/sub/", "/hello.txt"], "base": "/"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.bytes().await.unwrap();
+    let names = zip_names(&bytes);
+    assert!(names.contains(&"sub/".to_string()));
+    assert!(names.contains(&"sub/a.txt".to_string()));
+    assert!(names.contains(&"hello.txt".to_string()));
+
+    let response = client
+        .get(format!("{}/sub/?zip", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let names = zip_names(&response.bytes().await.unwrap());
+    assert_eq!(names, vec!["a.txt".to_string()]);
+
+    std::fs::write(work.root.join("other.txt"), b"old content").unwrap();
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"COPY").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/other.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("other.txt")).unwrap(),
+        "hello world\n"
+    );
+
+    let response = auth(
+        client.get(format!("{}/api/admin/trash", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let trash = json(response).await;
+    assert!(trash["count"].as_u64().unwrap() >= 1);
+    assert!(trash["transactions"].as_array().unwrap().iter().any(|tx| {
+        tx["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["path"] == "/other.txt")
+    }));
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MOVE").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/other.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(!work.root.join("hello.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("other.txt")).unwrap(),
+        "hello world\n"
+    );
+
+    let too_many: Vec<String> = (0..501).map(|index| format!("/f{index}")).collect();
+    let response = auth(
+        client.post(format!("{}/_bulk/delete", server.base)),
+        "alice",
+    )
+    .json(&json!({"paths": too_many}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = auth(
+        client.post(format!("{}/_upload/diagnostics", server.base)),
+        "alice",
+    )
+    .json(&json!({"event": "success", "transport": "binary_post", "status": 200}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.get(format!("{}/_upload/diagnostics", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["reports"].as_array().unwrap().len(), 1);
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(work.root.join("page.html"), work.root.join("inside-link"))
+            .unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", work.root.join("outside-link")).unwrap();
+        let response = client
+            .get(format!("{}/inside-link", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = client
+            .get(format!("{}/outside-link", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let response = auth(
+            client.delete(format!("{}/outside-link", server.base)),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!work.root.join("outside-link").exists());
+        assert!(std::path::Path::new("/etc/passwd").exists());
+    }
 }
 
 #[tokio::test]
@@ -872,6 +1109,16 @@ async fn bulk_admin_and_trash_restart() {
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+fn zip_names(bytes: &[u8]) -> Vec<String> {
+    let reader = std::io::Cursor::new(bytes.to_vec());
+    let mut archive = zip::ZipArchive::new(reader).expect("valid zip");
+    let mut names = Vec::new();
+    for index in 0..archive.len() {
+        names.push(archive.by_index(index).unwrap().name().to_string());
+    }
+    names
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

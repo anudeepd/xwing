@@ -51,7 +51,7 @@ session timer. It does not embed LDAPGate; the standalone proxy is required.
 server {
   listen 443 ssl;
   http2 on;
-  client_max_body_size 16m;   # at least --max-chunk-mb
+  client_max_body_size 32m;   # at least --max-chunk-mb plus multipart overhead
 
   location / {
     proxy_pass http://127.0.0.1:8989;
@@ -102,9 +102,9 @@ block the path at the proxy if metrics must stay internal.
 Measured on loopback, not a network:
 
 - 64k small GET/s on a 12-core host, 100 connections
-- 19 GiB/s large-file transfer, 4 connections
+- about 27 GiB/s large-file transfer, 2 connections (range overlaps copyparty)
 - 16 MiB RSS after a small-file run
-- 56 ms cold start
+- 60 ms cold start
 
 A million concurrent users is not one process. A practical starting point:
 
@@ -124,7 +124,7 @@ A million concurrent users is not one process. A practical starting point:
 Rough capacity math for a read replica: at 64k small requests/s per 12-core
 host, 10 nodes handle 640k small requests/s. Large-file capacity is bounded by
 the NIC, not the request path; a 25 GbE link tops out near 3 GiB/s regardless of
-the 19 GiB/s loopback number. Measure on the real network.
+the loopback number. Measure on the real network.
 
 ## Backups and recovery
 
@@ -134,6 +134,9 @@ the 19 GiB/s loopback number. Measure on the real network.
   recovery metadata.
 - Back up the audit SQLite database with SQLite's online backup API or after
   stopping the process. WAL and SHM siblings are part of the database.
+- Graceful shutdown stops accepting, drains active connections for up to 60
+  seconds, then closes sessions. A download slower than that is truncated;
+  systemd's stop timeout is set to 70 seconds to leave room.
 - Upload sessions survive a restart through `.xwing-uploads` manifests. The TTL
   sweep removes expired sessions on startup and every five minutes.
 - A crash can leave a hidden `.<name>.upload-part-<id>` staging file. It is

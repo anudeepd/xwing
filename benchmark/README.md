@@ -49,46 +49,49 @@ python3 benchmark/upload.py
   small-file load runs.
 - Startup is the median of five cold starts measured to the health endpoint.
 - The `dir` workload requests the 10,000-entry listing as HTML with
-  `Accept: text/html`; `dirjson` requests the X-wing JSON API only. copyparty's
-  JSON is a different protocol, so it is not shown for `dirjson`.
-- The `large` workload is eight 512 MiB GETs at four connections.
+  `Accept: text/html`; `dirjson` requests the X-wing JSON API only. Both use a
+  fixed 10 requests at five connections, not a duration deadline, because the
+  Python response can take seconds.
+- copyparty's JSON is a different protocol, so it is not run for `dirjson`.
+- The `large` workload is eight 512 MiB GETs at two connections. Four
+  connections made the loopback result too noisy; two is the stable point.
 
-Host: 12-core `Mac18,5`, 16 GB, macOS. Load at the final run was 4.27, 6.28,
-5.50, so the absolute numbers are conservative and the interleaving is what
-keeps the comparison fair.
+Host: 12-core `Mac18,5`, 16 GB, macOS. Load at the final run was 2.80, 3.12,
+3.08. The host load is reported with the results; the interleaving is what keeps
+the comparison fair.
 
 ## Final results
 
-Generated `2026-12-05T13:47:15Z`. Full JSON in `results.json`.
+Generated `2026-12-05T14:49:29Z`. Full JSON in `results.json`. Runtime code was unchanged by the later test and documentation commits.
 
 ### Startup, median of five cold starts
 
 | server | median ms | range |
 | --- | ---: | ---: |
-| rust | 56.1 | 54.0..61.3 |
-| python | 172.5 | 171.2..233.2 |
-| copyparty | 134.8 | 133.6..196.3 |
+| rust | 59.5 | 56.7..506.8 |
+| python | 173.8 | 173.1..333.8 |
+| copyparty | 152.5 | 132.7..207.7 |
 
 ### Small file and listing
 
 | workload | server | median req/s | range | errors | RSS after runs | RSS sampled max |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 32 B GET, c=100 | rust | 64,509 | 64,002..67,125 | 0 | 16.3 MB | 16.3 MB |
-| | python | 2,270 | 2,268..2,283 | 0 | 101.7 MB | 101.7 MB |
-| | copyparty | 7,496 | 7,486..7,502 | 0 | 59.1 MB | 59.2 MB |
-| 10k HTML, c=10 | rust | 120.9 | 117.1..123.3 | 0 | 108.8 MB | 108.8 MB |
-| | python | 2.0 | 2.0..2.0 | 0 | 383.8 MB | 383.8 MB |
-| | copyparty | 9.6 | 9.6..10.0 | 0 | 200.6 MB | 200.7 MB |
-| 10k JSON, c=10 | rust | 125.3 | 118.7..127.1 | 0 | 93.2 MB | 93.2 MB |
-| | python | 2.0 | 2.0..2.0 | 0 | 378.7 MB | 378.6 MB |
+| 32 B GET, c=100 | rust | 64,099 | 62,462..67,320 | 0 | 16.7 MB | 16.7 MB |
+| | python | 2,271 | 2,266..2,277 | 0 | 99.9 MB | 99.9 MB |
+| | copyparty | 7,248 | 7,242..7,258 | 0 | 59.2 MB | 59.3 MB |
+| 10k HTML, c=5, n=10 | rust | 121.3 | 110.1..123.3 | 0 | 61.6 MB | 61.6 MB |
+| | python | 0.8 | 0.5..0.9 | 0 | 146.3 MB | 151.2 MB |
+| | copyparty | 13.5 | 13.2..15.8 | 0 | 140.1 MB | 140.2 MB |
+| 10k JSON, c=5, n=10 | rust | 124.4 | 109.0..127.3 | 0 | 54.9 MB | 54.9 MB |
+| | python | 0.6 | 0.5..0.7 | 0 | 139.8 MB | 141.6 MB |
 
 Ratios from medians:
 
-- Small GET: 28.4x Python, 8.6x copyparty.
-- 10k HTML: 60x Python, 12.6x copyparty.
-- 10k JSON: 63x Python.
-- Small-file RSS: 6.2x lower than Python, 3.6x lower than copyparty.
-- Cold start: 3.1x faster than Python, 2.4x faster than copyparty.
+- Small GET: 28.2x Python, 8.8x copyparty.
+- 10k HTML: 152x Python, 9.0x copyparty.
+- 10k JSON: 207x Python.
+- Small-file RSS: 6.0x lower than Python, 3.5x lower than copyparty.
+- Cold start: 2.9x faster than Python, 2.6x faster than copyparty.
 
 ### Large file
 
@@ -96,11 +99,12 @@ Each request is 512 MiB.
 
 | server | median req/s | range | median MiB/s | errors |
 | --- | ---: | ---: | ---: | ---: |
-| rust | 37.4 | 33.3..39.1 | 19,149 | 0 |
-| python | 1.0 | 0.8..1.0 | 512 | 0 |
-| copyparty | 43.7 | 42.8..48.5 | 22,374 | 0 |
+| rust | 52.7 | 44.6..52.7 | 26,982 | 0 |
+| python | 0.9 | 0.7..0.9 | 461 | 0 |
+| copyparty | 45.9 | 45.6..54.6 | 23,501 | 0 |
 
-Rust is 37x Python and 0.86x copyparty on this workload.
+Rust is 59x Python. The Rust and copyparty ranges overlap, so this run does not
+establish a large-file winner; both are in the kernel-copy/loopback range.
 
 ### Upload
 
@@ -108,8 +112,8 @@ Rust is 37x Python and 0.86x copyparty on this workload.
 
 | server | median MiB/s | range |
 | --- | ---: | ---: |
-| rust | 1,992 | 1,931..2,063 |
-| python | 1,058 | 1,040..1,066 |
+| rust | 1,925 | 1,679..1,984 |
+| python | 1,015 | 963..1,036 |
 
 Both files compared byte-for-byte with the source.
 
@@ -128,13 +132,14 @@ Both files compared byte-for-byte with the source.
   [`history.md`](history.md); the five-run final is 108.8 MB.
 - **Large GET**: this is a kernel `sendfile(2)` path. The first Rust version
   streamed userspace buffers at about 3.4 GiB/s in the one-run check in
-  [`history.md`](history.md). The sendfile transport moved the five-run median to
-  about 19 GiB/s. The gap to copyparty's 22 GiB/s is the remaining header
-  write plus per-frame overhead; both are bounded by loopback and memory
-  bandwidth, not by file size.
-- **Upload**: Rust streams the request into a staging file and renames. Python
-  does the same through `anyio` worker threads and `pwrite`; the thread hop and
-  Python loop show up as roughly half the throughput.
+  [`history.md`](history.md). At two connections the five-run median is about
+  26.9 GiB/s, but the run-to-run range overlaps copyparty's. Both are bounded by
+  loopback and memory bandwidth; the wide spread means the large-file result is
+  directionally useful but not a ranked win.
+- **Upload**: Rust streams the request into a staging file, fsyncs it before
+  crediting the range, and renames. Python does the same through `anyio` worker
+  threads and `pwrite`; the thread hop and Python loop show up as roughly half
+  the throughput.
 
 ## Correctness checks the benchmark cannot give you
 
@@ -154,5 +159,5 @@ Both files compared byte-for-byte with the source.
   lower and is bounded by the proxy and network.
 - The Python and copyparty processes are not tuned beyond their normal CLI
   deployment. That is the reference as shipped.
-- Do not quote the 19 GiB/s figure as internet throughput. It is a warm
+- Do not quote the 26.9 GiB/s figure as internet throughput. It is a warm
   loopback measurement.

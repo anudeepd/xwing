@@ -12,7 +12,7 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Folder HTML shell | Yes | Same built bundle and bootstrap JSON shape |
 | Folder JSON API | Yes | `application/vnd.xwing.directory+json`, same fields |
 | File download | Yes | Streaming; range, ETag, conditional requests |
-| Zero-copy large files | Yes | `sendfile(2)` on Linux/macOS/iOS/FreeBSD; 64 KiB threshold |
+| Zero-copy large files | Yes | `sendfile(2)` on Linux/macOS/iOS/FreeBSD; live-tested on macOS and Linux; 64 KiB threshold |
 | Text editor | Yes | Same CodeMirror bundle, CRLF-preserving bootstrap, 1 MiB preview |
 | Drag-and-drop upload | Yes | Same resumable protocol used by the current bundle |
 | Simple PUT | Yes | Atomic staging, mode preservation, size limits |
@@ -50,7 +50,7 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 7 live HTTP tests plus 19 unit tests cover the core; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 8 live HTTP tests plus 24 unit tests cover the core; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend
@@ -58,8 +58,9 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 The Rust server serves the exact current `assets/static` build and renders
 `index.html`, `editor.html`, `admin.html`, and `error.html` from the same source
 templates with the same bootstrap keys. Playwright checks loaded the listing,
-subfolder, editor, admin overview, and uploaded a file through the drag-and-drop
-input without console or page errors.
+subfolder, editor, and admin overview; with `SMOKE_UPLOAD=1`, the committed
+smoke script uploads through the browser file input. No console or page errors
+were seen.
 
 ## What would make parity stronger
 

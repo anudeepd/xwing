@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-05T13:47:15Z",
+  "generated_at": "2026-12-05T14:49:29Z",
   "host": {
     "cpu": "Mac18,5",
     "cores": 12,
     "load": [
-      4.27392578125,
-      6.279296875,
-      5.50439453125
+      1.291015625,
+      2.64306640625,
+      3.26708984375
     ]
   },
   "data": "/tmp/xwing-bench-data",
@@ -16,91 +16,91 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 64508.8,
-        "min_rps": 64001.6,
-        "max_rps": 67124.5,
+        "median_rps": 64099.1,
+        "min_rps": 62461.8,
+        "max_rps": 67320.1,
         "errors": 0,
         "statuses": [
           {
-            "200": 335744
+            "200": 336753
           },
           {
-            "200": 325195
+            "200": 320584
           },
           {
-            "200": 321352
+            "200": 318050
           },
           {
-            "200": 320052
+            "200": 312408
           },
           {
-            "200": 322700
+            "200": 321117
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 16.328125,
-          "rss_sampled_max_mb": 16.328125,
-          "startup_ms": 61.58087499999976
+          "rss_after_runs_mb": 16.671875,
+          "rss_sampled_max_mb": 16.671875,
+          "startup_ms": 60.201833000000704
         }
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 2269.6,
-        "min_rps": 2267.6,
-        "max_rps": 2282.8,
+        "median_rps": 2271.2,
+        "min_rps": 2265.6,
+        "max_rps": 2277.0,
         "errors": 0,
         "statuses": [
           {
-            "200": 11259
+            "200": 11296
           },
           {
-            "200": 11303
+            "200": 11288
           },
           {
-            "200": 11251
+            "200": 11235
           },
           {
-            "200": 11321
+            "200": 11261
           },
           {
-            "200": 11247
+            "200": 11267
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 101.671875,
-          "rss_sampled_max_mb": 101.671875,
-          "startup_ms": 170.28737500000003
+          "rss_after_runs_mb": 99.921875,
+          "rss_sampled_max_mb": 99.921875,
+          "startup_ms": 179.45499999999993
         }
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 7495.7,
-        "min_rps": 7485.8,
-        "max_rps": 7501.7,
+        "median_rps": 7247.8,
+        "min_rps": 7242.3,
+        "max_rps": 7258.3,
         "errors": 0,
         "statuses": [
           {
-            "200": 37382
+            "200": 36160
           },
           {
-            "200": 37352
+            "200": 36220
           },
           {
-            "200": 37423
+            "200": 36159
           },
           {
-            "200": 37414
+            "200": 36136
           },
           {
-            "200": 37416
+            "200": 36183
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 59.109375,
-          "rss_sampled_max_mb": 59.234375,
-          "startup_ms": 136.87645900000066
+          "rss_after_runs_mb": 59.1875,
+          "rss_sampled_max_mb": 59.3125,
+          "startup_ms": 148.8437920000001
         }
       }
     },
@@ -108,81 +108,91 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 120.9,
-        "min_rps": 117.1,
+        "median_rps": 121.3,
+        "min_rps": 110.1,
         "max_rps": 123.3,
         "errors": 0,
         "statuses": [
           {
-            "200": 594
+            "200": 10
           },
           {
-            "200": 607
+            "200": 10
           },
           {
-            "200": 595
+            "200": 10
           },
           {
-            "200": 576
+            "200": 10
           },
           {
-            "200": 596
+            "200": 10
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 108.828125,
-          "rss_sampled_max_mb": 108.828125,
-          "startup_ms": 59.90587499999833
+          "rss_after_runs_mb": 61.5625,
+          "rss_sampled_max_mb": 61.5625,
+          "startup_ms": 58.47812500000771
         }
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 2.0,
-        "min_rps": 2.0,
-        "max_rps": 2.0,
+        "median_rps": 0.8,
+        "min_rps": 0.5,
+        "max_rps": 0.9,
         "errors": 0,
         "statuses": [
-          {},
-          {},
-          {},
-          {},
-          {}
+          {
+            "200": 10
+          },
+          {
+            "200": 10
+          },
+          {
+            "200": 10
+          },
+          {
+            "200": 10
+          },
+          {
+            "200": 10
+          }
         ],
         "memory": {
-          "rss_after_runs_mb": 383.8125,
-          "rss_sampled_max_mb": 383.78125,
-          "startup_ms": 178.17825000000198
+          "rss_after_runs_mb": 146.3125,
+          "rss_sampled_max_mb": 151.171875,
+          "startup_ms": 171.40262499999892
         }
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 9.6,
-        "min_rps": 9.6,
-        "max_rps": 10.0,
+        "median_rps": 13.5,
+        "min_rps": 13.2,
+        "max_rps": 15.8,
         "errors": 0,
         "statuses": [
           {
-            "200": 39
+            "200": 10
           },
           {
-            "200": 38
+            "200": 10
           },
           {
-            "200": 40
+            "200": 10
           },
           {
-            "200": 38
+            "200": 10
           },
           {
-            "200": 38
+            "200": 10
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 200.59375,
-          "rss_sampled_max_mb": 200.703125,
-          "startup_ms": 157.92725000000019
+          "rss_after_runs_mb": 140.0625,
+          "rss_sampled_max_mb": 140.203125,
+          "startup_ms": 157.9059170000079
         }
       }
     },
@@ -190,81 +200,61 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 125.3,
-        "min_rps": 118.7,
-        "max_rps": 127.1,
+        "median_rps": 124.4,
+        "min_rps": 109.0,
+        "max_rps": 127.3,
         "errors": 0,
         "statuses": [
           {
-            "200": 626
+            "200": 10
           },
           {
-            "200": 596
+            "200": 10
           },
           {
-            "200": 623
+            "200": 10
           },
           {
-            "200": 617
+            "200": 10
           },
           {
-            "200": 584
+            "200": 10
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 93.203125,
-          "rss_sampled_max_mb": 93.203125,
-          "startup_ms": 52.75524999998993
+          "rss_after_runs_mb": 54.859375,
+          "rss_sampled_max_mb": 54.859375,
+          "startup_ms": 53.41304200001673
         }
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 2.0,
-        "min_rps": 2.0,
-        "max_rps": 2.0,
-        "errors": 0,
-        "statuses": [
-          {},
-          {},
-          {},
-          {},
-          {}
-        ],
-        "memory": {
-          "rss_after_runs_mb": 378.734375,
-          "rss_sampled_max_mb": 378.640625,
-          "startup_ms": 175.55749999999648
-        }
-      },
-      "copyparty": {
-        "runs": 5,
-        "ok_runs": 5,
-        "median_rps": 9.6,
-        "min_rps": 9.4,
-        "max_rps": 9.8,
+        "median_rps": 0.6,
+        "min_rps": 0.5,
+        "max_rps": 0.7,
         "errors": 0,
         "statuses": [
           {
-            "200": 39
+            "200": 10
           },
           {
-            "200": 38
+            "200": 10
           },
           {
-            "200": 39
+            "200": 10
           },
           {
-            "200": 37
+            "200": 10
           },
           {
-            "200": 37
+            "200": 10
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 193.4375,
-          "rss_sampled_max_mb": 193.546875,
-          "startup_ms": 166.84816599999408
+          "rss_after_runs_mb": 139.75,
+          "rss_sampled_max_mb": 141.609375,
+          "startup_ms": 281.902792000011
         }
       }
     },
@@ -272,9 +262,9 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 37.4,
-        "min_rps": 33.3,
-        "max_rps": 39.1,
+        "median_rps": 52.7,
+        "min_rps": 44.6,
+        "max_rps": 52.7,
         "errors": 0,
         "statuses": [
           {
@@ -294,18 +284,18 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 14.734375,
-          "rss_sampled_max_mb": 14.734375,
-          "startup_ms": 57.958750000011605
+          "rss_after_runs_mb": 14.4375,
+          "rss_sampled_max_mb": 14.4375,
+          "startup_ms": 66.41499999994949
         },
-        "median_mib_s": 19148.8
+        "median_mib_s": 26982.4
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 1.0,
-        "min_rps": 0.8,
-        "max_rps": 1.0,
+        "median_rps": 0.9,
+        "min_rps": 0.7,
+        "max_rps": 0.9,
         "errors": 0,
         "statuses": [
           {
@@ -325,18 +315,18 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 83.703125,
-          "rss_sampled_max_mb": 83.703125,
-          "startup_ms": 178.24999999999136
+          "rss_after_runs_mb": 83.40625,
+          "rss_sampled_max_mb": 83.328125,
+          "startup_ms": 176.82983299999933
         },
-        "median_mib_s": 512.0
+        "median_mib_s": 460.8
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 43.7,
-        "min_rps": 42.8,
-        "max_rps": 48.5,
+        "median_rps": 45.9,
+        "min_rps": 45.6,
+        "max_rps": 54.6,
         "errors": 0,
         "statuses": [
           {
@@ -356,29 +346,29 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 57.1875,
-          "rss_sampled_max_mb": 60.28125,
-          "startup_ms": 161.51058299999477
+          "rss_after_runs_mb": 57.265625,
+          "rss_sampled_max_mb": 57.375,
+          "startup_ms": 160.03562500003454
         },
-        "median_mib_s": 22374.4
+        "median_mib_s": 23500.8
       }
     }
   },
   "startup": {
     "rust": {
-      "median_ms": 56.1,
-      "min_ms": 54.0,
-      "max_ms": 61.3
+      "median_ms": 59.5,
+      "min_ms": 56.7,
+      "max_ms": 506.8
     },
     "python": {
-      "median_ms": 172.5,
-      "min_ms": 171.2,
-      "max_ms": 233.2
+      "median_ms": 173.8,
+      "min_ms": 173.1,
+      "max_ms": 333.8
     },
     "copyparty": {
-      "median_ms": 134.8,
-      "min_ms": 133.6,
-      "max_ms": 196.3
+      "median_ms": 152.5,
+      "min_ms": 132.7,
+      "max_ms": 207.7
     }
   }
 }

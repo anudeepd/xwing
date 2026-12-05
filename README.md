@@ -81,17 +81,19 @@ Linux/macOS page cache warm. Full method and caveats in
 
 | workload | Rust | Python X-wing | copyparty | Rust vs Python | Rust vs copyparty |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 32 B GET, c=100 | 64,509 req/s | 2,270 req/s | 7,496 req/s | 28x | 8.6x |
-| 10k-entry HTML listing, c=10 | 121 req/s | 2.0 req/s | 9.6 req/s | 60x | 12.6x |
-| 512 MiB GET, c=4 | 19,149 MiB/s | 512 MiB/s | 22,374 MiB/s | 37x | 0.86x |
-| 256 MiB PUT, median | 1,992 MiB/s | 1,058 MiB/s | n/a | 1.9x | n/a |
-| RSS, small-file load | 16 MB | 102 MB | 59 MB | 6.2x less | 3.6x less |
-| cold start, median | 56 ms | 173 ms | 135 ms | 3.1x | 2.4x |
+| 32 B GET, c=100 | 64,099 req/s | 2,271 req/s | 7,248 req/s | 28x | 8.8x |
+| 10k-entry HTML listing, c=5 | 121 req/s | 0.8 req/s | 13.5 req/s | 152x | 9.0x |
+| 512 MiB GET, c=2 | 26,982 MiB/s | 461 MiB/s | 23,501 MiB/s | 59x | about equal |
+| 256 MiB PUT, median | 1,925 MiB/s | 1,015 MiB/s | n/a | 1.9x | n/a |
+| RSS, small-file load | 17 MB | 100 MB | 59 MB | 6.0x less | 3.5x less |
+| cold start, median | 60 ms | 174 ms | 153 ms | 2.9x | 2.6x |
 
 The large-file result changed after the zero-copy work: the userspace body path
 measured about 3.4 GiB/s in the one-run build check; adding a `sendfile(2)`
-transport moved the five-run median to about 19 GiB/s. It remains about 14% behind copyparty's kernel path in this
-run. Small-file and directory-listing paths are substantially faster.
+transport moved the five-run median to about 26.9 GiB/s at two connections.
+The request-rate range overlaps copyparty's (44.6..52.7 vs 45.6..54.6 req/s),
+so this run does not establish a large-file winner. Small-file and directory-listing paths
+are substantially faster.
 
 ## Honest limits
 
@@ -119,7 +121,7 @@ cargo clippy --all-targets
 cargo test
 ```
 
-The test suite includes 19 unit tests and 7 live HTTP tests that spawn the real
+The test suite includes 24 unit tests and 8 live HTTP tests that spawn the real
 binary and exercise browser JSON, HTML, range/conditional responses, PUT,
 editor, delete/restore, WebDAV, resumable binary and multipart uploads,
 permission hot reload, traversal rejection, admin users/metrics, trash restart,
@@ -129,7 +131,7 @@ An optional browser smoke against a running instance:
 
 ```bash
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
-  BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice \
+  BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \
   node scripts/ui-smoke.mjs
 ```
 

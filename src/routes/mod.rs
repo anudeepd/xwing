@@ -184,9 +184,7 @@ async fn dispatch(state: AppState, raw_path: String, request: Request) -> Respon
     if method == Method::OPTIONS {
         return ops::options_response();
     }
-    if matches!(method.as_str(), "GET" | "HEAD" | "PROPFIND")
-        && let Err(err) = auth::require(&meta.identity, &state.settings, Operation::Read)
-    {
+    if let Err(err) = auth::require(&meta.identity, &state.settings, Operation::Read) {
         return browser_error(&state, &headers, &method, err);
     }
 

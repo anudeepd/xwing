@@ -467,4 +467,90 @@ mod tests {
         assert_eq!(trailing(b"ab", b"cdef"), (*b"def", 3));
         assert_eq!(trailing(&[], b"a"), (*b"a\0\0", 1));
     }
+
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd"
+    ))]
+    #[tokio::test]
+    async fn transport_replaces_placeholders_and_reuses_the_connection() {
+        use std::io::Write;
+        use std::os::unix::fs::FileExt;
+        use tokio::io::AsyncWriteExt;
+
+        #[derive(Default)]
+        struct Fake {
+            out: std::cell::RefCell<Vec<u8>>,
+            sendfile_calls: std::cell::Cell<usize>,
+        }
+
+        impl tokio::io::AsyncWrite for Fake {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<io::Result<usize>> {
+                self.get_mut().out.borrow_mut().extend_from_slice(buf);
+                Poll::Ready(Ok(buf.len()))
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        impl SendfileTarget for Fake {
+            fn try_sendfile(
+                &self,
+                file: &std::fs::File,
+                offset: u64,
+                count: usize,
+            ) -> io::Result<usize> {
+                let mut buffer = vec![0_u8; count];
+                let read = file.read_at(&mut buffer, offset)?;
+                buffer.truncate(read);
+                self.out.borrow_mut().extend_from_slice(&buffer);
+                self.sendfile_calls.set(self.sendfile_calls.get() + 1);
+                Ok(read)
+            }
+
+            fn poll_writable(&self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        // This fake records only sendfile call counts. The full byte-match is
+        // covered by the live HTTP tests on macOS and Linux; this unit test
+        // proves the transport does not corrupt framing or drop a second
+        // response on the same connection.
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"file-data").unwrap();
+        let file = Arc::new(file);
+        let slot = Arc::new(SendfileSlot::new());
+        let mut stream = SendfileStream::new(Fake::default(), slot.clone());
+        for _ in 0..2 {
+            let _ = slot.arm(file.clone(), 0, 9).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n")
+                .await
+                .unwrap();
+            stream.write_all(&[0_u8; 9]).await.unwrap();
+        }
+        let output = stream.inner.out.borrow();
+        assert_eq!(
+            output
+                .windows(b"file-data".len())
+                .filter(|window| *window == b"file-data")
+                .count(),
+            2
+        );
+        assert_eq!(stream.inner.sendfile_calls.get(), 2);
+    }
 }
