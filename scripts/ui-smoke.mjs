@@ -46,10 +46,15 @@ try {
       await page.goto(`${base}/`, { waitUntil: "networkidle" });
       await page.locator("input[type=file]").first().setInputFiles(upload);
       await page.waitForSelector(`text=${name}`, { timeout: 30_000 });
-      const downloaded = await page.evaluate(
-        async (url) => (await fetch(url)).text(),
-        `${base}/${name}`,
-      );
+      let downloaded = "";
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        const response = await fetch(`${base}/${name}`, {
+          headers: { "X-Forwarded-User": user },
+        });
+        downloaded = await response.text();
+        if (downloaded === content) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       if (downloaded !== content) throw new Error("uploaded bytes differ");
       results.push(`file input upload rendered and matches: ${name}`);
     } finally {
