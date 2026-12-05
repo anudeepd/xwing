@@ -45,12 +45,12 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Directory traversal race (openat2) | No | Local-attacker race remains, as documented |
 | Styled error page | Yes | Same template; technical node details are not populated |
 | Generic audit request bodies | Partial | Method/path/user/status/duration only; no body capture |
-| LDAPGate in-process middleware | External | Run LDAPGate standalone in front; trust its address |
+| LDAPGate in-process middleware | External | Run LDAPGate standalone in front; trust its address. `--ldap-config` without a trusted proxy fails closed |
 | LDAPGate user/session sync | No | Manage `allowed_users` in LDAPGate directly |
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 8 live HTTP tests plus 24 unit tests cover the core; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 10 live HTTP tests plus 24 unit tests cover the core; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend

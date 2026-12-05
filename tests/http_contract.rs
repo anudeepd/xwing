@@ -939,6 +939,51 @@ async fn zip_copy_overwrite_and_diagnostics() {
     }
 }
 
+#[test]
+fn ldap_config_without_a_trusted_proxy_fails_closed() {
+    let work = Work::new();
+    let ldap = work._dir.path().join("ldapgate.yaml");
+    std::fs::write(&ldap, "proxy:\n  idle_timeout: 900\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_xwing"))
+        .arg("serve")
+        .arg("--root")
+        .arg(&work.root)
+        .arg("--port")
+        .arg(free_port().to_string())
+        .arg("--no-open")
+        .arg("--ldap-config")
+        .arg(&ldap)
+        .output()
+        .expect("run xwing");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("standalone reverse proxy"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
+fn require_auth_without_a_trusted_proxy_fails_closed() {
+    let work = Work::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_xwing"))
+        .arg("serve")
+        .arg("--root")
+        .arg(&work.root)
+        .arg("--port")
+        .arg(free_port().to_string())
+        .arg("--no-open")
+        .arg("--require-auth")
+        .output()
+        .expect("run xwing");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--trusted-auth-proxy"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
 #[tokio::test]
 async fn permissions_reload_and_readiness() {
     let work = Work::new();

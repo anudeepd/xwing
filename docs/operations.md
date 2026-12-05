@@ -44,6 +44,10 @@ xwing serve \
 
 `--ldap-config` is accepted only to read `proxy.idle_timeout` for the frontend
 session timer. It does not embed LDAPGate; the standalone proxy is required.
+Startup fails if `--ldap-config` is passed without at least one
+`--trusted-auth-proxy`, so a mistaken flag cannot silently become an
+unauthenticated deployment. Use `--auth-idle-timeout` when no LDAPGate YAML is
+available; it overrides the value read from the file.
 
 ### nginx sketch
 

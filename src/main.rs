@@ -24,6 +24,7 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
     /// Start the web server.
     Serve(ServeArgs),
@@ -74,9 +75,14 @@ struct ServeArgs {
     /// Trusted proxy IP/CIDR allowed to supply the user header. Repeatable.
     #[arg(long = "trusted-auth-proxy")]
     trusted_auth_proxies: Vec<String>,
-    /// LDAPGate config path, used for the admin console idle timeout.
+    /// LDAPGate config path. Reads proxy.idle_timeout only; LDAPGate itself
+    /// must run as a standalone reverse proxy.
     #[arg(long)]
     ldap_config: Option<PathBuf>,
+    /// Frontend session idle timeout in seconds. Overrides the value read from
+    /// --ldap-config.
+    #[arg(long)]
+    auth_idle_timeout: Option<u64>,
     /// SQLite audit database path.
     #[arg(long)]
     audit_db: Option<PathBuf>,
@@ -157,6 +163,20 @@ async fn serve(args: ServeArgs) -> Result<()> {
         settings.session_ttl = Duration::from_secs(minutes.saturating_mul(60));
     }
     settings.validate()?;
+
+    if settings.ldap_config.is_some() && settings.trusted_auth_proxies.is_empty() {
+        anyhow::bail!(
+            "--ldap-config only supplies the frontend idle timer. LDAPGate must run as a standalone reverse proxy; pass --trusted-auth-proxy <LDAPGate IP/CIDR> so the backend can verify the injected user header."
+        );
+    }
+    if settings.require_auth && settings.trusted_auth_proxies.is_empty() {
+        anyhow::bail!(
+            "--require-auth needs at least one --trusted-auth-proxy. Without it every request would be rejected."
+        );
+    }
+    if let Some(idle) = args.auth_idle_timeout {
+        settings.auth_idle_timeout = idle;
+    }
 
     if settings.users_config.is_none() {
         warn!("No --users-config provided — all users are read-only");

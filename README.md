@@ -54,8 +54,8 @@ The common `xwing serve` flags are supported:
 `--root`, `--host`, `--port`, `--open/--no-open`, `--max-upload-gb`,
 `--max-chunk-mb`, `--upload-concurrency`, `--max-chunks`,
 `--session-ttl-minutes`, `--require-auth`, `--users-config`, `--admin-user`,
-`--user-header`, `--trusted-auth-proxy`, `--ldap-config`, `--audit-db`,
-`--log-file`.
+`--user-header`, `--trusted-auth-proxy`, `--ldap-config`,
+`--auth-idle-timeout`, `--audit-db`, `--log-file`.
 
 `xwing audit` and `xwing audit purge` read and purge the same SQLite schema as
 Python X-wing.
@@ -101,8 +101,9 @@ are substantially faster.
   measured numbers are an origin node, not a capacity promise. Scale with a
   load balancer, read replicas, and a CDN; see [`docs/operations.md`](docs/operations.md).
 - In-process LDAPGate middleware is not reproduced. Use LDAPGate's standalone
-  reverse-proxy mode in front of this binary. This is also how the Python app is
-  commonly deployed.
+  reverse-proxy mode in front of this binary. Startup fails closed if
+  `--ldap-config` is supplied without a `--trusted-auth-proxy`. This is also how
+  the Python app is commonly deployed.
 - Upload sessions and the trash index are node-local. Writes need a single owner
   per storage root, or a shared session/trash store that is not part of this
   change.
@@ -121,7 +122,7 @@ cargo clippy --all-targets
 cargo test
 ```
 
-The test suite includes 24 unit tests and 8 live HTTP tests that spawn the real
+The test suite includes 24 unit tests and 10 live HTTP tests that spawn the real
 binary and exercise browser JSON, HTML, range/conditional responses, PUT,
 editor, delete/restore, WebDAV, resumable binary and multipart uploads,
 permission hot reload, traversal rejection, admin users/metrics, trash restart,
