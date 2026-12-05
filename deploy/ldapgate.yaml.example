@@ -1,0 +1,26 @@
+# LDAPGate standalone reverse proxy in front of xwing-rs.
+# Copy this file, replace every placeholder, and restrict its permissions.
+
+ldap:
+  url: ldaps://dc.example.com:636
+  bind_dn: CN=svc-xwing,CN=Users,DC=example,DC=com
+  bind_password: replace-me
+  base_dn: DC=example,DC=com
+  user_filter: "(sAMAccountName={username})"
+  group_dn: CN=xwing-users,CN=Users,DC=example,DC=com
+  timeout: 10
+  tls_validate: REQUIRED
+
+proxy:
+  listen_host: 127.0.0.1
+  listen_port: 9000
+  backend_url: http://127.0.0.1:8989
+  secret_key: replace-with-a-long-random-value
+  session_ttl: 3600
+  idle_timeout: 900
+  user_header: X-Forwarded-User
+  login_path: /_auth/login
+  logout_path: /_auth/logout
+  app_name: X-wing
+  mask_usernames_in_logs: true
+  secure_cookies: false

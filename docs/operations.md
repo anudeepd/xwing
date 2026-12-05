@@ -31,7 +31,9 @@ proxy:
   secure_cookies: true
 ```
 
-Run `ldapgate serve --config ldapgate.yaml` and:
+A fill-in config is in
+[`deploy/ldapgate.yaml.example`](../deploy/ldapgate.yaml.example). Run
+`ldapgate serve --config /etc/ldapgate.yaml` and:
 
 ```bash
 xwing serve \
@@ -41,6 +43,10 @@ xwing serve \
   --trusted-auth-proxy 127.0.0.1/32 \
   --host 127.0.0.1 --port 8989 --no-open
 ```
+
+LDAPGate strips any client-supplied user header, `Authorization`, and
+`X-Forwarded-*` headers before it injects the authenticated username. That is
+why the Rust trust check is direct-peer only.
 
 `--ldap-config` is accepted only to read `proxy.idle_timeout` for the frontend
 session timer. It does not embed LDAPGate; the standalone proxy is required.
