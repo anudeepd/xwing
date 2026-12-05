@@ -605,12 +605,19 @@ pub fn staging_file(session: &UploadSession) -> AppResult<Arc<std::fs::File>> {
     if let Some(file) = session.file.lock().as_ref() {
         return Ok(file.clone());
     }
-    let file = std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    options
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .mode(0o600)
+        .mode(0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
         .open(&session.staged_path)
         .map_err(|err| AppError::from_io(&err, "Upload failed"))?;
     let file = Arc::new(file);

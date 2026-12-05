@@ -106,7 +106,10 @@ pub async fn serve_directory(
 
     let settings = state.settings.clone();
     let path = resolved.path.clone();
-    let stale_after = settings.session_ttl.max(files::DEFAULT_STALE_STAGING);
+    let stale_after = settings
+        .session_ttl
+        .saturating_mul(2)
+        .max(files::DEFAULT_STALE_STAGING);
     let entries = tokio::task::spawn_blocking(move || {
         let entries = files::list_dir(&path, stale_after)?;
         Ok::<_, AppError>(
@@ -196,7 +199,11 @@ pub async fn serve_directory(
         let html = crate::templates::render_index(
             &state.templates,
             &bootstrap,
-            &format!("{}/", resolved.rel.trim_matches('/')).replace("//", "/"),
+            &if resolved.rel == "/" {
+                "/".to_string()
+            } else {
+                format!("{}/", resolved.rel)
+            },
             &meta.identity.user,
             state.settings.auth_idle_timeout,
         )?;

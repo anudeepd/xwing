@@ -277,6 +277,7 @@ pub async fn handle_copy_or_move(
         auth::require(&meta.identity, &state.settings, Operation::Delete)?;
     }
 
+    let status = if dest_exists { 204 } else { 201 };
     if moving {
         move_path_atomic(state, meta, resolved, &dest, dest_exists).await?;
         semantic_audit(
@@ -285,7 +286,7 @@ pub async fn handle_copy_or_move(
             "move",
             &resolved.rel,
             Some(json!({"destination": dest.rel, "overwrite": overwrite})),
-            201,
+            status,
         )
         .await;
     } else {
@@ -296,7 +297,7 @@ pub async fn handle_copy_or_move(
             "copy",
             &resolved.rel,
             Some(json!({"destination": dest.rel, "overwrite": overwrite})),
-            201,
+            status,
         )
         .await;
     }
@@ -540,6 +541,15 @@ pub async fn propfind_response(
                 || is_ignored_path(&state.settings.root_dir, &child)
                 || is_sensitive_path(&state.settings.root_dir, &child)
                 || std::fs::symlink_metadata(&child).is_err()
+            {
+                continue;
+            }
+            if std::fs::symlink_metadata(&child)
+                .map(|metadata| metadata.file_type().is_symlink())
+                .unwrap_or(false)
+                && std::fs::canonicalize(&child)
+                    .map(|target| !crate::paths::is_within(&state.settings.root_dir, &target))
+                    .unwrap_or(true)
             {
                 continue;
             }

@@ -197,7 +197,7 @@ async fn serve(args: ServeArgs) -> Result<()> {
         "X-wing listening"
     );
     println!("Starting X-wing at {url}");
-    if !args.no_open {
+    if args.open || !args.no_open {
         open_browser(url);
     }
 

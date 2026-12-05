@@ -499,6 +499,9 @@ pub async fn complete(
         return Ok(Json(state.uploads.payload(&session, None)).into_response());
     }
     let _guard = session.chunk_lock.lock().await;
+    if session.state.lock().kind == SessionKind::Complete {
+        return Ok(Json(state.uploads.payload(&session, None)).into_response());
+    }
     {
         let mut session_state = session.state.lock();
         if session_state.closing {
@@ -523,8 +526,17 @@ pub async fn complete(
         let mode = state.settings.default_file_mode;
         move || publish(&session, mode)
     })
-    .await
-    .map_err(|err| AppError::message(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()))?;
+    .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(err) => {
+            session.state.lock().closing = false;
+            return Err(AppError::message(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &err.to_string(),
+            ));
+        }
+    };
     if let Err(err) = result {
         session.state.lock().closing = false;
         return Err(AppError::coded(
