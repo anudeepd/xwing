@@ -68,10 +68,10 @@ The embedded middleware:
 - Adds a per-IP and per-username login/Basic failure lockout.
 
 Set `secure_cookies: false` only for plain-HTTP development. When it is true,
-login, logout, and authenticated requests must arrive with
-`X-Forwarded-Proto: https` from a peer in `proxy.trusted_proxies`; otherwise
-X-wing returns `421 HTTPS required`. Public assets and health probes are exempt
-so a local load balancer can still reach them.
+every request must arrive with `X-Forwarded-Proto: https` from a peer in
+`proxy.trusted_proxies`; otherwise X-wing returns `421 HTTPS required`. This
+includes health checks and static files. Probe through the TLS proxy, or use a
+trusted proxy that sets the forwarded scheme header.
 
 `--auth-idle-timeout` overrides `proxy.idle_timeout` for both the embedded
 session and the browser inactivity timer. The value must not exceed
@@ -155,10 +155,12 @@ sudo systemctl enable --now xwing
 - `GET /_xwing/readyz` checks that the served root is a readable directory.
 - `GET /_xwing/metrics` is Prometheus text.
 
-Both health endpoints are public so a load balancer can probe before auth.
-Without LDAP, the metrics endpoint is unauthenticated; bind the listener to a
-private network or block the path at the proxy if metrics must stay internal.
-With `--ldap-config`, metrics require a session or Basic credentials.
+Both health endpoints bypass authentication so a load balancer can probe before
+auth. When `secure_cookies` is true, they still require HTTPS or a trusted
+`X-Forwarded-Proto: https` header. Without LDAP, the metrics endpoint is
+unauthenticated; bind the listener to a private network or block the path at the
+proxy if metrics must stay internal. With `--ldap-config`, metrics require a
+session or Basic credentials.
 
 ## Capacity
 
@@ -236,7 +238,8 @@ send `SIGHUP`-free restarts, or log to stdout/journald and let journald rotate.
   cap of its own.
 - **421 HTTPS required**: `secure_cookies` is true and X-wing did not see
   `X-Forwarded-Proto: https` from a trusted proxy. Fix the proxy header or the
-  `trusted_proxies` list.
+  `trusted_proxies` list. For a work app that runs on plain HTTP, set
+  `secure_cookies: false`. The cookie will not have the `Secure` flag.
 - **403 on every request behind a trusted proxy**: `--trusted-auth-proxy` does
   not include the proxy's source address, or `--user-header` does not match.
 - **403 after login with embedded LDAP**: the user is outside `allowed_users` or

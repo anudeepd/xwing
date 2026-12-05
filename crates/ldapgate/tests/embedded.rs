@@ -457,6 +457,18 @@ async fn secure_cookies_require_https_from_a_trusted_proxy() {
         ))
         .await
         .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(with_peer(
+            request("GET", "/public")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        ))
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
     let mut untrusted = request("GET", "/_auth/login").body(Body::empty()).unwrap();

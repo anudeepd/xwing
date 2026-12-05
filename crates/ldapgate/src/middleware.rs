@@ -121,11 +121,7 @@ pub async fn middleware(
     let method = request.method().clone();
     let client = client_info(&state, &request);
     let scheme = effective_scheme(&state, &request);
-    let public_over_http = state.inner.config.proxy.is_public(&path)
-        && path != state.inner.config.proxy.login_path
-        && path != state.inner.config.proxy.logout_path;
-    let requires_https =
-        state.inner.config.proxy.secure_cookies && scheme != "https" && !public_over_http;
+    let requires_https = state.inner.config.proxy.secure_cookies && scheme != "https";
     let mut response = if requires_https {
         https_required()
     } else {

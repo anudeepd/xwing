@@ -84,8 +84,9 @@ chasing is intentionally rejected.
 - The login form and Basic challenge protect every path except
   `proxy.static_paths`, login, and logout.
 - `secure_cookies: true` requires an HTTPS request or
-  `X-Forwarded-Proto: https` from a trusted proxy for login, logout, and
-  protected paths. Static paths and health probes stay reachable over HTTP.
+  `X-Forwarded-Proto: https` from a trusted proxy for every path, including
+  static files and health probes. Set `secure_cookies: false` for plain HTTP
+  development.
 - Session revocation is per-process. A multi-node deployment needs sticky
   sessions or a shared revocation layer.
 - LDAP config changes require a restart. `users.yaml` hot reload belongs to the

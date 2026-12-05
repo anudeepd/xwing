@@ -110,6 +110,7 @@ async fn wait_ready(server: &mut Server) -> bool {
     while Instant::now() < deadline {
         if let Ok(response) = client
             .get(format!("{}/_xwing/healthz", server.base))
+            .header("X-Forwarded-Proto", "https")
             .send()
             .await
             && response.status().is_success()
@@ -2121,6 +2122,14 @@ async fn embedded_ldap_secure_cookies_require_forwarded_https() {
 
     let response = client
         .get(format!("{}/_xwing/healthz", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+
+    let response = client
+        .get(format!("{}/_xwing/healthz", server.base))
+        .header("X-Forwarded-Proto", "https")
         .send()
         .await
         .unwrap();
