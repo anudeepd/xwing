@@ -41,3 +41,9 @@ scripts/e2e/fixtures/.xwing-trash/
 scripts/e2e/fixtures/.xwing-uploads/
 scripts/.e2e-upload/
 scripts/e2e/xwing.spec.ts-snapshots/*-darwin.png
+
+# Rust
+/target/
+
+# Benchmark scratch
+benchmark/*.log

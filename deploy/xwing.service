@@ -1,0 +1,39 @@
+[Unit]
+Description=X-wing file server and WebDAV endpoint
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xwing
+Group=xwing
+ExecStart=/usr/local/bin/xwing serve \
+    --root /srv/xwing \
+    --users-config /etc/xwing/users.yaml \
+    --admin-user alice \
+    --trusted-auth-proxy 127.0.0.1/32 \
+    --host 127.0.0.1 \
+    --port 8989 \
+    --no-open \
+    --log-file /var/log/xwing/xwing.log
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+LimitNOFILE=65536
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/xwing /var/log/xwing
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

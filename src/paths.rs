@@ -1,0 +1,331 @@
+//! URL-to-filesystem resolution with traversal and symlink containment.
+
+use std::path::{Component, Path, PathBuf};
+
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+
+use crate::config::Settings;
+use crate::error::{AppError, AppResult};
+
+/// Everything except RFC 3986 unreserved characters is encoded. Python's
+/// `quote(value, safe="")` produces the same path segments.
+const PATH_SEGMENT: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'$')
+    .add(b'%')
+    .add(b'&')
+    .add(b'\'')
+    .add(b'(')
+    .add(b')')
+    .add(b'*')
+    .add(b'+')
+    .add(b',')
+    .add(b'/')
+    .add(b':')
+    .add(b';')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'?')
+    .add(b'@')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+#[derive(Clone, Debug)]
+pub struct ResolvedPath {
+    pub path: PathBuf,
+    pub rel: String,
+}
+
+impl ResolvedPath {
+    pub fn is_root(&self) -> bool {
+        self.rel == "/"
+    }
+
+    pub fn display(&self) -> &str {
+        &self.rel
+    }
+}
+
+/// Resolve a decoded relative URL path under `root`.
+///
+/// `follow_final=false` keeps the final symlink itself, which is what DELETE,
+/// MOVE, and COPY must act on. Parent components are always resolved and must
+/// stay inside the root.
+pub fn resolve(settings: &Settings, raw: &str, follow_final: bool) -> AppResult<ResolvedPath> {
+    let clean = clean_relative(raw)?;
+    let candidate = settings.root_dir.join(&clean);
+    let resolved = if follow_final {
+        resolve_following(&settings.root_dir, &candidate)?
+    } else {
+        resolve_keeping_final(&settings.root_dir, &candidate)?
+    };
+    if !is_within(&settings.root_dir, &resolved) {
+        return Err(AppError::forbidden("Forbidden"));
+    }
+    let rel = rel_path(&settings.root_dir, &resolved);
+    Ok(ResolvedPath {
+        path: resolved,
+        rel,
+    })
+}
+
+fn clean_relative(raw: &str) -> AppResult<PathBuf> {
+    if raw.contains('\0') {
+        return Err(AppError::bad_request("Invalid path"));
+    }
+    let mut clean = PathBuf::new();
+    for part in raw.trim_start_matches('/').split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(AppError::forbidden("Forbidden"));
+        }
+        if part.contains('\0') {
+            return Err(AppError::bad_request("Invalid path"));
+        }
+        clean.push(part);
+    }
+    Ok(clean)
+}
+
+fn resolve_following(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
+    match std::fs::canonicalize(candidate) {
+        Ok(path) => Ok(path),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // A broken final symlink, or a path that does not exist yet. Walk to
+            // the nearest existing ancestor, verify it, then append the tail.
+            resolve_missing(root, candidate)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(AppError::forbidden("Forbidden"))
+        }
+        Err(err) => Err(AppError::from_io(&err, "Could not resolve that path")),
+    }
+}
+
+fn resolve_keeping_final(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
+    if candidate == root {
+        return Ok(root.to_path_buf());
+    }
+    let parent = candidate.parent().unwrap_or(root);
+    let name = candidate
+        .file_name()
+        .ok_or_else(|| AppError::bad_request("Invalid path"))?;
+    let parent = resolve_missing(root, parent)?;
+    Ok(parent.join(name))
+}
+
+fn resolve_missing(root: &Path, candidate: &Path) -> AppResult<PathBuf> {
+    let mut ancestor = candidate.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::canonicalize(&ancestor) {
+            Ok(resolved) => {
+                if !is_within(root, &resolved) {
+                    return Err(AppError::forbidden("Forbidden"));
+                }
+                let mut result = resolved;
+                for part in tail.iter().rev() {
+                    result.push(part);
+                }
+                return Ok(result);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let Some(name) = ancestor.file_name() else {
+                    return Err(AppError::forbidden("Forbidden"));
+                };
+                tail.push(name.to_os_string());
+                let Some(parent) = ancestor.parent() else {
+                    return Err(AppError::forbidden("Forbidden"));
+                };
+                if parent == ancestor {
+                    return Err(AppError::forbidden("Forbidden"));
+                }
+                ancestor = parent.to_path_buf();
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(AppError::forbidden("Forbidden"));
+            }
+            Err(err) => return Err(AppError::from_io(&err, "Could not resolve that path")),
+        }
+    }
+}
+
+pub fn is_within(root: &Path, path: &Path) -> bool {
+    path == root || path.starts_with(root)
+}
+
+pub fn rel_path(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    if rel.as_os_str().is_empty() {
+        return "/".to_string();
+    }
+    format!("/{}", rel.to_string_lossy().replace('\\', "/"))
+}
+
+pub fn url_path(root: &Path, path: &Path, trailing_slash: bool) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let mut encoded = String::from("/");
+    if !rel.as_os_str().is_empty() {
+        let mut first = true;
+        for component in rel.components() {
+            if let Component::Normal(name) = component {
+                if !first {
+                    encoded.push('/');
+                }
+                first = false;
+                encoded.push_str(&quote_name(&name.to_string_lossy()));
+            }
+        }
+    }
+    if trailing_slash && !encoded.ends_with('/') {
+        encoded.push('/');
+    }
+    encoded
+}
+
+pub fn quote_name(name: &str) -> String {
+    utf8_percent_encode(name, PATH_SEGMENT).to_string()
+}
+
+pub fn decode_url_path(raw: &str) -> AppResult<String> {
+    percent_decode_str(raw)
+        .decode_utf8()
+        .map(|value| value.into_owned())
+        .map_err(|_| AppError::bad_request("Invalid path encoding"))
+}
+
+/// Percent-decode a Destination header. Accepts an absolute URI, a
+/// scheme-relative URI with no path (invalid), or a path.
+pub fn destination_path(header: &str) -> AppResult<String> {
+    if header.trim().is_empty() {
+        return Err(AppError::bad_request(
+            "Missing or invalid Destination header",
+        ));
+    }
+    let path = if header.starts_with('/') {
+        header.to_string()
+    } else if header.starts_with("//") {
+        return Err(AppError::bad_request(
+            "Missing or invalid Destination header",
+        ));
+    } else {
+        let parsed = url::Url::parse(header)
+            .map_err(|_| AppError::bad_request("Missing or invalid Destination header"))?;
+        parsed.path().to_string()
+    };
+    decode_url_path(&path)
+}
+
+pub fn is_ignored_component(name: &str) -> bool {
+    if name.starts_with("._") {
+        return true;
+    }
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".ds_store"
+            | "thumbs.db"
+            | "desktop.ini"
+            | "ehthumbs.db"
+            | "__macosx"
+            | ".spotlight-v100"
+            | ".temporaryitems"
+            | ".trashes"
+            | ".fseventsd"
+            | ".xwing-uploads"
+    )
+}
+
+pub fn is_ignored_path(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .ok()
+        .into_iter()
+        .flat_map(|rel| rel.components())
+        .any(|component| match component {
+            Component::Normal(name) => is_ignored_component(&name.to_string_lossy()),
+            _ => false,
+        })
+}
+
+pub fn is_sensitive_path(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root)
+        .ok()
+        .into_iter()
+        .flat_map(|rel| rel.components())
+        .any(|component| match component {
+            Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                name == ".env" || name.starts_with(".env.")
+            }
+            _ => false,
+        })
+}
+
+pub fn is_staging_name(name: &str) -> bool {
+    name.contains(".upload-part-")
+}
+
+pub fn is_stale_staging_name(name: &str) -> bool {
+    let Some((_, id)) = name.rsplit_once(".upload-part-") else {
+        return false;
+    };
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub fn dedupe_top_level(paths: Vec<ResolvedPath>) -> Vec<ResolvedPath> {
+    let mut sorted = paths;
+    sorted.sort_by_key(|item| item.path.components().count());
+    let mut result: Vec<ResolvedPath> = Vec::new();
+    for item in sorted {
+        if result
+            .iter()
+            .any(|kept| item.path == kept.path || item.path.starts_with(&kept.path))
+        {
+            continue;
+        }
+        if !result.iter().any(|kept| kept.path == item.path) {
+            result.push(item);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn traversal_is_rejected() {
+        assert!(clean_relative("../etc/passwd").is_err());
+        assert!(clean_relative("a/../../etc").is_err());
+        assert!(clean_relative("/a/./b//c").is_ok());
+        assert!(clean_relative("nul\0byte").is_err());
+    }
+
+    #[test]
+    fn quotes_like_python_quote_safe_empty() {
+        assert_eq!(quote_name("hello world"), "hello%20world");
+        assert_eq!(quote_name("a/b"), "a%2Fb");
+        assert_eq!(quote_name("résumé.txt"), "r%C3%A9sum%C3%A9.txt");
+        assert_eq!(quote_name("keep-._~"), "keep-._~");
+        assert_eq!(quote_name("100%.txt"), "100%25.txt");
+    }
+
+    #[test]
+    fn ignored_and_sensitive_names() {
+        assert!(is_ignored_component(".DS_Store"));
+        assert!(is_ignored_component("._resource"));
+        assert!(!is_ignored_component(".gitignore"));
+        assert!(!is_ignored_component("normal.txt"));
+    }
+}

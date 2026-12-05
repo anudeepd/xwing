@@ -1,0 +1,77 @@
+//! Process counters exposed to operators without adding a metrics dependency.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{Value, json};
+
+#[derive(Debug, Default)]
+pub struct Metrics {
+    pub requests: AtomicU64,
+    pub active: AtomicU64,
+    pub status_2xx: AtomicU64,
+    pub status_3xx: AtomicU64,
+    pub status_4xx: AtomicU64,
+    pub status_5xx: AtomicU64,
+    pub response_bytes: AtomicU64,
+    pub request_bytes: AtomicU64,
+    pub uploads_completed: AtomicU64,
+    pub uploads_failed: AtomicU64,
+    pub zip_builds: AtomicU64,
+    pub auth_denied: AtomicU64,
+}
+
+impl Metrics {
+    pub fn observe_status(&self, status: u16) {
+        match status {
+            200..=299 => self.status_2xx.fetch_add(1, Ordering::Relaxed),
+            300..=399 => self.status_3xx.fetch_add(1, Ordering::Relaxed),
+            400..=499 => self.status_4xx.fetch_add(1, Ordering::Relaxed),
+            500..=599 => self.status_5xx.fetch_add(1, Ordering::Relaxed),
+            _ => 0,
+        };
+    }
+
+    pub fn snapshot(&self, started_unix: u64) -> Value {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(started_unix);
+        json!({
+            "uptime_seconds": now.saturating_sub(started_unix),
+            "requests_total": self.requests.load(Ordering::Relaxed),
+            "active_requests": self.active.load(Ordering::Relaxed),
+            "responses_2xx": self.status_2xx.load(Ordering::Relaxed),
+            "responses_3xx": self.status_3xx.load(Ordering::Relaxed),
+            "responses_4xx": self.status_4xx.load(Ordering::Relaxed),
+            "responses_5xx": self.status_5xx.load(Ordering::Relaxed),
+            "response_bytes": self.response_bytes.load(Ordering::Relaxed),
+            "request_bytes": self.request_bytes.load(Ordering::Relaxed),
+            "uploads_completed": self.uploads_completed.load(Ordering::Relaxed),
+            "uploads_failed": self.uploads_failed.load(Ordering::Relaxed),
+            "zip_builds": self.zip_builds.load(Ordering::Relaxed),
+            "auth_denied": self.auth_denied.load(Ordering::Relaxed),
+        })
+    }
+
+    pub fn prometheus(&self, started_unix: u64) -> String {
+        let snapshot = self.snapshot(started_unix);
+        let mut out = String::new();
+        for (name, value) in snapshot.as_object().into_iter().flatten() {
+            let metric = format!("xwing_{name}");
+            let help = metric.replace('_', " ");
+            out.push_str(&format!("# HELP {metric} {help}\n# TYPE {metric} gauge\n"));
+            if let Some(number) = value.as_u64() {
+                out.push_str(&format!("{metric} {number}\n"));
+            }
+        }
+        out
+    }
+}
+
+pub struct ActiveGuard<'a>(pub &'a Metrics);
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Relaxed);
+    }
+}

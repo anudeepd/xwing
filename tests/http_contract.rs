@@ -1,0 +1,880 @@
+//! End-to-end HTTP contract tests against the real binary.
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use reqwest::{Client, Method, StatusCode};
+use serde_json::{Value, json};
+
+struct Work {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    users: PathBuf,
+    audit: PathBuf,
+}
+
+impl Work {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).expect("root");
+        std::fs::write(root.join("hello.txt"), b"hello world\n").expect("hello");
+        std::fs::create_dir(root.join("sub")).expect("sub");
+        std::fs::write(root.join("sub/a.txt"), b"nested\n").expect("nested");
+        std::fs::write(root.join("page.html"), b"<h1>page</h1>").expect("page");
+        let large: Vec<u8> = (0..256 * 1024).map(|index| (index % 251) as u8).collect();
+        std::fs::write(root.join("large.bin"), &large).expect("large");
+        let users = dir.path().join("users.yaml");
+        std::fs::write(&users, "users:\n  \"*\": rwd\n  bob: r\n").expect("users");
+        let audit = dir.path().join("audit.db");
+        Self {
+            _dir: dir,
+            root,
+            users,
+            audit,
+        }
+    }
+}
+
+struct Server {
+    child: Child,
+    base: String,
+    log: PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.local_addr().expect("addr").port()
+}
+
+fn spawn(work: &Work, port: u16, require_auth: bool) -> Server {
+    let log = work._dir.path().join(format!("server-{port}.log"));
+    let out = std::fs::File::create(&log).expect("log");
+    let err = out.try_clone().expect("log clone");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xwing"));
+    command
+        .arg("serve")
+        .arg("--root")
+        .arg(&work.root)
+        .arg("--users-config")
+        .arg(&work.users)
+        .arg("--audit-db")
+        .arg(&work.audit)
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--no-open")
+        .arg("--trusted-auth-proxy")
+        .arg("127.0.0.1/32")
+        .arg("--admin-user")
+        .arg("alice")
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::from(err));
+    if require_auth {
+        command.arg("--require-auth");
+    }
+    let child = command.spawn().expect("spawn xwing");
+    Server {
+        child,
+        base: format!("http://127.0.0.1:{port}"),
+        log,
+    }
+}
+
+async fn wait_ready(server: &mut Server) -> bool {
+    let client = Client::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        if let Ok(response) = client
+            .get(format!("{}/_xwing/healthz", server.base))
+            .send()
+            .await
+            && response.status().is_success()
+        {
+            return true;
+        }
+        if let Ok(Some(_)) = server.child.try_wait() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+async fn start(work: &Work, require_auth: bool) -> Server {
+    for _ in 0..10 {
+        let port = free_port();
+        let mut server = spawn(work, port, require_auth);
+        if wait_ready(&mut server).await {
+            return server;
+        }
+        let log = std::fs::read_to_string(&server.log).unwrap_or_default();
+        eprintln!("retrying after early exit on port {port}:\n{log}");
+    }
+    panic!("xwing did not become ready after 10 attempts");
+}
+
+fn auth(request: reqwest::RequestBuilder, user: &str) -> reqwest::RequestBuilder {
+    request.header("X-Forwarded-User", user)
+}
+
+async fn json(response: reqwest::Response) -> Value {
+    let status = response.status();
+    let bytes = response.bytes().await.expect("body");
+    serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+        panic!(
+            "invalid JSON ({status}): {err}: {}",
+            String::from_utf8_lossy(&bytes)
+        )
+    })
+}
+
+#[tokio::test]
+async fn browser_download_and_ranges() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = response.text().await.unwrap();
+    assert!(html.contains("id=\"xwing-bootstrap\""));
+    assert!(html.contains("/static/assets/app-"));
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Accept", "application/vnd.xwing.directory+json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/vnd.xwing.directory+json")
+    );
+    let bootstrap = json(response).await;
+    assert_eq!(bootstrap["version"], 1);
+    assert_eq!(bootstrap["path"], "/");
+    assert_eq!(bootstrap["permissions"]["write"], true);
+    let files = bootstrap["files"].as_array().unwrap();
+    assert!(files.iter().any(|file| file["name"] == "hello.txt"
+        && file["path"] == "/hello.txt"
+        && file["kind"] == "file"
+        && file["editable"] == true));
+    assert!(files.iter().any(|file| file["name"] == "sub"
+        && file["path"] == "/sub/"
+        && file["kind"] == "directory"));
+
+    let response = client
+        .get(format!("{}/sub/", server.base))
+        .header("Accept", "application/vnd.xwing.directory+json")
+        .send()
+        .await
+        .unwrap();
+    let bootstrap = json(response).await;
+    assert_eq!(bootstrap["files"][0]["path"], "/sub/a.txt");
+    assert_eq!(bootstrap["breadcrumbs"][1]["path"], "/sub/");
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.text().await.unwrap(), "hello world\n");
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("Range", "bytes=0-4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers().get("content-range").unwrap(),
+        "bytes 0-4/12"
+    );
+    assert_eq!(response.bytes().await.unwrap(), b"hello".to_vec());
+
+    let response = client
+        .head(format!("{}/hello.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("content-length").unwrap(), "12");
+    let etag = response
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(response.bytes().await.unwrap().is_empty());
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("If-None-Match", etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("Range", "bytes=999-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        response.headers().get("content-range").unwrap(),
+        "bytes */12"
+    );
+
+    let response = client
+        .get(format!("{}/", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(csp.contains("script-src 'self'"));
+    assert!(csp.contains("default-src 'self'"));
+
+    let expected: Vec<u8> = (0..256 * 1024).map(|index| (index % 251) as u8).collect();
+    let response = client
+        .get(format!("{}/large.bin", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("content-length").unwrap(), "262144");
+    assert_eq!(
+        response.bytes().await.unwrap().as_ref(),
+        expected.as_slice()
+    );
+
+    let response = client
+        .get(format!("{}/large.bin", server.base))
+        .header("Range", "bytes=65536-131071")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.bytes().await.unwrap().as_ref(),
+        &expected[65536..131072]
+    );
+
+    let response = client
+        .get(format!("{}/page.html", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response
+            .headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    );
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+}
+
+#[tokio::test]
+async fn write_editor_delete_restore() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = auth(client.put(format!("{}/new.txt", server.base)), "alice")
+        .body("created by PUT")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("new.txt")).unwrap(),
+        "created by PUT"
+    );
+
+    let response = client
+        .get(format!("{}/new.txt?edit", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(csp.contains("'nonce-"));
+    let html = response.text().await.unwrap();
+    assert!(html.contains("\"content\":\"created by PUT\""));
+    assert!(html.contains("data-can-write=\"true\""));
+
+    let response = auth(client.delete(format!("{}/new.txt", server.base)), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let deleted = json(response).await;
+    let transaction = deleted["transaction_id"].as_str().unwrap().to_string();
+    assert!(!work.root.join("new.txt").exists());
+
+    let response = auth(
+        client.post(format!("{}/api/restore/{transaction}", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("new.txt")).unwrap(),
+        "created by PUT"
+    );
+
+    let response = auth(client.put(format!("{}/forbidden.txt", server.base)), "bob")
+        .body("no write")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn webdav_methods() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/", server.base),
+        ),
+        "alice",
+    )
+    .header("Depth", "1")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+    assert_eq!(response.headers().get("dav").unwrap(), "1, 2");
+    let xml = response.text().await.unwrap();
+    assert!(xml.contains("<D:href>/hello.txt</D:href>"));
+    assert!(xml.contains("<D:href>/sub/</D:href>"));
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/", server.base),
+        ),
+        "alice",
+    )
+    .header("Depth", "infinity")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"LOCK").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("lock-token").is_some());
+    assert!(response.text().await.unwrap().contains("lockdiscovery"));
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"UNLOCK").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/made", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(work.root.join("made").is_dir());
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"COPY").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/copied.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("copied.txt")).unwrap(),
+        "hello world\n"
+    );
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MOVE").unwrap(),
+            format!("{}/copied.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/moved.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert!(work.root.join("moved.txt").is_file());
+    assert!(!work.root.join("copied.txt").exists());
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"COPY").unwrap(),
+            format!("{}/missing.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/never.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn resumable_upload_binary_and_multipart() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let body = b"resumable upload payload";
+    let digest = sha256_hex(body);
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({
+        "upload_key": "test-key-12345678",
+        "filename": "chunked.txt",
+        "size": body.len(),
+        "dir": "/",
+        "fingerprint": {"name": "chunked.txt", "size": body.len()},
+    }))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let init = json(response).await;
+    let id = init["upload_id"].as_str().unwrap().to_string();
+    assert_eq!(init["state"], "open");
+    assert_eq!(init["chunk_policy"]["max_concurrency"], 2);
+
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{id}/chunk?offset=0&sha256={digest}&length={}",
+            server.base,
+            body.len()
+        )),
+        "alice",
+    )
+    .body(body.to_vec())
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let chunk = json(response).await;
+    assert_eq!(chunk["received"], body.len());
+    assert_eq!(chunk["ranges"], json!([[0, body.len()]]));
+
+    let response = auth(
+        client.post(format!("{}/_upload/{id}/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read(work.root.join("chunked.txt")).unwrap(),
+        body.to_vec()
+    );
+
+    // Idempotent complete.
+    let response = auth(
+        client.post(format!("{}/_upload/{id}/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Multipart transport.
+    let second = b"multipart upload payload";
+    let digest = sha256_hex(second);
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({
+        "upload_key": "test-key-87654321",
+        "filename": "multi.txt",
+        "size": second.len(),
+        "dir": "/",
+    }))
+    .send()
+    .await
+    .unwrap();
+    let init = json(response).await;
+    let id = init["upload_id"].as_str().unwrap().to_string();
+    let form = reqwest::multipart::Form::new()
+        .text("offset", "0")
+        .text("length", second.len().to_string())
+        .text("sha256", digest)
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(second.to_vec()).file_name("multi.txt"),
+        );
+    let response = auth(
+        client.post(format!("{}/_upload/{id}/chunk?offset=0", server.base)),
+        "alice",
+    )
+    .multipart(form)
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        response.text().await.unwrap()
+    );
+    let response = auth(
+        client.post(format!("{}/_upload/{id}/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read(work.root.join("multi.txt")).unwrap(),
+        second.to_vec()
+    );
+}
+
+#[tokio::test]
+async fn security_boundaries_and_require_auth() {
+    let work = Work::new();
+    std::fs::write(work.root.join(".env"), b"SECRET=1").unwrap();
+    std::fs::write(work.root.join(".DS_Store"), b"metadata").unwrap();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    for path in [
+        "%2e%2e/etc/passwd",
+        "..%2fetc%2fpasswd",
+        "sub/../../etc/passwd",
+    ] {
+        let response = client
+            .get(format!("{}/{path}", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST
+            ),
+            "{path} returned {}",
+            response.status()
+        );
+    }
+
+    let response = client
+        .get(format!("{}/.env", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = auth(client.put(format!("{}/.env", server.base)), "alice")
+        .body("SECRET=2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(std::fs::read(work.root.join(".env")).unwrap(), b"SECRET=1");
+
+    let response = auth(client.put(format!("{}/.DS_Store", server.base)), "alice")
+        .body("ignored")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = client
+        .get(format!("{}/.env", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    drop(server);
+
+    let server = start(&work, true).await;
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("X-Forwarded-User", "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = client
+        .get(format!("{}/static/assets/style-b6e65419.css", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn permissions_reload_and_readiness() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    let response = client
+        .get(format!("{}/_xwing/readyz", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = auth(client.put(format!("{}/bob.txt", server.base)), "bob")
+        .body("first")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    std::fs::write(&work.users, "users:\n  \"*\": rwd\n  bob: rw\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+
+    let response = auth(client.put(format!("{}/bob.txt", server.base)), "bob")
+        .body("second")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("bob.txt")).unwrap(),
+        "second"
+    );
+
+    let response = auth(client.delete(format!("{}/bob.txt", server.base)), "bob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn bulk_admin_and_trash_restart() {
+    let work = Work::new();
+    let port = free_port();
+    let mut server = spawn(&work, port, false);
+    assert!(wait_ready(&mut server).await);
+    let client = Client::new();
+
+    let response = auth(client.post(format!("{}/_bulk/zip", server.base)), "alice")
+        .json(&json!({"paths": ["/sub/", "/hello.txt"], "base": "/"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/zip"
+    );
+    let bytes = response.bytes().await.unwrap();
+    assert!(bytes.starts_with(b"PK\x03\x04"));
+
+    let response = auth(
+        client.post(format!("{}/_bulk/delete", server.base)),
+        "alice",
+    )
+    .json(&json!({"paths": ["/hello.txt"]}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = auth(
+        client.get(format!("{}/api/admin/trash", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let trash = json(response).await;
+    assert_eq!(trash["count"], 1);
+    let transaction = trash["transactions"][0]["transaction_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = auth(
+        client.get(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    let users = json(response).await;
+    assert_eq!(users["users"][0]["username"], "bob");
+    assert_eq!(users["default"]["write"], true);
+
+    let response = auth(
+        client.post(format!("{}/api/admin/users", server.base)),
+        "alice",
+    )
+    .json(&json!({
+        "username": "carol",
+        "permissions": {"read": true, "write": true, "delete": false},
+    }))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let users = json(response).await;
+    assert!(
+        users["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|user| user["username"] == "carol")
+    );
+
+    let response = auth(
+        client.get(format!("{}/api/admin/metrics", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let metrics = json(response).await;
+    assert!(metrics["storage"]["files"].as_u64().unwrap() >= 2);
+
+    // Restart the process and confirm the trash index survives.
+    drop(server);
+    let mut server = spawn(&work, free_port(), false);
+    assert!(wait_ready(&mut server).await);
+    let response = auth(
+        client.get(format!("{}/api/admin/trash", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let trash = json(response).await;
+    assert_eq!(trash["count"], 1);
+    assert_eq!(trash["transactions"][0]["transaction_id"], transaction);
+
+    let response = auth(
+        client.post(format!(
+            "{}/api/admin/trash/{transaction}/restore",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(work.root.join("hello.txt")).unwrap(),
+        "hello world\n"
+    );
+
+    let response = auth(
+        client.get(format!("{}/api/admin/activity?scope=all", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}

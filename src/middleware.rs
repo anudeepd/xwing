@@ -1,0 +1,217 @@
+//! Request identity, security headers, cache policy, and generic audit.
+
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+
+use crate::auth::{self, RequestMeta};
+use crate::config::Settings;
+use crate::error::AppError;
+use crate::metrics::ActiveGuard;
+use crate::state::AppState;
+
+/// Tests and in-process calls can supply a peer without ConnectInfo.
+#[derive(Clone, Copy, Debug)]
+pub struct PeerAddr(pub Option<SocketAddr>);
+
+pub async fn context(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_string();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0)
+        .or_else(|| {
+            request
+                .extensions()
+                .get::<PeerAddr>()
+                .and_then(|peer| peer.0)
+        });
+    let public_asset = path.starts_with("/static/")
+        || path == "/favicon.svg"
+        || path == "/favicon.ico"
+        || path == "/_xwing/healthz"
+        || path == "/_xwing/readyz";
+    let mut identity = if public_asset {
+        crate::auth::Identity::anonymous()
+    } else {
+        match auth::identity(request.headers(), &state.settings, peer) {
+            Ok(identity) => identity,
+            Err(error) => {
+                state
+                    .metrics
+                    .auth_denied
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return error.into_response();
+            }
+        }
+    };
+    identity.perms = state.permissions.perms_for(&identity.user);
+    let nonce = if request.uri().query().unwrap_or("").contains("edit") {
+        Some(uuid::Uuid::new_v4().simple().to_string())
+    } else {
+        None
+    };
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let meta = RequestMeta::new(identity.clone(), peer, nonce, request_id.clone());
+    request.extensions_mut().insert(meta.clone());
+
+    state
+        .metrics
+        .requests
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    state
+        .metrics
+        .active
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _guard = ActiveGuard(&state.metrics);
+
+    let method = request.method().clone();
+    let started = std::time::Instant::now();
+    let mut response = next.run(request).await;
+    state.metrics.observe_status(response.status().as_u16());
+
+    if let Some(length) = response
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        state
+            .metrics
+            .response_bytes
+            .fetch_add(length, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    apply_security_headers(&state.settings, &meta, &path, &mut response);
+    response.headers_mut().insert(
+        "x-request-id",
+        HeaderValue::from_str(&request_id).expect("ascii id"),
+    );
+
+    if state.audit.enabled() && !skip_generic_audit(&path) && identity.authenticated {
+        let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+        state
+            .audit
+            .record(crate::audit::AuditEvent {
+                username: identity.user.clone(),
+                method: method.to_string(),
+                path: path.clone(),
+                details: None,
+                status_code: response.status().as_u16(),
+                duration_ms,
+            })
+            .await;
+    }
+    tracing::debug!(
+        method = %method,
+        path = %path,
+        status = response.status().as_u16(),
+        duration_ms = started.elapsed().as_secs_f64() * 1000.0,
+        user = %identity.user,
+        "request"
+    );
+    response
+}
+
+fn apply_security_headers(
+    _settings: &Settings,
+    meta: &RequestMeta,
+    path: &str,
+    response: &mut Response,
+) {
+    if !path.starts_with("/_auth/") {
+        let mut csp = String::from(
+            "default-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'",
+        );
+        if let Some(nonce) = &meta.csp_nonce {
+            csp.push_str(&format!(" 'nonce-{nonce}'"));
+        }
+        csp.push_str("; img-src 'self' data:; font-src 'self' data:");
+        response
+            .headers_mut()
+            .entry(header::CONTENT_SECURITY_POLICY)
+            .or_insert(HeaderValue::from_str(&csp).expect("valid CSP"));
+    }
+
+    let hashed_asset = path.starts_with("/static/assets/") && is_hashed_asset(path);
+    let cache = if hashed_asset {
+        Some("public, max-age=31536000, immutable")
+    } else if path.starts_with("/static/")
+        || path == "/favicon.svg"
+        || response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.starts_with("text/html"))
+            .unwrap_or(false)
+    {
+        Some("no-cache, must-revalidate")
+    } else {
+        None
+    };
+    if let Some(cache) = cache {
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static(cache));
+    }
+}
+
+fn is_hashed_asset(path: &str) -> bool {
+    let Some(name) = path.rsplit('/').next() else {
+        return false;
+    };
+    let Some(dot) = name.rfind('.') else {
+        return false;
+    };
+    let extension = &name[dot + 1..];
+    if !matches!(extension, "js" | "css" | "woff" | "woff2") {
+        return false;
+    }
+    let stem = &name[..dot];
+    let Some(dash) = stem.rfind('-') else {
+        return false;
+    };
+    let suffix = &stem[dash + 1..];
+    suffix.len() == 8 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn skip_generic_audit(path: &str) -> bool {
+    path.starts_with("/_auth/")
+        || path.starts_with("/_upload/")
+        || path.starts_with("/static/")
+        || path == "/favicon.svg"
+        || path.starts_with("/api/admin/")
+        || path == "/admin"
+        || path == "/_bulk/delete"
+        || path == "/_bulk/zip"
+        || path.starts_with("/api/restore/")
+        || path.starts_with("/_xwing/")
+}
+
+pub fn error_response(error: AppError) -> Response {
+    error.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashed_asset_detection_matches_manifest() {
+        assert!(is_hashed_asset("/static/assets/app-926339a1.js"));
+        assert!(is_hashed_asset(
+            "/static/assets/fonts/inter-latin-var-3100e775.woff2"
+        ));
+        assert!(!is_hashed_asset("/static/assets/app.js"));
+        assert!(!is_hashed_asset("/static/assets/app-123.js"));
+    }
+}
