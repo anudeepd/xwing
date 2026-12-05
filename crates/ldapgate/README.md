@@ -79,8 +79,9 @@ proxy:
 ```
 
 Standalone-only fields (`backend_url`, `listen_host`, `listen_port`,
-`max_body_size`, `max_response_size`) are accepted but ignored. Referral
-chasing is intentionally rejected.
+`max_body_size`, `max_response_size`) are accepted but ignored. Referrals are
+followed only when `follow_referrals: true` and the target host is allowlisted,
+or when unrestricted referrals are explicitly enabled.
 
 ## Limits
 
@@ -95,7 +96,9 @@ chasing is intentionally rejected.
 - The default `axum` feature provides the middleware. Use
   `--no-default-features` for the framework-neutral config, directory, session,
   shared-state, and login-rendering core.
-- LDAP config changes require a restart. `users.yaml` hot reload belongs to the
+- LDAP transport, filter, and group changes require a restart. The admin
+  allowlist sync updates `ldap.allowed_users` live through
+  `LdapDirectory::replace_allowed_users`. `users.yaml` hot reload belongs to the
   host application.
 
 ## License
