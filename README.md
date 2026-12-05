@@ -2,7 +2,7 @@
 
 A drop-in Rust implementation of the X-wing server. It keeps the existing
 browser UI, WebDAV surface, `users.yaml` format, resumable upload protocol, and
-trash format, then replaces the Python request path with a single static binary
+trash format, then replaces the Python request path with one binary
 built on Tokio, Hyper, and Axum.
 
 **Status:** production-candidate core, with the gaps listed in
