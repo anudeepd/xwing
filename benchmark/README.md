@@ -124,10 +124,12 @@ Both files compared byte-for-byte with the source.
   editable cache, and serializes a roughly 2 MB response ten times concurrently.
   It is CPU and allocator bound, not disk bound. Python is GIL-bound and retains
   far more per-request state. The typed bootstrap cut retained RSS from about
-  239 MB to about 109 MB after the same workload.
+  239 MB to about 109 MB in the one-run build check recorded in
+  [`history.md`](history.md); the five-run final is 108.8 MB.
 - **Large GET**: this is a kernel `sendfile(2)` path. The first Rust version
-  streamed userspace buffers at about 3.4 GiB/s. The sendfile transport moved it
-  to about 19 GiB/s. The gap to copyparty's 22 GiB/s is the remaining header
+  streamed userspace buffers at about 3.4 GiB/s in the one-run check in
+  [`history.md`](history.md). The sendfile transport moved the five-run median to
+  about 19 GiB/s. The gap to copyparty's 22 GiB/s is the remaining header
   write plus per-frame overhead; both are bounded by loopback and memory
   bandwidth, not by file size.
 - **Upload**: Rust streams the request into a staging file and renames. Python

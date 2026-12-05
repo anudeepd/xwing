@@ -89,8 +89,8 @@ Linux/macOS page cache warm. Full method and caveats in
 | cold start, median | 56 ms | 173 ms | 135 ms | 3.1x | 2.4x |
 
 The large-file result changed after the zero-copy work: the userspace body path
-measured about 3.4 GiB/s on this host; adding a `sendfile(2)` transport moved it
-to about 19 GiB/s. It remains about 14% behind copyparty's kernel path in this
+measured about 3.4 GiB/s in the one-run build check; adding a `sendfile(2)`
+transport moved the five-run median to about 19 GiB/s. It remains about 14% behind copyparty's kernel path in this
 run. Small-file and directory-listing paths are substantially faster.
 
 ## Honest limits

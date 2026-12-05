@@ -397,7 +397,7 @@ pub async fn serve_file(
             user = %meta.identity.user,
             operation = "download",
             path = %rooted,
-            status = 200,
+            status = status.as_u16(),
             "file operation"
         );
     }

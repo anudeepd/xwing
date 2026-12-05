@@ -57,7 +57,10 @@ server {
     proxy_pass http://127.0.0.1:8989;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-User $upstream_http_x_forwarded_user;
+    # Set this only when nginx itself authenticated the user (for example
+    # $remote_user after auth_basic or an auth_request subrequest). If LDAPGate
+    # is the front proxy, nginx should target LDAPGate and must not overwrite it.
+    # proxy_set_header X-Forwarded-User $remote_user;
     proxy_request_buffering off;
     proxy_buffering off;
     proxy_read_timeout 3600s;
