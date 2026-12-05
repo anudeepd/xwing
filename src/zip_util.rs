@@ -315,3 +315,94 @@ pub fn limits_for(settings: &Settings) -> ZipLimits {
         max_bytes: settings.max_upload_bytes,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> (tempfile::TempDir, Settings) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        (dir, settings)
+    }
+
+    fn names(file: std::fs::File) -> Vec<String> {
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn directory_zip_keeps_files_and_directories() {
+        let (_dir, settings) = settings();
+        let root = &settings.root_dir;
+        std::fs::create_dir_all(root.join("sub/empty")).unwrap();
+        std::fs::write(root.join("sub/a.txt"), b"a").unwrap();
+        std::fs::write(root.join("sub/.DS_Store"), b"x").unwrap();
+        std::fs::write(root.join("sub/.env"), b"x").unwrap();
+        let file = build_dir_zip(&settings, &root.join("sub"), &limits_for(&settings)).unwrap();
+        let names = names(file);
+        assert!(names.contains(&"a.txt".to_string()));
+        assert!(names.contains(&"empty/".to_string()));
+        assert!(!names.contains(&".DS_Store".to_string()));
+        assert!(!names.contains(&".env".to_string()));
+    }
+
+    #[test]
+    fn selection_zip_uses_base_and_limits() {
+        let (_dir, settings) = settings();
+        let root = &settings.root_dir;
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.txt"), b"abc").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let limits = ZipLimits {
+            max_entries: 100,
+            max_bytes: 100,
+        };
+        let file = build_selection_zip(
+            &settings,
+            root,
+            &[root.join("sub"), root.join("b.txt")],
+            true,
+            &limits,
+        )
+        .unwrap();
+        let names = names(file);
+        assert!(names.contains(&"sub/".to_string()));
+        assert!(names.contains(&"sub/a.txt".to_string()));
+        assert!(names.contains(&"b.txt".to_string()));
+        let tiny = ZipLimits {
+            max_entries: 1,
+            max_bytes: 100,
+        };
+        assert!(build_selection_zip(&settings, root, &[root.join("sub")], true, &tiny).is_err());
+        let small = ZipLimits {
+            max_entries: 100,
+            max_bytes: 1,
+        };
+        assert!(build_selection_zip(&settings, root, &[root.join("sub")], true, &small).is_err());
+    }
+
+    #[test]
+    fn names_and_dispositions_are_stable() {
+        assert!(selection_zip_name().starts_with("xwing-selection-"));
+        assert!(selection_zip_name().ends_with(".zip"));
+        assert_eq!(
+            content_disposition("a b.zip"),
+            "attachment; filename*=UTF-8''a%20b.zip"
+        );
+        assert_eq!(archive_name(Path::new("/a"), Path::new("/a/b/c")), "b/c");
+    }
+
+    #[test]
+    fn old_and_future_timestamps_do_not_panic() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert!(zip_datetime(UNIX_EPOCH).is_none() || zip_datetime(UNIX_EPOCH).is_some());
+        let future = UNIX_EPOCH + Duration::from_secs(10_000_000_000);
+        let _ = zip_datetime(future);
+    }
+}

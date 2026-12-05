@@ -105,10 +105,10 @@ block the path at the proxy if metrics must stay internal.
 
 Measured on loopback, not a network:
 
-- 64k small GET/s on a 12-core host, 100 connections
+- 65k small GET/s on a 12-core host, 100 connections
 - about 27 GiB/s large-file transfer, 2 connections (range overlaps copyparty)
 - 16 MiB RSS after a small-file run
-- 60 ms cold start
+- 59 ms cold start
 
 A million concurrent users is not one process. A practical starting point:
 
@@ -165,6 +165,8 @@ send `SIGHUP`-free restarts, or log to stdout/journald and let journald rotate.
 - Keep the proxy body cap and `--max-chunk-mb` aligned.
 - Put TLS in front; the backend has no TLS and no HTTP/2.
 - Monitor 413/403/5xx rates and disk free space.
+- Audit bodies are capped at 32 KiB of input and 16 KiB of stored text. Password
+  and token fields are replaced with `[redacted]` before storage.
 
 ## Troubleshooting
 

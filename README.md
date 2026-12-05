@@ -81,17 +81,17 @@ Linux/macOS page cache warm. Full method and caveats in
 
 | workload | Rust | Python X-wing | copyparty | Rust vs Python | Rust vs copyparty |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 32 B GET, c=100 | 64,099 req/s | 2,271 req/s | 7,248 req/s | 28x | 8.8x |
-| 10k-entry HTML listing, c=5 | 121 req/s | 0.8 req/s | 13.5 req/s | 152x | 9.0x |
-| 512 MiB GET, c=2 | 26,982 MiB/s | 461 MiB/s | 23,501 MiB/s | 59x | about equal |
-| 256 MiB PUT, median | 1,925 MiB/s | 1,015 MiB/s | n/a | 1.9x | n/a |
-| RSS, small-file load | 17 MB | 100 MB | 59 MB | 6.0x less | 3.5x less |
-| cold start, median | 60 ms | 174 ms | 153 ms | 2.9x | 2.6x |
+| 32 B GET, c=100 | 64,547 req/s | 2,196 req/s | 7,393 req/s | 29x | 8.7x |
+| 10k-entry HTML listing, c=5 | 115 req/s | 0.6 req/s | 13.3 req/s | 192x | 8.6x |
+| 512 MiB GET, c=2 | 27,136 MiB/s | 461 MiB/s | 24,064 MiB/s | 59x | about equal |
+| 256 MiB PUT, median | 2,084 MiB/s | 1,034 MiB/s | n/a | 2.0x | n/a |
+| RSS, small-file load | 16 MB | 96 MB | 45 MB | 6.1x less | 2.9x less |
+| cold start, median | 59 ms | 171 ms | 210 ms | 2.9x | 3.5x |
 
 The large-file result changed after the zero-copy work: the userspace body path
 measured about 3.4 GiB/s in the one-run build check; adding a `sendfile(2)`
-transport moved the five-run median to about 26.9 GiB/s at two connections.
-The request-rate range overlaps copyparty's (44.6..52.7 vs 45.6..54.6 req/s),
+transport moved the five-run median to about 26.5 GiB/s at two connections.
+The request-rate range overlaps copyparty's (46.2..55.5 vs 44.0..56.3 req/s),
 so this run does not establish a large-file winner. Small-file and directory-listing paths
 are substantially faster.
 
@@ -109,10 +109,12 @@ are substantially faster.
   change.
 - HTTP/1.1 only on the backend, because the sendfile transport replaces plain
   body bytes.
-- The styled error page does not yet include Python X-wing's detailed
-  per-node filesystem permission report.
-- The generic audit middleware records method, path, user, status, and duration;
-  it does not capture bounded request bodies the way Python does.
+- Error pages include node, process, mode, access, and requirement details for
+  filesystem denials.
+- Generic audit captures bounded JSON/text bodies and redacts password/token
+  fields. It does not capture binary request bodies.
+- Some OS failure branches are not line-covered. The measured line coverage and
+  the full behavior matrix are in [`docs/testing.md`](docs/testing.md).
 
 ## Development
 
@@ -122,11 +124,12 @@ cargo clippy --all-targets
 cargo test
 ```
 
-The test suite includes 24 unit tests and 10 live HTTP tests that spawn the real
-binary and exercise browser JSON, HTML, range/conditional responses, PUT,
-editor, delete/restore, WebDAV, resumable binary and multipart uploads,
-permission hot reload, traversal rejection, admin users/metrics, trash restart,
-and sendfile-backed files over 64 KiB.
+The test suite includes 72 unit tests, 13 live HTTP tests, and 5 CLI process
+tests. It covers browser JSON/HTML, ranges and conditionals, PUT, editor,
+delete/restore, WebDAV, resumable binary and multipart uploads, permission
+reload, traversal rejection, admin users/metrics/activity/trash, audit body
+capture, trash restart, and sendfile-backed files over 64 KiB. See
+[docs/testing.md](docs/testing.md) for the full matrix and coverage gate.
 
 An optional browser smoke against a running instance:
 

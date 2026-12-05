@@ -213,12 +213,12 @@ pub fn destination_path(header: &str) -> AppResult<String> {
             "Missing or invalid Destination header",
         ));
     }
-    let path = if header.starts_with('/') {
-        header.to_string()
-    } else if header.starts_with("//") {
+    let path = if header.starts_with("//") {
         return Err(AppError::bad_request(
             "Missing or invalid Destination header",
         ));
+    } else if header.starts_with('/') {
+        header.to_string()
     } else {
         let parsed = url::Url::parse(header)
             .map_err(|_| AppError::bad_request("Missing or invalid Destination header"))?;
@@ -327,5 +327,97 @@ mod tests {
         assert!(is_ignored_component("._resource"));
         assert!(!is_ignored_component(".gitignore"));
         assert!(!is_ignored_component("normal.txt"));
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+    use crate::config::Settings;
+
+    fn settings() -> (tempfile::TempDir, Settings) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("file.txt"), b"x").unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        (dir, settings)
+    }
+
+    #[test]
+    fn resolves_root_and_nested_paths() {
+        let (_dir, settings) = settings();
+        assert_eq!(resolve(&settings, "", true).unwrap().rel, "/");
+        assert_eq!(resolve(&settings, "/sub/", true).unwrap().rel, "/sub");
+        assert_eq!(
+            resolve(&settings, "file.txt", true).unwrap().rel,
+            "/file.txt"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_final_symlink_for_delete_but_follows_it_for_read() {
+        let (_dir, settings) = settings();
+        std::os::unix::fs::symlink("file.txt", settings.root_dir.join("link")).unwrap();
+        let followed = resolve(&settings, "link", true).unwrap();
+        assert_eq!(followed.path, settings.root_dir.join("file.txt"));
+        let kept = resolve(&settings, "link", false).unwrap();
+        assert_eq!(kept.path, settings.root_dir.join("link"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_an_escaping_symlink() {
+        let (_dir, settings) = settings();
+        std::os::unix::fs::symlink("/etc/passwd", settings.root_dir.join("escape")).unwrap();
+        assert!(resolve(&settings, "escape", true).is_err());
+        assert!(resolve(&settings, "escape", false).is_ok());
+    }
+
+    #[test]
+    fn url_and_destination_helpers() {
+        let root = Path::new("/srv/x");
+        assert_eq!(url_path(root, root, true), "/");
+        assert_eq!(url_path(root, &root.join("a b"), true), "/a%20b/");
+        assert_eq!(destination_path("/a%20b").unwrap(), "/a b");
+        assert_eq!(destination_path("http://host/a%20b?x=1").unwrap(), "/a b");
+        assert!(destination_path("//host/a").is_err());
+        assert!(destination_path("").is_err());
+        assert!(destination_path("not a url").is_err());
+    }
+
+    #[test]
+    fn ignored_and_sensitive_components_are_component_wise() {
+        let root = Path::new("/srv/x");
+        assert!(is_ignored_path(root, &root.join("a/.DS_Store")));
+        assert!(!is_ignored_path(root, &root.join("a/DS_Store.txt")));
+        assert!(is_sensitive_path(root, &root.join("a/.env")));
+        assert!(is_sensitive_path(root, &root.join("a/.env.local")));
+        assert!(!is_sensitive_path(root, &root.join("a/env")));
+        assert!(is_staging_name(".a.upload-part-x"));
+        assert!(is_stale_staging_name(
+            ".a.upload-part-0123456789abcdef0123456789abcdef"
+        ));
+        assert!(!is_stale_staging_name(".a.upload-part-nope"));
+    }
+
+    #[test]
+    fn top_level_dedupe_removes_children_and_duplicates() {
+        let root = Path::new("/srv/x");
+        let parent = ResolvedPath {
+            path: root.join("a"),
+            rel: "/a".to_string(),
+        };
+        let child = ResolvedPath {
+            path: root.join("a/b"),
+            rel: "/a/b".to_string(),
+        };
+        let duplicate = parent.clone();
+        let result = dedupe_top_level(vec![child, duplicate, parent]);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].rel, "/a");
     }
 }

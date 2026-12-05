@@ -812,3 +812,142 @@ mod tests {
         assert!(!ranges.overlaps(4, 6));
     }
 }
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    fn settings() -> (tempfile::TempDir, Settings) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let mut settings = Settings::new(root);
+        settings.validate().unwrap();
+        (dir, settings)
+    }
+
+    fn target(settings: &Settings, id: &str) -> UploadTarget {
+        UploadTarget {
+            session_id: id.to_string(),
+            directory: settings.root_dir.join("sub"),
+            filename: "file.txt".to_string(),
+            size: 5,
+            upload_key: "key-12345678".to_string(),
+            fingerprint: Value::Null,
+        }
+    }
+
+    #[test]
+    fn session_id_and_keys_are_validated() {
+        assert!(valid_session_id(&"a".repeat(32)));
+        assert!(!valid_session_id("short"));
+        assert!(!valid_session_id(&"g".repeat(32)));
+        assert!(valid_upload_key("key-12345678"));
+        assert!(!valid_upload_key("short"));
+        assert!(!valid_upload_key("bad key 12345"));
+        let first = session_id_for("alice", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        let second = session_id_for("alice", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        let other = session_id_for("bob", "key-12345678", "a.txt", 3, "/", &Value::Null);
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(first.len(), 32);
+    }
+
+    #[tokio::test]
+    async fn register_persist_reload_and_sweep() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &"a".repeat(32)), "alice")
+            .await
+            .unwrap();
+        assert_eq!(session.state_name(), "open");
+        assert_eq!(store.user_open_count("alice"), 1);
+        assert!(store.payload(&session, None)["upload_id"].is_string());
+        let file = staging_file(&session).unwrap();
+        write_all_at(&file, b"hello", 0).unwrap();
+        session.state.lock().ranges.add(0, 5);
+        session.touch();
+        store.persist(&session).unwrap();
+        drop(store);
+
+        let reloaded = UploadStore::new(&settings);
+        let loaded = reloaded.get(&session.id).unwrap();
+        assert_eq!(loaded.state.lock().ranges.received(), 5);
+        loaded.state.lock().updated_at = 0.0;
+        assert_eq!(reloaded.sweep().await, 1);
+        assert!(reloaded.get(&session.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn publish_moves_and_preserves_mode() {
+        let (_dir, settings) = settings();
+        let store = UploadStore::new(&settings);
+        let session = store
+            .register(target(&settings, &"b".repeat(32)), "alice")
+            .await
+            .unwrap();
+        let file = staging_file(&session).unwrap();
+        write_all_at(&file, b"hello", 0).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        publish(&session, 0o640).unwrap();
+        let destination = session.directory.join("file.txt");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"hello");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&destination)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640
+            );
+        }
+    }
+
+    #[test]
+    fn corrupt_manifest_is_discarded_on_load() {
+        let (_dir, settings) = settings();
+        std::fs::write(
+            settings
+                .upload_state_dir()
+                .join(format!("{}.json", "c".repeat(32))),
+            b"{broken",
+        )
+        .unwrap();
+        let store = UploadStore::new(&settings);
+        assert!(store.get(&"c".repeat(32)).is_none());
+        assert!(
+            !settings
+                .upload_state_dir()
+                .join(format!("{}.json", "c".repeat(32)))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn range_edges_cover_empty_and_gaps() {
+        let mut ranges = RangeSet::default();
+        assert!(ranges.covers(0));
+        assert!(ranges.missing(0).is_empty());
+        ranges.add(0, 0);
+        assert_eq!(ranges.received(), 0);
+        ranges.add(5, 10);
+        assert_eq!(ranges.missing(12), vec![(0, 5), (10, 12)]);
+        assert!(ranges.overlaps(9, 11));
+        assert!(!ranges.overlaps(10, 11));
+    }
+
+    #[test]
+    fn atomic_json_creates_a_readable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.json");
+        atomic_json(&path, &json!({"ok": true})).unwrap();
+        let value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(value["ok"], true);
+    }
+}

@@ -40,6 +40,18 @@ impl AppError {
         self
     }
 
+    pub fn with_fs_hint(mut self, hint: impl FnOnce() -> Value) -> Self {
+        if self.technical.is_none()
+            && matches!(
+                self.status,
+                StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::INSUFFICIENT_STORAGE
+            )
+        {
+            self.technical = Some(hint());
+        }
+        self
+    }
+
     pub fn bad_request(message: &str) -> Self {
         Self::message(StatusCode::BAD_REQUEST, message)
     }
@@ -210,5 +222,136 @@ pub fn error_copy(status: StatusCode) -> (&'static str, &'static str) {
             "That request could not be handled",
             "The request was not valid. Go back and try again.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::response::IntoResponse;
+
+    #[test]
+    fn copy_covers_common_statuses() {
+        for status in [400, 403, 404, 405, 409, 413, 422, 500, 507, 418] {
+            let (title, message) = error_copy(StatusCode::from_u16(status).unwrap());
+            assert!(!title.is_empty());
+            assert!(!message.is_empty());
+        }
+    }
+
+    #[test]
+    fn filesystem_errno_mapping_is_explicit() {
+        let cases = [
+            (libc::EACCES, StatusCode::FORBIDDEN, "Permission denied"),
+            (
+                libc::ENOENT,
+                StatusCode::NOT_FOUND,
+                "File or folder no longer exists",
+            ),
+            (
+                libc::ENOTDIR,
+                StatusCode::CONFLICT,
+                "A parent of that path is not a folder",
+            ),
+            (
+                libc::EISDIR,
+                StatusCode::CONFLICT,
+                "A folder already exists at that path",
+            ),
+            (
+                libc::EEXIST,
+                StatusCode::CONFLICT,
+                "A file or folder with that name already exists",
+            ),
+            (
+                libc::ENOTEMPTY,
+                StatusCode::CONFLICT,
+                "That folder is not empty",
+            ),
+            (
+                libc::EROFS,
+                StatusCode::FORBIDDEN,
+                "The storage is read-only",
+            ),
+            (
+                libc::ENOSPC,
+                StatusCode::INSUFFICIENT_STORAGE,
+                "Not enough space on the server",
+            ),
+            (
+                libc::EDQUOT,
+                StatusCode::INSUFFICIENT_STORAGE,
+                "Not enough space on the server",
+            ),
+            (libc::EFBIG, StatusCode::PAYLOAD_TOO_LARGE, "File too large"),
+            (
+                libc::ENAMETOOLONG,
+                StatusCode::BAD_REQUEST,
+                "That name is too long",
+            ),
+            (
+                libc::ELOOP,
+                StatusCode::BAD_REQUEST,
+                "That path contains a symlink loop",
+            ),
+            (
+                libc::EBUSY,
+                StatusCode::CONFLICT,
+                "That file or folder is in use",
+            ),
+        ];
+        for (code, expected_status, expected_message) in cases {
+            let error = std::io::Error::from_raw_os_error(code);
+            let (status, message) = filesystem_failure(&error, "fallback");
+            assert_eq!(status, expected_status, "errno {code}");
+            assert_eq!(message, expected_message, "errno {code}");
+        }
+        let unknown = std::io::Error::other("mystery");
+        let (status, message) = filesystem_failure(&unknown, "Write failed");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(message, "Write failed");
+    }
+
+    #[test]
+    fn detail_text_handles_every_shape() {
+        assert_eq!(AppError::bad_request("plain").detail_text(), "plain");
+        assert_eq!(
+            AppError::coded(StatusCode::CONFLICT, "CODE", "message").detail_text(),
+            "message"
+        );
+        assert_eq!(
+            AppError::new(StatusCode::BAD_REQUEST, json!([1, 2])).detail_text(),
+            "The request could not be handled"
+        );
+    }
+
+    #[test]
+    fn fs_hint_only_attaches_to_filesystem_statuses() {
+        let hint = || json!({"operation": "test"});
+        let forbidden = AppError::forbidden("no").with_fs_hint(hint);
+        assert!(forbidden.technical.is_some());
+        let missing = AppError::not_found("no").with_fs_hint(hint);
+        assert!(missing.technical.is_some());
+        let bad = AppError::bad_request("no").with_fs_hint(hint);
+        assert!(bad.technical.is_none());
+    }
+
+    #[test]
+    fn json_error_response_carries_technical_details() {
+        let error =
+            AppError::forbidden("no").with_technical(json!({"operation": "Read file or folder"}));
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+    }
+
+    #[test]
+    fn conversion_helpers_do_not_panic() {
+        let _ = AppError::from(std::io::Error::from_raw_os_error(libc::ENOENT));
+        let _ = AppError::from(serde_json::from_str::<serde_json::Value>("{").unwrap_err());
+        let _ = AppError::from(serde_yaml::from_str::<serde_yaml::Value>(":").unwrap_err());
     }
 }

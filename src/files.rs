@@ -274,3 +274,82 @@ mod tests {
         assert!(!is_editable(&path));
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn editor_eligibility_covers_names_and_binary_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join(".env");
+        std::fs::write(&env, b"plain text").unwrap();
+        assert!(!is_editable(&env));
+        let binary = dir.path().join("image.png");
+        std::fs::write(&binary, b"\x89PNG").unwrap();
+        assert!(!is_editable(&binary));
+        let extensionless = dir.path().join("Dockerfile");
+        std::fs::write(&extensionless, b"FROM scratch\n").unwrap();
+        assert!(is_editable(&extensionless));
+        let binary_text = dir.path().join("data.txt");
+        std::fs::write(&binary_text, b"a\0b").unwrap();
+        assert!(!is_editable(&binary_text));
+        assert!(!is_editable(&dir.path().join("missing.txt")));
+    }
+
+    #[test]
+    fn listing_sorts_directories_first_and_skips_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("z-dir")).unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.path().join(".DS_Store"), b"x").unwrap();
+        std::fs::write(
+            dir.path()
+                .join(".hidden-staging.upload-part-0123456789abcdef0123456789abcdef"),
+            b"x",
+        )
+        .unwrap();
+        let entries = list_dir(dir.path(), DEFAULT_STALE_STAGING).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[1].name, "a.txt");
+    }
+
+    #[test]
+    fn listing_reaps_an_old_staging_file() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir
+            .path()
+            .join(".x.upload-part-0123456789abcdef0123456789abcdef");
+        std::fs::write(&staging, b"x").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(100_000);
+        std::fs::set_times(&staging, std::fs::FileTimes::new().set_modified(old)).unwrap();
+        let _ = list_dir(dir.path(), Duration::from_secs(60)).unwrap();
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn iso_time_formats_utc() {
+        let value = iso_mtime(Some(std::time::UNIX_EPOCH)).unwrap();
+        assert_eq!(value, "1970-01-01T00:00:00+00:00");
+        assert_eq!(iso_mtime(None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_directory_reports_permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::write(inner.join("a"), b"x").unwrap();
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let result = list_dir(&inner, DEFAULT_STALE_STAGING);
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+    }
+}

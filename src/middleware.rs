@@ -60,7 +60,16 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-    let meta = RequestMeta::new(identity.clone(), peer, nonce, request_id.clone());
+    let mut meta = RequestMeta::new(identity.clone(), peer, nonce, request_id.clone());
+    if state.audit.enabled() && !skip_generic_audit(&path) {
+        let (parts, body) = request.into_parts();
+        let (details, body) = match capture_audit_details(&parts.headers, body).await {
+            Ok(result) => result,
+            Err(error) => return error.into_response(),
+        };
+        meta.audit_details = details;
+        request = Request::from_parts(parts, body);
+    }
     request.extensions_mut().insert(meta.clone());
 
     state
@@ -104,7 +113,7 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
                 username: identity.user.clone(),
                 method: method.to_string(),
                 path: path.clone(),
-                details: None,
+                details: meta.audit_details.clone(),
                 status_code: response.status().as_u16(),
                 duration_ms,
             })
@@ -182,6 +191,73 @@ fn is_hashed_asset(path: &str) -> bool {
     };
     let suffix = &stem[dash + 1..];
     suffix.len() == 8 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+async fn capture_audit_details(
+    headers: &axum::http::HeaderMap,
+    body: axum::body::Body,
+) -> Result<(Option<String>, axum::body::Body), AppError> {
+    let Some(content_length) = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+    else {
+        return Ok((None, body));
+    };
+    if content_length == 0 || content_length > 32_000 {
+        return Ok((None, body));
+    }
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let json = content_type.contains("application/json");
+    if !json && !content_type.starts_with("text/") {
+        return Ok((None, body));
+    }
+    let bytes = axum::body::to_bytes(body, 32_768)
+        .await
+        .map_err(|_| AppError::bad_request("Invalid request body"))?;
+    let details = if json {
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(mut value) => {
+                redact_audit_secrets(&mut value);
+                serde_json::to_string(&value)
+                    .ok()
+                    .map(|text| truncate(&text, 16_000))
+            }
+            Err(_) => None,
+        }
+    } else {
+        Some(truncate(&String::from_utf8_lossy(&bytes), 16_000))
+    };
+    Ok((details, axum::body::Body::from(bytes)))
+}
+
+fn redact_audit_secrets(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                let lowered = key.to_ascii_lowercase();
+                if lowered.contains("password") || lowered.contains("token") {
+                    *value = serde_json::Value::String("[redacted]".to_string());
+                } else {
+                    redact_audit_secrets(value);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_audit_secrets(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
 }
 
 fn skip_generic_audit(path: &str) -> bool {

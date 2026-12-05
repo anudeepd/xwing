@@ -22,3 +22,15 @@ jobs:
       - run: cargo clippy --all-targets
       - run: cargo test --release
       - run: cargo build --release --locked
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/coverage.sh --summary-only

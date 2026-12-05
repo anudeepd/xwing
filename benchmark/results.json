@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-05T14:49:29Z",
+  "generated_at": "2026-12-05T15:51:52Z",
   "host": {
     "cpu": "Mac18,5",
     "cores": 12,
     "load": [
-      1.291015625,
-      2.64306640625,
-      3.26708984375
+      2.52001953125,
+      3.2939453125,
+      2.7841796875
     ]
   },
   "data": "/tmp/xwing-bench-data",
@@ -16,91 +16,91 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 64099.1,
-        "min_rps": 62461.8,
-        "max_rps": 67320.1,
+        "median_rps": 64547.1,
+        "min_rps": 63260.0,
+        "max_rps": 65090.3,
         "errors": 0,
         "statuses": [
           {
-            "200": 336753
+            "200": 316346
           },
           {
-            "200": 320584
+            "200": 325440
           },
           {
-            "200": 318050
+            "200": 323720
           },
           {
-            "200": 312408
+            "200": 320333
           },
           {
-            "200": 321117
+            "200": 322763
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 16.671875,
-          "rss_sampled_max_mb": 16.671875,
-          "startup_ms": 60.201833000000704
+          "rss_after_runs_mb": 15.75,
+          "rss_sampled_max_mb": 15.75,
+          "startup_ms": 55.8817920000001
         }
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 2271.2,
-        "min_rps": 2265.6,
-        "max_rps": 2277.0,
+        "median_rps": 2195.9,
+        "min_rps": 2093.6,
+        "max_rps": 2284.4,
         "errors": 0,
         "statuses": [
           {
-            "200": 11296
+            "200": 10375
           },
           {
-            "200": 11288
+            "200": 10849
           },
           {
-            "200": 11235
+            "200": 11331
           },
           {
-            "200": 11261
+            "200": 11311
           },
           {
-            "200": 11267
+            "200": 10891
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 99.921875,
-          "rss_sampled_max_mb": 99.921875,
-          "startup_ms": 179.45499999999993
+          "rss_after_runs_mb": 95.640625,
+          "rss_sampled_max_mb": 95.640625,
+          "startup_ms": 171.55087499999945
         }
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 7247.8,
-        "min_rps": 7242.3,
-        "max_rps": 7258.3,
+        "median_rps": 7392.9,
+        "min_rps": 7229.1,
+        "max_rps": 7444.7,
         "errors": 0,
         "statuses": [
           {
-            "200": 36160
+            "200": 36065
           },
           {
-            "200": 36220
+            "200": 36887
           },
           {
-            "200": 36159
+            "200": 36903
           },
           {
-            "200": 36136
+            "200": 37156
           },
           {
-            "200": 36183
+            "200": 36627
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 59.1875,
-          "rss_sampled_max_mb": 59.3125,
-          "startup_ms": 148.8437920000001
+          "rss_after_runs_mb": 44.890625,
+          "rss_sampled_max_mb": 45.015625,
+          "startup_ms": 157.722583
         }
       }
     },
@@ -108,9 +108,9 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 121.3,
+        "median_rps": 114.9,
         "min_rps": 110.1,
-        "max_rps": 123.3,
+        "max_rps": 125.8,
         "errors": 0,
         "statuses": [
           {
@@ -130,17 +130,17 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 61.5625,
-          "rss_sampled_max_mb": 61.5625,
-          "startup_ms": 58.47812500000771
+          "rss_after_runs_mb": 49.296875,
+          "rss_sampled_max_mb": 55.65625,
+          "startup_ms": 59.039124999998194
         }
       },
       "python": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 0.8,
+        "median_rps": 0.6,
         "min_rps": 0.5,
-        "max_rps": 0.9,
+        "max_rps": 0.6,
         "errors": 0,
         "statuses": [
           {
@@ -160,17 +160,17 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 146.3125,
-          "rss_sampled_max_mb": 151.171875,
-          "startup_ms": 171.40262499999892
+          "rss_after_runs_mb": 142.125,
+          "rss_sampled_max_mb": 143.109375,
+          "startup_ms": 225.09833300000537
         }
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 13.5,
-        "min_rps": 13.2,
-        "max_rps": 15.8,
+        "median_rps": 13.3,
+        "min_rps": 13.0,
+        "max_rps": 14.6,
         "errors": 0,
         "statuses": [
           {
@@ -190,9 +190,9 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 140.0625,
-          "rss_sampled_max_mb": 140.203125,
-          "startup_ms": 157.9059170000079
+          "rss_after_runs_mb": 108.09375,
+          "rss_sampled_max_mb": 122.421875,
+          "startup_ms": 204.08125000000155
         }
       }
     },
@@ -200,9 +200,9 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 124.4,
-        "min_rps": 109.0,
-        "max_rps": 127.3,
+        "median_rps": 118.5,
+        "min_rps": 97.6,
+        "max_rps": 121.4,
         "errors": 0,
         "statuses": [
           {
@@ -222,9 +222,9 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 54.859375,
-          "rss_sampled_max_mb": 54.859375,
-          "startup_ms": 53.41304200001673
+          "rss_after_runs_mb": 45.796875,
+          "rss_sampled_max_mb": 47.75,
+          "startup_ms": 53.816708999988805
         }
       },
       "python": {
@@ -252,9 +252,9 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 139.75,
-          "rss_sampled_max_mb": 141.609375,
-          "startup_ms": 281.902792000011
+          "rss_after_runs_mb": 141.203125,
+          "rss_sampled_max_mb": 142.546875,
+          "startup_ms": 271.5919999999983
         }
       }
     },
@@ -262,9 +262,9 @@
       "rust": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 52.7,
-        "min_rps": 44.6,
-        "max_rps": 52.7,
+        "median_rps": 53.0,
+        "min_rps": 46.2,
+        "max_rps": 55.5,
         "errors": 0,
         "statuses": [
           {
@@ -284,11 +284,11 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 14.4375,
-          "rss_sampled_max_mb": 14.4375,
-          "startup_ms": 66.41499999994949
+          "rss_after_runs_mb": 14.453125,
+          "rss_sampled_max_mb": 14.453125,
+          "startup_ms": 60.08491699998331
         },
-        "median_mib_s": 26982.4
+        "median_mib_s": 27136.0
       },
       "python": {
         "runs": 5,
@@ -315,18 +315,18 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 83.40625,
-          "rss_sampled_max_mb": 83.328125,
-          "startup_ms": 176.82983299999933
+          "rss_after_runs_mb": 83.890625,
+          "rss_sampled_max_mb": 83.890625,
+          "startup_ms": 223.2884590000026
         },
         "median_mib_s": 460.8
       },
       "copyparty": {
         "runs": 5,
         "ok_runs": 5,
-        "median_rps": 45.9,
-        "min_rps": 45.6,
-        "max_rps": 54.6,
+        "median_rps": 47.0,
+        "min_rps": 44.0,
+        "max_rps": 56.3,
         "errors": 0,
         "statuses": [
           {
@@ -346,29 +346,29 @@
           }
         ],
         "memory": {
-          "rss_after_runs_mb": 57.265625,
-          "rss_sampled_max_mb": 57.375,
-          "startup_ms": 160.03562500003454
+          "rss_after_runs_mb": 57.28125,
+          "rss_sampled_max_mb": 57.390625,
+          "startup_ms": 184.4312919999993
         },
-        "median_mib_s": 23500.8
+        "median_mib_s": 24064.0
       }
     }
   },
   "startup": {
     "rust": {
-      "median_ms": 59.5,
-      "min_ms": 56.7,
-      "max_ms": 506.8
+      "median_ms": 59.2,
+      "min_ms": 55.9,
+      "max_ms": 541.2
     },
     "python": {
-      "median_ms": 173.8,
-      "min_ms": 173.1,
-      "max_ms": 333.8
+      "median_ms": 170.9,
+      "min_ms": 162.3,
+      "max_ms": 334.3
     },
     "copyparty": {
-      "median_ms": 152.5,
-      "min_ms": 132.7,
-      "max_ms": 207.7
+      "median_ms": 210.1,
+      "min_ms": 165.4,
+      "max_ms": 266.9
     }
   }
 }

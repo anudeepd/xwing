@@ -43,14 +43,14 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | Internal file hiding | Yes | Trash, uploads, tmp, configs, audit DB and WAL siblings |
 | Path traversal / symlink escape | Yes | Canonical parent check; symlink semantics tested |
 | Directory traversal race (openat2) | No | Local-attacker race remains, as documented |
-| Styled error page | Yes | Same template; technical node details are not populated |
-| Generic audit request bodies | Partial | Method/path/user/status/duration only; no body capture |
+| Styled error page | Yes | Same template, with node, process, mode, and access details |
+| Generic audit request bodies | Yes | Bounded JSON/text capture, 16 KiB cap, password/token redaction |
 | LDAPGate in-process middleware | External | Run LDAPGate standalone in front; trust its address. `--ldap-config` without a trusted proxy fails closed |
 | LDAPGate user/session sync | No | Manage `allowed_users` in LDAPGate directly |
 | TLS | External | Terminate at the proxy |
 | HTTP/2 | External | Backend is HTTP/1.1; proxy can speak h2 to clients |
 | `--reload` | Partial | Accepted but a no-op; `users.yaml` still hot-reloads |
-| Python test suite | Partial | 10 live HTTP tests plus 24 unit tests cover the core; the 328 Python tests are not ported 1:1 |
+| Python test suite | Partial | 13 live HTTP, 5 CLI, and 72 unit tests cover the core; the 328 Python tests are not ported 1:1 |
 | Multi-process writes | No | One writer per storage root for uploads/trash |
 
 ## What "same" means for the frontend
@@ -59,8 +59,8 @@ The Rust server serves the exact current `assets/static` build and renders
 `index.html`, `editor.html`, `admin.html`, and `error.html` from the same source
 templates with the same bootstrap keys. Playwright checks loaded the listing,
 subfolder, editor, and admin overview; with `SMOKE_UPLOAD=1`, the committed
-smoke script uploads through the browser file input. No console or page errors
-were seen.
+smoke script uploads through the browser file input and compares the downloaded
+bytes. No console or page errors were seen.
 
 ## What would make parity stronger
 

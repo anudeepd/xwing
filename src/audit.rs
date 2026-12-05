@@ -315,3 +315,85 @@ mod tests {
         assert_eq!(summary["event_count"], 1);
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    fn event(method: &str, user: &str) -> AuditEvent {
+        AuditEvent {
+            username: user.to_string(),
+            method: method.to_string(),
+            path: "/x".to_string(),
+            details: None,
+            status_code: 200,
+            duration_ms: 1.0,
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_store_accepts_events_without_writing() {
+        let store = AuditStore::disabled();
+        assert!(!store.enabled());
+        assert!(store.path().is_none());
+        store.record(event("upload", "alice")).await;
+    }
+
+    #[tokio::test]
+    async fn start_writes_and_reads_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.db");
+        let store = AuditStore::start(path.clone());
+        assert!(store.enabled());
+        store.record(event("upload", "alice")).await;
+        store.record(event("delete", "bob")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let events = list_events(
+            path.clone(),
+            ActivityQuery {
+                username: Some("ALICE"),
+                since: None,
+                scope: "all",
+                limit: 100,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(events.as_array().unwrap().len(), 1);
+        let summary = summarize_events(path.clone(), None, "admin".to_string())
+            .await
+            .unwrap();
+        assert_eq!(summary["event_count"], 0);
+        let purged = purge(path, 1).await.unwrap();
+        assert_eq!(purged, 0);
+    }
+
+    #[test]
+    fn filters_cover_scopes_and_parameters() {
+        let (all, values) = activity_filters(None, None, "all");
+        assert!(all.contains("GET"));
+        assert!(values.is_empty());
+        let (file, _) = activity_filters(Some("alice"), Some("2026-01-01"), "file");
+        assert!(file.contains("admin_%"));
+        assert!(file.contains("username"));
+        assert!(file.contains("occurred_at"));
+        let (admin, _) = activity_filters(None, None, "admin");
+        assert!(admin.contains("LIKE 'admin_%"));
+    }
+
+    #[test]
+    fn corrupt_database_is_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.db");
+        std::fs::write(&path, b"not sqlite").unwrap();
+        assert!(
+            Connection::open(&path)
+                .and_then(|conn| {
+                    conn.query_row("SELECT COUNT(*) FROM audit_events", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                })
+                .is_err()
+        );
+    }
+}

@@ -635,3 +635,101 @@ mod tests {
         assert_eq!(manager.perms_for("bob"), DENY);
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    fn users_file(body: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("users.yaml");
+        std::fs::write(&path, body).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn users_yaml_rejects_every_bad_shape() {
+        for body in [
+            "users: [",
+            "not-users: {}",
+            "users:\n  alice: rwx\n",
+            "users:\n  alice: 3\n",
+            "users:\n  alice:\n    admin: true\n",
+            "users:\n  alice:\n    read: yes\n",
+        ] {
+            let (_dir, path) = users_file(body);
+            assert!(PermissionManager::new(Some(&path)).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn proxy_parser_accepts_ips_cidrs_and_rejects_garbage() {
+        let parsed = parse_proxies(&[
+            "127.0.0.1".to_string(),
+            "10.0.0.0/8".to_string(),
+            "::1".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.len(), 3);
+        assert!(parse_proxies(&["not-an-ip".to_string()]).is_err());
+        assert!(parse_proxies(&["  ".to_string()]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn settings_validate_and_hide_internal_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let mut settings = Settings::new(root.clone());
+        settings.validate().unwrap();
+        assert!(settings.upload_state_dir().is_dir());
+        assert!(settings.is_internal_path(&settings.upload_state_dir()));
+        assert!(settings.is_internal_path(&settings.trash_dir()));
+        assert!(settings.is_internal_path(&settings.tmp_dir));
+        assert!(!settings.is_internal_path(&root.join("ordinary.txt")));
+        std::fs::write(root.join("ordinary.txt"), b"x").unwrap();
+        assert!(!settings.is_internal_path(&root.join("ordinary.txt")));
+    }
+
+    #[test]
+    fn settings_reject_a_file_as_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let mut settings = Settings::new(file.clone());
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn ldap_idle_timeout_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let ldap = dir.path().join("ldap.yaml");
+        std::fs::write(&ldap, "proxy:\n  idle_timeout: 900\n").unwrap();
+        let mut settings = Settings::new(root);
+        settings.ldap_config = Some(ldap.clone());
+        settings.trusted_auth_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+        settings.validate().unwrap();
+        assert_eq!(settings.auth_idle_timeout, 900);
+        assert_eq!(read_ldap_idle_timeout(&ldap), 900);
+        assert_eq!(read_ldap_idle_timeout(&dir.path().join("missing.yaml")), 0);
+    }
+
+    #[test]
+    fn permission_manager_keeps_the_last_good_table_after_a_bad_edit() {
+        let (_dir, path) = users_file("users:\n  alice: rw\n");
+        let manager = PermissionManager::new(Some(&path)).unwrap();
+        assert!(manager.perms_for("alice").write);
+        std::fs::write(&path, "users:\n  alice: rwx\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(manager.perms_for("alice").write);
+        std::fs::write(&path, "users:\n  alice: r\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!manager.perms_for("alice").write);
+        let replacement = path.with_file_name("replacement.yaml");
+        std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
+        manager.replace(&replacement).unwrap();
+        assert!(manager.perms_for("bob").delete);
+    }
+}

@@ -35,7 +35,7 @@ include_dir = "0.7"
 ipnet = "2"
 libc = "0.2"
 mime_guess = "2"
-nix = { version = "0.29", features = ["zerocopy"] }
+nix = { version = "0.29", features = ["zerocopy", "user"] }
 multer = "3"
 minijinja = { version = "2", features = ["json", "loader"] }
 percent-encoding = "2"

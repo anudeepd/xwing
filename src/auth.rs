@@ -142,6 +142,7 @@ pub struct RequestMeta {
     pub csp_nonce: Option<String>,
     pub started: std::time::Instant,
     pub request_id: String,
+    pub audit_details: Option<String>,
 }
 
 impl RequestMeta {
@@ -157,6 +158,7 @@ impl RequestMeta {
             csp_nonce,
             started: std::time::Instant::now(),
             request_id,
+            audit_details: None,
         }
     }
 }

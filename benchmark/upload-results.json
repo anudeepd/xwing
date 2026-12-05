@@ -1,12 +1,12 @@
 {
   "rust": {
-    "median_mib_s": 1925.3,
-    "min_mib_s": 1679.2,
-    "max_mib_s": 1984.3
+    "median_mib_s": 2084.0,
+    "min_mib_s": 2002.7,
+    "max_mib_s": 2091.8
   },
   "python": {
-    "median_mib_s": 1015.1,
-    "min_mib_s": 963.1,
-    "max_mib_s": 1035.9
+    "median_mib_s": 1034.3,
+    "min_mib_s": 1002.5,
+    "max_mib_s": 1035.4
   }
 }

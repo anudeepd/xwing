@@ -778,3 +778,123 @@ mod tests {
         assert_eq!(restored, vec!["/a (restored).txt".to_string()]);
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    fn root() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        (dir, root)
+    }
+
+    #[tokio::test]
+    async fn missing_path_and_wrong_owner_are_errors() {
+        let (_dir, root) = root();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        let missing = ResolvedPath {
+            path: root.join("missing"),
+            rel: "/missing".to_string(),
+        };
+        assert!(
+            store
+                .soft_delete(vec![missing], "alice", None)
+                .await
+                .is_err()
+        );
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let result = store
+            .soft_delete(
+                vec![ResolvedPath {
+                    path: root.join("a.txt"),
+                    rel: "/a.txt".to_string(),
+                }],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(
+            store
+                .restore(&result.transaction_id, Some("bob"))
+                .await
+                .is_err()
+        );
+        let restored = store
+            .restore(&result.transaction_id, Some("alice"))
+            .await
+            .unwrap();
+        assert_eq!(restored, vec!["/a.txt"]);
+    }
+
+    #[tokio::test]
+    async fn purge_and_empty_remove_items() {
+        let (_dir, root) = root();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        for name in ["a", "b"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+            store
+                .soft_delete(
+                    vec![ResolvedPath {
+                        path: root.join(name),
+                        rel: format!("/{name}"),
+                    }],
+                    "alice",
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let payload = store.payload();
+        let first = payload["transactions"][0]["transaction_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(store.purge_transaction(&first).await.unwrap(), 1);
+        let (deleted, transactions) = store.empty().await.unwrap();
+        assert_eq!(deleted, 1);
+        assert_eq!(transactions, 1);
+        assert_eq!(store.payload()["count"], 0);
+    }
+
+    #[test]
+    fn payload_counts_directory_bytes_and_skips_symlinks() {
+        let (_dir, root) = root();
+        let dir = root.join("folder");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("a"), b"12345").unwrap();
+        assert_eq!(path_size(&dir), 5);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dir, root.join("link")).unwrap();
+            assert_eq!(path_size(&root.join("link")), 0);
+        }
+    }
+
+    #[test]
+    fn loader_accepts_python_style_committed_index() {
+        let (_dir, root) = root();
+        let trash = root.join(".xwing-trash");
+        std::fs::create_dir(&trash).unwrap();
+        std::fs::write(trash.join("item"), b"x").unwrap();
+        std::fs::write(
+            trash.join(INDEX_NAME),
+            r#"[{"transaction_id":"abc","user":"alice","created":1,"items":[{"original":"/item","trash_name":"item","kind":"file"}]}]"#,
+        )
+        .unwrap();
+        let store = TrashStore::new(root.clone(), trash);
+        assert_eq!(store.transaction_count(), 1);
+        assert_eq!(store.payload()["count"], 1);
+    }
+
+    #[test]
+    fn corrupt_index_is_ignored() {
+        let (_dir, root) = root();
+        let trash = root.join(".xwing-trash");
+        std::fs::create_dir(&trash).unwrap();
+        std::fs::write(trash.join(INDEX_NAME), "{bad").unwrap();
+        let store = TrashStore::new(root, trash);
+        assert_eq!(store.transaction_count(), 0);
+    }
+}

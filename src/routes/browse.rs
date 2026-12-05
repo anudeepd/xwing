@@ -298,13 +298,16 @@ pub async fn serve_file(
     if is_ignored_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::not_found("Not found"));
     }
-    let file = tokio::fs::File::open(&resolved.path)
-        .await
-        .map_err(|err| AppError::from_io(&err, "Could not open that file"))?;
-    let metadata = file
-        .metadata()
-        .await
-        .map_err(|err| AppError::from_io(&err, "Could not open that file"))?;
+    let file = tokio::fs::File::open(&resolved.path).await.map_err(|err| {
+        AppError::from_io(&err, "Could not open that file").with_fs_hint(|| {
+            crate::permissions::read_context(&state.settings.root_dir, &resolved.path)
+        })
+    })?;
+    let metadata = file.metadata().await.map_err(|err| {
+        AppError::from_io(&err, "Could not open that file").with_fs_hint(|| {
+            crate::permissions::read_context(&state.settings.root_dir, &resolved.path)
+        })
+    })?;
     if !metadata.is_file() {
         return Err(AppError::not_found("Not found"));
     }
@@ -460,9 +463,12 @@ pub async fn serve_editor(
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
     let path = resolved.path.clone();
+    let root = state.settings.root_dir.clone();
     let (content, truncated, total_size, preview_bytes) = tokio::task::spawn_blocking(move || {
-        let metadata = std::fs::metadata(&path)
-            .map_err(|err| AppError::from_io(&err, "Could not open that file"))?;
+        let metadata = std::fs::metadata(&path).map_err(|err| {
+            AppError::from_io(&err, "Could not open that file")
+                .with_fs_hint(|| crate::permissions::read_context(&root, &path))
+        })?;
         let total = metadata.len();
         if total <= EDITOR_FULL_EDIT_MAX {
             let bytes = std::fs::read(&path)

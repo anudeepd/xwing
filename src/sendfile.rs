@@ -17,7 +17,7 @@ use http_body::{Body, Frame, SizeHint};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 const HEAD_END: &[u8; 4] = b"\r\n\r\n";
-const PLACEHOLDER_BYTES: usize = 4 * 1024 * 1024;
+const PLACEHOLDER_BYTES: usize = 32 * 1024 * 1024;
 
 static PLACEHOLDER: LazyLock<Bytes> = LazyLock::new(|| Bytes::from(vec![0_u8; PLACEHOLDER_BYTES]));
 

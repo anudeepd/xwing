@@ -47,7 +47,19 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        #[cfg(unix)]
+        {
+            // SIGTERM runs the graceful shutdown path and lets a coverage
+            // build flush its profile. SIGKILL would lose both.
+            let _ = Command::new("kill")
+                .arg("-TERM")
+                .arg(self.child.id().to_string())
+                .status();
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
         let _ = self.child.wait();
     }
 }
@@ -798,6 +810,538 @@ async fn security_boundaries_and_require_auth() {
 }
 
 #[tokio::test]
+async fn protocol_matrix() {
+    let work = Work::new();
+    std::fs::write(work.root.join("zero.txt"), b"").unwrap();
+    std::fs::write(work.root.join(".DS_Store"), b"metadata").unwrap();
+    std::fs::write(work.root.join(".env"), b"SECRET=1").unwrap();
+    std::fs::create_dir(work.root.join("nested")).unwrap();
+    std::fs::write(work.root.join("nested/.env.local"), b"SECRET=2").unwrap();
+    let server = start(&work, false).await;
+    let client = Client::new();
+
+    for path in [
+        "/_xwing/healthz",
+        "/_xwing/readyz",
+        "/favicon.svg",
+        "/static/favicon.svg",
+    ] {
+        let response = client
+            .get(format!("{}{path}", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let response = client
+        .get(format!("{}/_xwing/metrics", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{}/static/nope.js", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = client
+        .request(Method::OPTIONS, format!("{}/", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("dav").is_some());
+    assert!(response.headers().get("allow").is_some());
+
+    let response = client
+        .head(format!("{}/", server.base))
+        .header("Accept", "text/html")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for (method, expected) in [
+        ("PUT", StatusCode::CONFLICT),
+        ("DELETE", StatusCode::FORBIDDEN),
+        ("MKCOL", StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let response = auth(
+            client.request(
+                Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("{}/", server.base),
+            ),
+            "alice",
+        )
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), expected, "root {method}");
+    }
+    for method in ["COPY", "MOVE"] {
+        let response = auth(
+            client.request(
+                Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("{}/", server.base),
+            ),
+            "alice",
+        )
+        .header("Destination", "/root-copy")
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "root {method}");
+    }
+
+    let response = auth(client.get(format!("{}/admin", server.base)), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.text().await.unwrap().contains("admin-bootstrap"));
+    let response = client
+        .head(format!("{}/hello.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let last_modified = response
+        .headers()
+        .get("last-modified")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("If-Modified-Since", last_modified)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("Range", "bytes=-5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.bytes().await.unwrap(), b"orld\n".to_vec());
+    let response = client
+        .get(format!("{}/hello.txt", server.base))
+        .header("Range", "bytes=0-1,3-4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{}/zero.txt", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().len(), 0);
+
+    for path in ["/.env", "/nested/.env.local"] {
+        let response = client
+            .get(format!("{}{path}", server.base))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    let response = auth(client.put(format!("{}/.env", server.base)), "alice")
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = auth(client.put(format!("{}/.DS_Store", server.base)), "alice")
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = auth(client.delete(format!("{}/.DS_Store", server.base)), "alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/made2", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/made2", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MKCOL").unwrap(),
+            format!("{}/missing/child", server.base),
+        ),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"COPY").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/copy2.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"COPY").unwrap(),
+            format!("{}/hello.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/copy2.txt")
+    .header("Overwrite", "F")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::PRECONDITION_FAILED);
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MOVE").unwrap(),
+            format!("{}/copy2.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = auth(
+        client.request(
+            Method::from_bytes(b"MOVE").unwrap(),
+            format!("{}/copy2.txt", server.base),
+        ),
+        "alice",
+    )
+    .header("Destination", "/moved2.txt")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let response = client
+        .request(
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/hello.txt", server.base),
+        )
+        .header("Depth", "0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::MULTI_STATUS);
+    let response = client
+        .request(
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/missing", server.base),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = client
+        .request(
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            format!("{}/", server.base),
+        )
+        .header("Depth", "infinity")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = auth(
+        client.get(format!("{}/_xwing/metrics", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.get(format!("{}/api/admin/trash", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.post(format!("{}/api/admin/trash/restore", server.base)),
+        "alice",
+    )
+    .json(&json!({"transaction_ids": []}))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = auth(
+        client.delete(format!("{}/api/admin/trash", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.get(format!(
+            "{}/api/admin/activity?scope=all&limit=5",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = auth(
+        client.delete(format!(
+            "{}/api/admin/activity?older_than_days=3650",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let init = |filename: &str, size: u64, dir: &str| {
+        auth(
+            client.post(format!("{}/_upload/init", server.base)),
+            "alice",
+        )
+        .json(&json!({"filename": filename, "size": size, "dir": dir}))
+        .send()
+    };
+    let response = init(".env", 1, "/").await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = init(".DS_Store", 1, "/").await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["ignored"], true);
+    let response = init("x.txt", 1, "/missing").await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = init("sub", 1, "/").await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let response = init("big.txt", u64::MAX, "/").await.unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    let response = auth(
+        client.get(format!("{}/_upload/{}", server.base, "a".repeat(32))),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = auth(
+        client.put(format!("{}/_upload/{}", server.base, "a".repeat(32))),
+        "alice",
+    )
+    .body("x")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::GONE);
+    let response = auth(
+        client.delete(format!("{}/_upload/{}", server.base, "a".repeat(32))),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = auth(
+        client.post(format!("{}/_upload/init", server.base)),
+        "alice",
+    )
+    .json(&json!({"filename": "incomplete.txt", "size": 4, "dir": "/"}))
+    .send()
+    .await
+    .unwrap();
+    let session = json(response).await["upload_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let response = auth(
+        client.post(format!("{}/_upload/{session}/complete", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = auth(
+        client.post(format!("{}/_upload/{session}/chunk?offset=0", server.base)),
+        "alice",
+    )
+    .body("test")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{session}/chunk?offset=99&sha256={}&length=4",
+            server.base,
+            sha256_hex(b"test")
+        )),
+        "alice",
+    )
+    .body("test")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = auth(
+        client.post(format!(
+            "{}/_upload/{session}/chunk?offset=0&sha256={}&length=4",
+            server.base,
+            sha256_hex(b"nope")
+        )),
+        "alice",
+    )
+    .body("test")
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = auth(
+        client.delete(format!("{}/_upload/{session}", server.base)),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn permission_denial_includes_filesystem_context() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+    let locked = work.root.join("locked.txt");
+    std::fs::write(&locked, b"secret").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let response = client
+            .get(format!("{}/locked.txt", server.base))
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = json(response).await;
+        assert_eq!(body["detail"], "Permission denied");
+        assert_eq!(body["technical"]["operation"], "Read file or folder");
+        assert!(body["technical"]["nodes"][0]["exists"].as_bool().unwrap());
+        assert_eq!(body["technical"]["nodes"][0]["path"], "/locked.txt");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn write_paths_report_permission_context() {
+    let work = Work::new();
+    let server = start(&work, false).await;
+    let client = Client::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = work.root.join("readonly");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("file.txt"), b"x").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let response = auth(
+            client.put(format!("{}/readonly/new.txt", server.base)),
+            "alice",
+        )
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = json(response).await;
+        assert_eq!(body["technical"]["operation"], "Upload");
+        assert!(body["technical"]["nodes"][0]["path"] == "/readonly");
+
+        let response = auth(
+            client.request(
+                Method::from_bytes(b"MKCOL").unwrap(),
+                format!("{}/readonly/newdir", server.base),
+            ),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            json(response).await["technical"]["operation"],
+            "Create folder"
+        );
+
+        let response = auth(
+            client.delete(format!("{}/readonly/file.txt", server.base)),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(json(response).await["technical"]["operation"], "Delete");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn zip_copy_overwrite_and_diagnostics() {
     let work = Work::new();
     let server = start(&work, false).await;
@@ -1113,6 +1657,51 @@ async fn bulk_admin_and_trash_restart() {
     assert_eq!(response.status(), StatusCode::OK);
     let metrics = json(response).await;
     assert!(metrics["storage"]["files"].as_u64().unwrap() >= 2);
+
+    let response = auth(client.put(format!("{}/audit.txt", server.base)), "alice")
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .body("hello audit")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = auth(client.put(format!("{}/secret.json", server.base)), "alice")
+        .header("Content-Type", "application/json")
+        .body(r#"{"password":"hunter2","token":"abc","keep":true}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let response = auth(
+        client.get(format!(
+            "{}/api/admin/activity?scope=all&limit=100",
+            server.base
+        )),
+        "alice",
+    )
+    .send()
+    .await
+    .unwrap();
+    let events = json(response).await;
+    let text_event = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["method"] == "PUT" && event["path"] == "/audit.txt")
+        .expect("text PUT audit event");
+    assert_eq!(text_event["details"], "hello audit");
+    let secret_event = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["method"] == "PUT" && event["path"] == "/secret.json")
+        .expect("json PUT audit event");
+    let details = secret_event["details"].as_str().unwrap();
+    assert!(details.contains("[redacted]"), "{details}");
+    assert!(!details.contains("hunter2"), "{details}");
+    assert!(!details.contains("\"abc\""), "{details}");
+    assert!(details.contains("\"keep\":true"), "{details}");
 
     // Restart the process and confirm the trash index survives.
     drop(server);

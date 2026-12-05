@@ -62,9 +62,10 @@ pub async fn handle_put(
         .parent()
         .ok_or_else(|| AppError::conflict("Is a directory"))?
         .to_path_buf();
+    let write_hint = || crate::permissions::write_context(&state.settings.root_dir, &resolved.path);
     tokio::fs::create_dir_all(&parent)
         .await
-        .map_err(|err| AppError::from_io(&err, "Write failed"))?;
+        .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
     let staged = parent.join(staging_name(
         &name.to_string_lossy(),
         &uuid::Uuid::new_v4().simple().to_string(),
@@ -76,7 +77,7 @@ pub async fn handle_put(
             .mode(0o600)
             .open(&staged)
             .await
-            .map_err(|err| AppError::from_io(&err, "Write failed"))?;
+            .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
         let mut written = 0_u64;
         let mut stream = body.into_data_stream();
         while let Some(chunk) = stream.next().await {
@@ -100,7 +101,7 @@ pub async fn handle_put(
             }
             file.write_all(&chunk)
                 .await
-                .map_err(|err| AppError::from_io(&err, "Write failed"))?;
+                .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
         }
         if let Some(expected) = expected_length
             && written != expected
@@ -109,7 +110,7 @@ pub async fn handle_put(
         }
         file.sync_all()
             .await
-            .map_err(|err| AppError::from_io(&err, "Write failed"))?;
+            .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
         drop(file);
         #[cfg(unix)]
         {
@@ -120,7 +121,7 @@ pub async fn handle_put(
             let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode));
         }
         std::fs::rename(&staged, &resolved.path)
-            .map_err(|err| AppError::from_io(&err, "Write failed"))?;
+            .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
         crate::fsutil::fsync_dir(&parent);
         Ok(written)
     }
@@ -169,7 +170,16 @@ pub async fn handle_delete(
     let outcome = state
         .trash
         .soft_delete(vec![resolved.clone()], &meta.identity.user, None)
-        .await?;
+        .await
+        .map_err(|err| {
+            err.with_fs_hint(|| {
+                crate::permissions::delete_context(
+                    &state.settings.root_dir,
+                    &resolved.path,
+                    &state.settings.trash_dir(),
+                )
+            })
+        })?;
     semantic_audit(
         state,
         meta,
@@ -215,8 +225,11 @@ pub async fn handle_mkcol(
     if !parent.is_dir() {
         return Err(AppError::conflict("Parent does not exist"));
     }
-    std::fs::create_dir(&resolved.path)
-        .map_err(|err| AppError::from_io(&err, "Could not create that folder"))?;
+    std::fs::create_dir(&resolved.path).map_err(|err| {
+        AppError::from_io(&err, "Could not create that folder").with_fs_hint(|| {
+            crate::permissions::mkdir_context(&state.settings.root_dir, &resolved.path)
+        })
+    })?;
     semantic_audit(state, meta, "mkdir", &resolved.rel, None, 201).await;
     Ok(StatusCode::CREATED.into_response())
 }
@@ -338,20 +351,41 @@ async fn copy_path_atomic(
         .map_err(|err| AppError::message(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()))?;
     if let Err(err) = copied {
         let _ = std::fs::remove_file(&temp);
-        return Err(AppError::from_io(&err, "Copy failed"));
+        return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
+            crate::permissions::transfer_context(
+                &state.settings.root_dir,
+                "Copy",
+                &source.path,
+                Some(&dest.path),
+            )
+        }));
     }
     let backup = if dest_exists {
         match install_with_backup(&temp, &dest.path) {
             Ok(backup) => Some(backup),
             Err(err) => {
                 let _ = remove_path(&temp);
-                return Err(AppError::from_io(&err, "Copy failed"));
+                return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
+                    crate::permissions::transfer_context(
+                        &state.settings.root_dir,
+                        "Copy",
+                        &source.path,
+                        Some(&dest.path),
+                    )
+                }));
             }
         }
     } else {
         if let Err(err) = std::fs::rename(&temp, &dest.path) {
             let _ = remove_path(&temp);
-            return Err(AppError::from_io(&err, "Copy failed"));
+            return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
+                crate::permissions::transfer_context(
+                    &state.settings.root_dir,
+                    "Copy",
+                    &source.path,
+                    Some(&dest.path),
+                )
+            }));
         }
         None
     };
@@ -371,10 +405,26 @@ async fn move_path_atomic(
     if dest_exists {
         match install_with_backup(&source.path, &dest.path) {
             Ok(backup) => dispose_backup(state, meta, &backup, &dest.path).await,
-            Err(err) => return Err(AppError::from_io(&err, "Move failed")),
+            Err(err) => {
+                return Err(AppError::from_io(&err, "Move failed").with_fs_hint(|| {
+                    crate::permissions::transfer_context(
+                        &state.settings.root_dir,
+                        "Move",
+                        &source.path,
+                        Some(&dest.path),
+                    )
+                }));
+            }
         }
     } else if let Err(err) = std::fs::rename(&source.path, &dest.path) {
-        return Err(AppError::from_io(&err, "Move failed"));
+        return Err(AppError::from_io(&err, "Move failed").with_fs_hint(|| {
+            crate::permissions::transfer_context(
+                &state.settings.root_dir,
+                "Move",
+                &source.path,
+                Some(&dest.path),
+            )
+        }));
     }
     Ok(())
 }
@@ -531,7 +581,11 @@ pub async fn propfind_response(
     append_prop_response(&mut xml, state, resolved)?;
     if depth != "0" && resolved.path.is_dir() {
         let mut children: Vec<PathBuf> = std::fs::read_dir(&resolved.path)
-            .map_err(|err| AppError::from_io(&err, "Could not list that folder"))?
+            .map_err(|err| {
+                AppError::from_io(&err, "Could not list that folder").with_fs_hint(|| {
+                    crate::permissions::read_context(&state.settings.root_dir, &resolved.path)
+                })
+            })?
             .flatten()
             .map(|entry| entry.path())
             .collect();
