@@ -129,7 +129,7 @@ Both files compared byte-for-byte with the source.
   It is CPU and allocator bound, not disk bound. Python is GIL-bound and retains
   far more per-request state. The typed bootstrap cut retained RSS from about
   239 MB to about 109 MB in the one-run build check recorded in
-  [`history.md`](history.md); the five-run final is 108.8 MB.
+  [`history.md`](history.md); the final run retained 49.3 MB; allocator and page-cache state make this number vary.
 - **Large GET**: this is a kernel `sendfile(2)` path. The first Rust version
   streamed userspace buffers at about 3.4 GiB/s in the one-run check in
   [`history.md`](history.md). At two connections the five-run median is about
