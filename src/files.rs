@@ -331,6 +331,54 @@ mod more_tests {
     }
 
     #[test]
+    fn broken_symlinks_staging_directories_and_editor_rejections() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        symlink("/missing-target", dir.path().join("broken")).unwrap();
+        let entries = list_dir(dir.path(), Duration::from_secs(60)).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.name == "broken" && !entry.is_dir)
+        );
+
+        let staging = dir
+            .path()
+            .join(".x.upload-part-0123456789abcdef0123456789abcdef");
+        std::fs::create_dir(&staging).unwrap();
+        let entries = list_dir(dir.path(), Duration::from_secs(1)).unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.name.starts_with(".x.upload-part-"))
+        );
+        assert!(staging.exists());
+
+        assert!(!is_editable(dir.path()));
+        assert!(!is_editable(&dir.path().join("missing.txt")));
+        std::fs::write(dir.path().join("image.png"), b"not text").unwrap();
+        assert!(!is_editable(&dir.path().join("image.png")));
+        std::fs::write(dir.path().join(".env"), b"x").unwrap();
+        assert!(!is_editable(&dir.path().join(".env")));
+        std::fs::write(dir.path().join("binary.txt"), [0xff, 0xfe]).unwrap();
+        assert!(!is_editable(&dir.path().join("binary.txt")));
+        assert!(iso_mtime(None).is_none());
+    }
+
+    #[test]
+    fn editable_cache_is_cleared_when_it_grows_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"text").unwrap();
+        let cache = editable_cache();
+        for index in 0..100_001 {
+            cache.insert(dir.path().join(format!("fake{index}")), (0, None, false));
+        }
+        assert!(is_editable(&path));
+        assert!(cache.len() < 100_001);
+    }
+
+    #[test]
     fn iso_time_formats_utc() {
         let value = iso_mtime(Some(std::time::UNIX_EPOCH)).unwrap();
         assert_eq!(value, "1970-01-01T00:00:00+00:00");

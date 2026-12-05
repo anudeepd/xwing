@@ -388,11 +388,107 @@ mod more_tests {
         std::fs::write(&path, b"not sqlite").unwrap();
         assert!(
             Connection::open(&path)
-                .and_then(|conn| {
-                    conn.query_row("SELECT COUNT(*) FROM audit_events", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
-                })
+                .and_then(
+                    |conn| conn.query_row("SELECT COUNT(*) FROM audit_events", [], |row| row
+                        .get::<_, i64>(0))
+                )
+                .is_err()
+        );
+        let valid = dir.path().join("valid.db");
+        init_db(&valid).unwrap();
+        let count: i64 = Connection::open(&valid)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM audit_events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn start_failure_and_write_failure_are_tolerated() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AuditStore::start(dir.path().to_path_buf());
+        assert!(!store.enabled());
+        store.record(event("upload", "alice")).await;
+
+        let path = dir.path().join("audit.db");
+        let store = AuditStore::start(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        store.record(event("upload", "alice")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
+    async fn a_closed_receiver_drops_events() {
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+        let store = AuditStore {
+            path: Some(std::path::PathBuf::from("/tmp/audit.db")),
+            tx: Some(tx),
+        };
+        store.record(event("upload", "alice")).await;
+    }
+
+    #[tokio::test]
+    async fn read_errors_are_returned_for_each_query() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        assert!(
+            list_events(
+                path.clone(),
+                ActivityQuery {
+                    username: None,
+                    since: None,
+                    scope: "all",
+                    limit: 1,
+                },
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            summarize_events(path.clone(), None, "all".to_string())
+                .await
+                .is_err()
+        );
+        assert!(purge(path, 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn malformed_rows_and_empty_filters_are_covered() {
+        let (all, _) = activity_filters(Some(""), Some(""), "all");
+        assert!(!all.contains("username"));
+        assert!(!all.contains("occurred_at"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audit.db");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE audit_events (
+                    occurred_at TEXT, username TEXT, method TEXT, path TEXT,
+                    details TEXT, status_code INTEGER, duration_ms REAL
+                );
+                INSERT INTO audit_events VALUES ('now', NULL, 'upload', '/x', NULL, 200, 1.0);",
+            )
+            .unwrap();
+        drop(connection);
+        assert!(
+            list_events(
+                path.clone(),
+                ActivityQuery {
+                    username: None,
+                    since: None,
+                    scope: "all",
+                    limit: 1,
+                },
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            summarize_events(path, None, "all".to_string())
+                .await
                 .is_err()
         );
     }

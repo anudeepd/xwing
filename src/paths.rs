@@ -430,6 +430,25 @@ mod more_tests {
     }
 
     #[test]
+    fn resolve_rejects_nul_invalid_encoding_and_permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, settings) = settings();
+        assert!(decode_url_path("a%00b").is_err() || clean_relative("a\0b").is_err());
+        assert!(decode_url_path("%FF").is_err());
+        let locked = settings.root_dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let result = resolve(&settings, "locked/file.txt", true);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.is_err());
+        assert!(!is_within(
+            &settings.root_dir,
+            Path::new("/definitely/outside")
+        ));
+        assert_eq!(quote_name(""), "");
+    }
+
+    #[test]
     fn top_level_dedupe_keeps_the_shortest_path() {
         let make = |path: &str| ResolvedPath {
             path: PathBuf::from(path),

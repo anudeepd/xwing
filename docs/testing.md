@@ -11,7 +11,7 @@ matches its source. The behavior matrix is the stronger gate.
 
 Current suite:
 
-- 110 server unit tests (107 library, 3 binary)
+- 118 server unit tests (115 library, 3 binary)
 - 67 `ldapgate` unit tests
 - 22 `ldapgate` middleware integration tests
 - 14 LDAP directory tests against a real embedded LDAP server
@@ -19,6 +19,7 @@ Current suite:
 - 18 live HTTP tests
 - 1 browser smoke with optional upload
 - 1 login-template browser smoke (password reveal, error focus)
+- 1 full-stack LDAP browser E2E (login, admin allowlist sync, logout)
 
 All tests pass on macOS in the current run. Run the same commands in the Linux VM before release.
 
@@ -54,6 +55,7 @@ All tests pass on macOS in the current run. Run the same commands in the Linux V
 | CLI help, version, audit read, audit purge, flags, invalid config | `tests/cli.rs` |
 | Browser listing, editor, admin, upload | `scripts/ui-smoke.mjs` |
 | Login template password reveal, error focus, visibility | `scripts/ui-login-smoke.mjs` |
+| Full-stack login, admin allowlist add/remove, live login policy, logout | `scripts/ui-auth-e2e.mjs` |
 
 ## Coverage
 
@@ -68,17 +70,17 @@ Measured on the current tree:
 
 | Metric | Coverage |
 | --- | ---: |
-| Lines | 90.2% |
-| Regions | 89.4% |
-| Functions | 85.1% |
-| Branches | 72.0% |
+| Lines | 90.5% |
+| Regions | 89.8% |
+| Functions | 85.8% |
+| Branches | 72.4% |
 
 The CI matrix enforces an 80% line floor. The remaining lines are concentrated
 in error-only branches: OS errno mapping, permission fallbacks, cleanup paths,
 CLI process plumbing, and defensive sendfile state errors. They are not
 untested features. They are untriggered failure modes.
 
-The current tree is at 90.2% lines and 72.0% branches, not the requested 100%.
+The current tree is at 90.5% lines and 72.4% branches, not the requested 100%.
 The remaining gaps require deterministic fault injection for syscall failures,
 socket failures during `sendfile`, and compiler-generated branch sites. I did
 not hide them with coverage exclusions. The behavior matrix above is the
@@ -96,6 +98,8 @@ PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   node scripts/ui-smoke.mjs
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   node scripts/ui-login-smoke.mjs
+PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
+  node scripts/ui-auth-e2e.mjs
 ```
 
 The Linux VM run uses the same commands with the source tree copied to

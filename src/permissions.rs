@@ -425,6 +425,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn every_kind_symbolic_name_and_access_path_is_covered() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(!can_access(&file, "write"));
+        assert!(!can_access(&file, "bad"));
+        assert!(can_access(Path::new("/etc/passwd"), "read"));
+        assert!(!can_access(Path::new("/etc/passwd"), "write"));
+        assert_eq!(symbolic(0o777, "directory"), "drwxrwxrwx");
+        assert_eq!(symbolic(0o777, "symlink"), "lrwxrwxrwx");
+        assert_eq!(symbolic(0o600, "other"), "-rw-------");
+        assert_eq!(names(u32::MAX, u32::MAX).0, u32::MAX.to_string());
+        assert_eq!(names(u32::MAX, 4_000_000_000).1, "4000000000".to_string());
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let context = read_context(dir.path(), &link);
+        assert_eq!(context["nodes"][0]["kind"], "symlink");
+
+        let socket = dir.path().join("socket");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let context = read_context(dir.path(), &socket);
+        assert_eq!(context["nodes"][0]["kind"], "other");
+    }
+
+    #[test]
     fn mode_bits_feed_access_for_a_private_file() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
