@@ -1,5 +1,5 @@
 # Build
-FROM rust:1.99-slim-bookworm AS builder
+FROM rust:1.99-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock /src/
 COPY src /src/src

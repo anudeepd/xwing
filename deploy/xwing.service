@@ -19,6 +19,7 @@ ExecStart=/usr/local/bin/xwing serve \
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=20s
+LogsDirectory=xwing
 LimitNOFILE=65536
 NoNewPrivileges=yes
 PrivateTmp=yes
