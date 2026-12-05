@@ -21,11 +21,11 @@ The reference is `xwing` 0.4.5 on `origin/main`. Status values:
 | SHA-256 verification | Yes | Every chunk; overlap retries verified against staging |
 | Upload diagnostics | Yes | Bounded reports and admin read endpoint |
 | Delete/undo/trash | Yes | Python-compatible `.index.json` shape |
-| Bulk delete | Yes | Max 500 paths; top-level dedupe |
+| Bulk delete | Partial | Max 500 paths tested; top-level dedupe is code-only |
 | Folder ZIP | Yes | Limits, symlink handling, empty folders, temp streaming |
 | Selection ZIP | Yes | Timestamped `xwing-selection-*.zip` name |
 | WebDAV PROPFIND | Yes | Depth 0/1; infinity rejected |
-| WebDAV MKCOL/COPY/MOVE | Yes | Overwrite, rollback, displaced-destination trash |
+| WebDAV MKCOL/COPY/MOVE | Partial | Overwrite and displaced-destination trash tested; rollback failure path is code-only |
 | WebDAV LOCK/UNLOCK | Yes | Finder-compatible minimal lock response |
 | `users.yaml` compact/verbose | Yes | Same defaults and validation |
 | Permission hot reload | Yes | One-second mtime check; invalid edits keep last good |
