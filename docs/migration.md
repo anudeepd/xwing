@@ -17,7 +17,7 @@ The Rust core is designed for a side-by-side cutover, not a data export.
 1. Build the binary:
 
    ```bash
-   cargo build --release
+   cargo build --release --features ldap
    ```
 
 2. Run it on a spare port against a copy or read-only view of the data:

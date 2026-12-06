@@ -177,8 +177,12 @@ pub enum ConfigError {
     UserHeader(String),
     #[error("invalid path {0}")]
     Path(PathBuf),
+    #[cfg(feature = "ldap")]
     #[error("invalid LDAP authentication config: {0}")]
     Ldap(#[from] ldapgate::ConfigError),
+    #[cfg(not(feature = "ldap"))]
+    #[error("LDAP support is not enabled in this build; rebuild with --features ldap")]
+    LdapUnsupported,
 }
 
 #[derive(Debug)]
@@ -409,6 +413,7 @@ pub struct Settings {
     pub audit_db: Option<PathBuf>,
     pub ldap_config: Option<PathBuf>,
     pub auth_idle_timeout: u64,
+    #[cfg(feature = "ldap")]
     pub(crate) embedded_ldap: Option<ldapgate::Config>,
     pub default_file_mode: u32,
     pub trust_forwarded_headers: bool,
@@ -446,6 +451,7 @@ impl Settings {
             audit_db: None,
             ldap_config: None,
             auth_idle_timeout: 0,
+            #[cfg(feature = "ldap")]
             embedded_ldap: None,
             default_file_mode: 0o644,
             trust_forwarded_headers: false,
@@ -480,16 +486,23 @@ impl Settings {
                 self.users_config.as_ref().expect("checked"),
             )?);
         }
-        if let Some(path) = &self.ldap_config {
-            let path =
-                config_canonicalize(path).map_err(|_| ConfigError::LdapNotFound(path.clone()))?;
-            let mut config = ldapgate::Config::from_path(&path)?;
-            self.auth_idle_timeout = config.proxy.idle_timeout;
-            augment_embedded_auth(&mut config, self);
-            self.embedded_ldap = Some(config);
-            self.ldap_config = Some(path);
-        } else {
-            self.embedded_ldap = None;
+        #[cfg(feature = "ldap")]
+        {
+            if let Some(path) = &self.ldap_config {
+                let path = config_canonicalize(path)
+                    .map_err(|_| ConfigError::LdapNotFound(path.clone()))?;
+                let mut config = ldapgate::Config::from_path(&path)?;
+                self.auth_idle_timeout = config.proxy.idle_timeout;
+                augment_embedded_auth(&mut config, self);
+                self.embedded_ldap = Some(config);
+                self.ldap_config = Some(path);
+            } else {
+                self.embedded_ldap = None;
+            }
+        }
+        #[cfg(not(feature = "ldap"))]
+        if self.ldap_config.is_some() {
+            return Err(ConfigError::LdapUnsupported);
         }
         if let Some(path) = &self.audit_db {
             self.audit_db = Some(absolute_parent(path)?);
@@ -650,6 +663,7 @@ fn detect_file_mode(dir: &Path) -> u32 {
     0o644
 }
 
+#[cfg(feature = "ldap")]
 fn augment_embedded_auth(config: &mut ldapgate::Config, settings: &Settings) {
     for path in [
         "/static",
@@ -839,6 +853,7 @@ mod more_tests {
         assert!(settings.validate().is_err());
     }
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn ldap_config_is_loaded_and_xwing_defaults_are_applied() {
         let dir = tempfile::tempdir().unwrap();
@@ -886,6 +901,7 @@ proxy:
         );
     }
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn invalid_ldap_config_fails_startup() {
         let dir = tempfile::tempdir().unwrap();
@@ -1088,6 +1104,7 @@ proxy:
         assert_eq!(resolve_for_compare(Path::new("")), PathBuf::new());
     }
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn settings_honour_ldap_values_that_need_no_xwing_defaults() {
         let dir = tempfile::tempdir().unwrap();

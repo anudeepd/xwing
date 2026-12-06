@@ -35,11 +35,17 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         || path == "/favicon.ico"
         || path == "/_xwing/healthz"
         || path == "/_xwing/readyz";
-    let embedded = request.extensions().get::<ldapgate::AuthUser>().cloned();
+    #[cfg(feature = "ldap")]
+    let embedded = request
+        .extensions()
+        .get::<ldapgate::AuthUser>()
+        .map(|user| user.username.as_str());
+    #[cfg(not(feature = "ldap"))]
+    let embedded: Option<&str> = None;
     let mut identity = if public_asset {
         crate::auth::Identity::anonymous()
     } else {
-        match auth::identity(request.headers(), &state.settings, peer, embedded.as_ref()) {
+        match auth::identity(request.headers(), &state.settings, peer, embedded) {
             Ok(identity) => identity,
             Err(error) => {
                 state
@@ -753,6 +759,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn embedded_auth_user_extension_wins_over_headers() {
         let dir = tempfile::tempdir().unwrap();

@@ -70,6 +70,7 @@ fn users_config(dir: &Path) -> PathBuf {
     path
 }
 
+#[cfg(feature = "ldap")]
 fn ldap_config(dir: &Path) -> PathBuf {
     let path = dir.join("ldap.yaml");
     std::fs::write(
@@ -403,6 +404,7 @@ fn serve_requires_auth_with_a_trusted_proxy() {
     assert!(status.success(), "{status:?}");
 }
 
+#[cfg(feature = "ldap")]
 #[test]
 fn ldap_config_runs_in_process_without_a_trusted_proxy() {
     let dir = tempfile::tempdir().unwrap();
@@ -424,6 +426,7 @@ fn ldap_config_runs_in_process_without_a_trusted_proxy() {
     assert!(status.success(), "{status:?}");
 }
 
+#[cfg(feature = "ldap")]
 #[test]
 fn ldap_config_can_come_from_the_environment() {
     let dir = tempfile::tempdir().unwrap();
@@ -667,16 +670,19 @@ async fn state_renders_error_pages_and_login_fallbacks() {
                 .contains("specific detail")
         );
     }
-    let context = ldapgate::LoginRender {
-        app_name: "X-wing",
-        action: "/_auth/login",
-        csrf: "csrf",
-        redirect: "/",
-        error: Some("bad"),
-        nonce: "nonce",
-    };
-    let rendered = xwing::state::render_login_page(&xwing::templates::environment(), &context);
-    assert!(rendered.contains("Sign in"));
-    let empty = minijinja::Environment::new();
-    assert!(xwing::state::render_login_page(&empty, &context).contains("Sign in"));
+    #[cfg(feature = "ldap")]
+    {
+        let context = ldapgate::LoginRender {
+            app_name: "X-wing",
+            action: "/_auth/login",
+            csrf: "csrf",
+            redirect: "/",
+            error: Some("bad"),
+            nonce: "nonce",
+        };
+        let rendered = xwing::state::render_login_page(&xwing::templates::environment(), &context);
+        assert!(rendered.contains("Sign in"));
+        let empty = minijinja::Environment::new();
+        assert!(xwing::state::render_login_page(&empty, &context).contains("Sign in"));
+    }
 }

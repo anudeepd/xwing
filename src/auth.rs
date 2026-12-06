@@ -33,10 +33,10 @@ pub fn identity(
     headers: &HeaderMap,
     settings: &Settings,
     peer: Option<SocketAddr>,
-    embedded: Option<&ldapgate::AuthUser>,
+    embedded: Option<&str>,
 ) -> AppResult<Identity> {
     if let Some(user) = embedded {
-        let user = user.username.trim().to_ascii_lowercase();
+        let user = user.trim().to_ascii_lowercase();
         if user.is_empty() || user == "anonymous" {
             if settings.require_auth || settings.ldap_config.is_some() {
                 return Err(AppError::message(
@@ -252,17 +252,11 @@ mod tests {
     fn embedded_identity_wins_over_a_spoofed_header() {
         let mut settings = settings();
         settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
-        let user = ldapgate::AuthUser {
-            username: "Alice".to_string(),
-            display_name: None,
-            groups: Vec::new(),
-            method: ldapgate::AuthMethod::Session,
-        };
         let identity = identity(
             &headers("mallory"),
             &settings,
             Some(SocketAddr::from(([127, 0, 0, 1], 1234))),
-            Some(&user),
+            Some("Alice"),
         )
         .unwrap();
         assert_eq!(identity.user, "alice");
@@ -328,13 +322,7 @@ mod tests {
     fn embedded_anonymous_is_rejected_with_ldap_configured() {
         let mut settings = settings();
         settings.ldap_config = Some(std::path::PathBuf::from("/tmp/ldap.yaml"));
-        let user = ldapgate::AuthUser {
-            username: "anonymous".to_string(),
-            display_name: None,
-            groups: Vec::new(),
-            method: ldapgate::AuthMethod::Session,
-        };
-        assert!(identity(&HeaderMap::new(), &settings, None, Some(&user)).is_err());
+        assert!(identity(&HeaderMap::new(), &settings, None, Some("anonymous")).is_err());
     }
 
     #[test]
@@ -342,13 +330,7 @@ mod tests {
         let mut settings = settings();
         settings.require_auth = true;
         for username in ["", "anonymous"] {
-            let user = ldapgate::AuthUser {
-                username: username.to_string(),
-                display_name: None,
-                groups: Vec::new(),
-                method: ldapgate::AuthMethod::Session,
-            };
-            assert!(identity(&HeaderMap::new(), &settings, None, Some(&user)).is_err());
+            assert!(identity(&HeaderMap::new(), &settings, None, Some(username)).is_err());
         }
     }
 
@@ -421,13 +403,7 @@ mod tests {
     fn embedded_empty_and_anonymous_users_are_anonymous_without_auth_requirement() {
         let settings = settings();
         for username in ["", "anonymous"] {
-            let user = ldapgate::AuthUser {
-                username: username.to_string(),
-                display_name: None,
-                groups: Vec::new(),
-                method: ldapgate::AuthMethod::Session,
-            };
-            let identity = identity(&HeaderMap::new(), &settings, None, Some(&user)).unwrap();
+            let identity = identity(&HeaderMap::new(), &settings, None, Some(username)).unwrap();
             assert_eq!(identity.user, "anonymous");
         }
     }

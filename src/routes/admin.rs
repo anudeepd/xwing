@@ -108,6 +108,7 @@ pub async fn upsert_user(
     let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
     crate::ldap_admin::commit(&state, &document.path, &document.render(), ldap.as_ref())?;
     let ldap_synced = ldap.is_some();
+    #[cfg(feature = "ldap")]
     let revoked_sessions = if original != username {
         state
             .auth
@@ -116,6 +117,8 @@ pub async fn upsert_user(
     } else {
         0
     };
+    #[cfg(not(feature = "ldap"))]
+    let revoked_sessions = 0;
     semantic_audit(
         &state,
         &meta,
@@ -163,10 +166,13 @@ pub async fn delete_user(
     let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
     crate::ldap_admin::commit(&state, &document.path, &document.render(), ldap.as_ref())?;
     let ldap_synced = ldap.is_some();
+    #[cfg(feature = "ldap")]
     let revoked_sessions = state
         .auth
         .as_ref()
         .map_or(0, |auth| auth.sessions().revoke_user(&username));
+    #[cfg(not(feature = "ldap"))]
+    let revoked_sessions = 0;
     semantic_audit(
         &state,
         &meta,
@@ -661,10 +667,12 @@ mod tests {
     use super::test_hooks;
     use crate::auth::Identity;
     use crate::config::Settings;
+    #[cfg(feature = "ldap")]
     use ldapgate::Directory;
 
     const USERS: &str = "users:\n  Alice: rw\n  bob: r\n  \"*\": r\n";
 
+    #[cfg(feature = "ldap")]
     const LDAP_CONFIG: &str = r#"
 ldap:
   url: ldap://127.0.0.1:1
@@ -698,6 +706,7 @@ proxy:
         state: AppState,
     }
 
+    #[cfg(feature = "ldap")]
     struct LdapFixture {
         _dir: TempDir,
         users: PathBuf,
@@ -786,6 +795,7 @@ proxy:
         }
     }
 
+    #[cfg(feature = "ldap")]
     fn ldap_fixture() -> LdapFixture {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
@@ -891,6 +901,7 @@ proxy:
             .collect()
     }
 
+    #[cfg(feature = "ldap")]
     fn allowed_users(path: &PathBuf) -> Vec<String> {
         read_yaml(path)["ldap"]["allowed_users"]
             .as_sequence()
@@ -923,14 +934,17 @@ proxy:
             .transaction_id
     }
 
+    #[cfg(feature = "ldap")]
     fn use_failing_directory(state: &mut AppState) {
         let config = state.settings.embedded_ldap.clone().unwrap();
         let auth = ldapgate::AuthState::new(config, std::sync::Arc::new(FailingDirectory)).unwrap();
         std::sync::Arc::get_mut(&mut state.inner).unwrap().auth = Some(auth);
     }
 
+    #[cfg(feature = "ldap")]
     struct FailingDirectory;
 
+    #[cfg(feature = "ldap")]
     #[async_trait::async_trait]
     impl ldapgate::Directory for FailingDirectory {
         async fn authenticate(
@@ -1171,6 +1185,7 @@ proxy:
         assert_eq!(payload["users"][1]["permissions"]["delete"], false);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_with_ldap_updates_the_allowlist_and_admin_page() {
         let fx = ldap_fixture();
@@ -1196,6 +1211,7 @@ proxy:
         assert!(fx.state.permissions.perms_for("alice").write);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_delete_and_prepare_report_missing_configs() {
         let fx = users_fixture(USERS);
@@ -1232,6 +1248,7 @@ proxy:
         assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn failing_directory_rejects_authentication_and_allowlist_updates() {
         let directory = FailingDirectory;
@@ -1243,6 +1260,7 @@ proxy:
         );
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_rolls_back_when_permissions_cannot_reload() {
         let fx = users_fixture("users:\n  alice: r\n");
@@ -1261,6 +1279,7 @@ proxy:
         assert!(!fx.state.permissions.perms_for("bob").read);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_reports_ldap_prepare_failures() {
         let fx = ldap_fixture();
@@ -1277,6 +1296,7 @@ proxy:
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_rolls_back_when_the_ldap_write_fails() {
         let fx = ldap_fixture();
@@ -1295,6 +1315,7 @@ proxy:
         assert_eq!(std::fs::read(&fx.users).unwrap(), original);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn upsert_rolls_back_when_the_live_allowlist_fails() {
         let fx = ldap_fixture();
@@ -1363,6 +1384,7 @@ proxy:
         assert!(!names.contains(&"bob".to_string()));
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn delete_with_ldap_syncs_the_allowlist() {
         let fx = ldap_fixture();
@@ -1381,6 +1403,7 @@ proxy:
         assert!(user_names(&fx.users).is_empty());
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn delete_rolls_back_when_the_live_allowlist_fails() {
         let fx = ldap_fixture();

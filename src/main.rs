@@ -719,16 +719,20 @@ mod tests {
         args.audit_db = Some(dir.path().join("audit.db"));
         run_serve(args).await.unwrap();
 
-        let config = dir.path().join("ldap.yaml");
-        std::fs::write(&config, ldap_config()).unwrap();
-        let mut args = serve_args(&dir.path().join("root"));
-        args.require_auth = true;
-        args.ldap_config = Some(config);
-        args.auth_idle_timeout = Some(30);
-        args.audit_db = Some(dir.path().join("audit.db"));
-        run_serve(args).await.unwrap();
+        #[cfg(feature = "ldap")]
+        {
+            let config = dir.path().join("ldap.yaml");
+            std::fs::write(&config, ldap_config()).unwrap();
+            let mut args = serve_args(&dir.path().join("root"));
+            args.require_auth = true;
+            args.ldap_config = Some(config);
+            args.auth_idle_timeout = Some(30);
+            args.audit_db = Some(dir.path().join("audit.db"));
+            run_serve(args).await.unwrap();
+        }
     }
 
+    #[cfg(feature = "ldap")]
     fn ldap_config() -> &'static str {
         r#"
 ldap:

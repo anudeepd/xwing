@@ -92,7 +92,7 @@ the real error response or rollback behavior.
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets
-cargo test --workspace --release
+cargo test --workspace --release --features ldap
 ./benchmark/verify.sh
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \

@@ -20,6 +20,7 @@ pub struct Inner {
     pub uploads: Arc<UploadStore>,
     pub trash: Arc<TrashStore>,
     pub audit: AuditStore,
+    #[cfg(feature = "ldap")]
     pub auth: Option<ldapgate::AuthState>,
     pub metrics: Metrics,
     pub templates: minijinja::Environment<'static>,
@@ -44,6 +45,7 @@ impl std::ops::Deref for AppState {
 
 impl AppState {
     pub fn new(settings: Settings) -> Result<Self, ConfigError> {
+        #[cfg(feature = "ldap")]
         let auth = match settings.embedded_ldap.clone() {
             Some(mut config) => {
                 config.proxy.idle_timeout = settings.auth_idle_timeout;
@@ -76,6 +78,7 @@ impl AppState {
                 uploads,
                 trash,
                 audit,
+                #[cfg(feature = "ldap")]
                 auth,
                 metrics: Metrics::default(),
                 templates: crate::templates::environment(),
@@ -102,6 +105,7 @@ impl AppState {
     }
 }
 
+#[cfg(feature = "ldap")]
 fn fallback_login(context: &ldapgate::LoginRender<'_>) -> String {
     ldapgate::login_page(
         context.app_name,
@@ -115,6 +119,7 @@ fn fallback_login(context: &ldapgate::LoginRender<'_>) -> String {
 
 /// Render the embedded login template, falling back to the LDAPGate page when
 /// the template environment cannot render it.
+#[cfg(feature = "ldap")]
 pub fn render_login_page(
     environment: &minijinja::Environment<'static>,
     context: &ldapgate::LoginRender<'_>,
@@ -136,6 +141,7 @@ mod tests {
     use super::*;
     use axum::http::StatusCode;
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn fallback_login_page_is_rendered() {
         let page = fallback_login(&ldapgate::LoginRender {
@@ -178,6 +184,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn login_page_renders_and_falls_back() {
         let context = ldapgate::LoginRender {
@@ -195,6 +202,7 @@ mod tests {
         assert!(fallback.contains("Sign in"));
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn state_builds_embedded_ldap_auth_and_rejects_invalid_configs() {
         let dir = tempfile::tempdir().unwrap();

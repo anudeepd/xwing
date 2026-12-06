@@ -66,7 +66,7 @@ impl tower_http::compression::predicate::Predicate for Compressible {
 }
 
 pub fn router(state: AppState) -> Router {
-    let mut router = Router::new()
+    let router = Router::new()
         .route("/", any(root))
         .route("/favicon.svg", get(assets::favicon))
         .route("/static/{*path}", get(assets::static_asset))
@@ -125,12 +125,15 @@ pub fn router(state: AppState) -> Router {
             crate::middleware::context,
         ))
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible));
-    if let Some(auth) = state.auth.clone() {
-        router = router.layer(axum::middleware::from_fn_with_state(
+    #[cfg(feature = "ldap")]
+    let router = if let Some(auth) = state.auth.clone() {
+        router.layer(axum::middleware::from_fn_with_state(
             auth,
             ldapgate::middleware,
-        ));
-    }
+        ))
+    } else {
+        router
+    };
     router.with_state(state)
 }
 
@@ -365,6 +368,7 @@ mod tests {
         std::fs::write(root.join("edit.txt"), b"editable").unwrap();
         std::fs::write(root.join("raw.bin"), [0_u8, 1, 2, 3]).unwrap();
         let mut settings = Settings::new(root.clone());
+        #[cfg(feature = "ldap")]
         if with_ldap {
             let path = dir.path().join("ldap.yaml");
             std::fs::write(
@@ -386,6 +390,8 @@ proxy:
             settings.ldap_config = Some(path);
             settings.audit_db = Some(dir.path().join("audit.db"));
         }
+        #[cfg(not(feature = "ldap"))]
+        let _ = with_ldap;
         settings.validate().unwrap();
         let state = AppState::new(settings).unwrap();
         Fixture {
@@ -686,6 +692,7 @@ proxy:
         assert_eq!(value["root"], false);
     }
 
+    #[cfg(feature = "ldap")]
     #[tokio::test]
     async fn router_mounts_the_embedded_auth_layer() {
         let fx = build_fixture(true);
@@ -1012,6 +1019,7 @@ proxy:
                 uploads,
                 trash,
                 audit: crate::audit::AuditStore::disabled(),
+                #[cfg(feature = "ldap")]
                 auth: None,
                 metrics: Metrics::default(),
                 templates: minijinja::Environment::new(),

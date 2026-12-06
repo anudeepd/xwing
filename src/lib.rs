@@ -4,6 +4,10 @@ pub mod config;
 pub mod error;
 pub mod files;
 pub mod fsutil;
+#[cfg(feature = "ldap")]
+pub mod ldap_admin;
+#[cfg(not(feature = "ldap"))]
+#[path = "ldap_admin_disabled.rs"]
 pub mod ldap_admin;
 pub mod metrics;
 pub mod middleware;

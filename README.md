@@ -24,7 +24,7 @@ original README is preserved as [`README.python.md`](README.python.md).
 - ZIP downloads for folders and selections
 - Optional zero-copy `sendfile(2)` on Linux, macOS, iOS, and FreeBSD
 - Embedded frontend assets and templates: one binary, no runtime asset path
-- Embedded LDAP authentication: login form, signed sessions, WebDAV Basic auth,
+- Embedded LDAP authentication (build with `--features ldap`): login form, signed sessions, WebDAV Basic auth,
   allowlist/group checks, referral chasing, shared revocation and rate state,
   idle timeout, and header stripping
 - Graceful shutdown, connection cap, health/readiness, Prometheus metrics
@@ -32,7 +32,8 @@ original README is preserved as [`README.python.md`](README.python.md).
 ## Build and run
 
 ```bash
-cargo build --release
+cargo build --release                  # core server
+cargo build --release --features ldap  # with embedded LDAP
 ./target/release/xwing serve --root /path/to/serve
 ```
 
@@ -175,8 +176,8 @@ are substantially faster.
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace --all-targets
-cargo test --workspace
+cargo clippy --workspace --all-targets --features ldap
+cargo test --workspace --features ldap
 ```
 
 The test suite includes 596 tests: 385 server unit tests, 15 server binary

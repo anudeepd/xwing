@@ -1,5 +1,6 @@
 //! End-to-end HTTP contract tests against the real binary.
 
+#[cfg(feature = "ldap")]
 mod ldap_support;
 
 use std::net::TcpListener;
@@ -138,6 +139,7 @@ async fn start(work: &Work, require_auth: bool) -> Server {
     panic!("xwing did not become ready after 10 attempts");
 }
 
+#[cfg(feature = "ldap")]
 fn spawn_ldap(work: &Work, port: u16, ldap: &std::path::Path) -> Server {
     let log = work._dir.path().join(format!("server-{port}.log"));
     let out = std::fs::File::create(&log).expect("log");
@@ -168,6 +170,7 @@ fn spawn_ldap(work: &Work, port: u16, ldap: &std::path::Path) -> Server {
     }
 }
 
+#[cfg(feature = "ldap")]
 async fn start_ldap(work: &Work, ldap: &std::path::Path) -> Server {
     for _ in 0..10 {
         let port = free_port();
@@ -2231,12 +2234,14 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+#[cfg(feature = "ldap")]
 fn csrf_from_html(html: &str) -> String {
     let marker = "name=\"csrf_token\" value=\"";
     let start = html.find(marker).expect("csrf field") + marker.len();
     html[start..].split('"').next().unwrap().to_string()
 }
 
+#[cfg(feature = "ldap")]
 fn form_body(pairs: &[(&str, &str)]) -> String {
     let mut serializer = url::form_urlencoded::Serializer::new(String::new());
     for (key, value) in pairs {
@@ -2245,6 +2250,7 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
     serializer.finish()
 }
 
+#[cfg(feature = "ldap")]
 fn no_redirect_client() -> Client {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -2252,6 +2258,7 @@ fn no_redirect_client() -> Client {
         .expect("client")
 }
 
+#[cfg(feature = "ldap")]
 async fn login_form(
     client: &Client,
     base: &str,
@@ -2283,6 +2290,7 @@ async fn login_form(
     (response, csrf)
 }
 
+#[cfg(feature = "ldap")]
 #[tokio::test]
 async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
     let work = Work::new();
@@ -2604,6 +2612,7 @@ async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
 }
 
+#[cfg(feature = "ldap")]
 #[tokio::test]
 async fn embedded_ldap_secure_cookies_require_forwarded_https() {
     let work = Work::new();
