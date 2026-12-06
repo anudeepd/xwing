@@ -1,5 +1,4 @@
 [workspace]
-members = ["crates/ldapgate"]
 resolver = "3"
 
 [package]
@@ -37,7 +36,7 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "service"] }
 include_dir = "0.7"
 ipnet = "2"
-ldapgate = { path = "crates/ldapgate" }
+ldapgate = { git = "https://github.com/anudeepd/ldapgate", branch = "rust" }
 libc = "0.2"
 mime_guess = "2"
 nix = { version = "0.29", features = ["zerocopy", "user"] }

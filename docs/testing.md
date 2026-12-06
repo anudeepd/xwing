@@ -43,10 +43,10 @@ All tests pass on macOS in the current run. Run the same commands in the Linux V
 | Oversized chunk cannot overwrite a credited range | `resumable_upload_binary_and_multipart` |
 | Upload restart, sweep, corrupt manifest, publish mode | `upload` tests |
 | Permissions reload, trusted and untrusted proxy identity | `permissions_reload_and_readiness`, `auth` tests |
-| Embedded LDAP browser login, logout, signed cookie, header stripping, idle timeout | `embedded_ldap_login_basic_webdav_admin_and_idle_timeout`, `crates/ldapgate/tests/embedded.rs` |
+| Embedded LDAP browser login, logout, signed cookie, header stripping, idle timeout | `embedded_ldap_login_basic_webdav_admin_and_idle_timeout`, the ldapgate crate's `tests/embedded.rs` |
 | Embedded LDAP WebDAV Basic auth, challenge, successful-auth cache | `embedded_ldap_login_basic_webdav_admin_and_idle_timeout`, `basic_auth_challenges_accepts_caches_and_strips_headers` |
-| LDAP allowlist, group membership, ambiguous search, outage, bounded pool | `crates/ldapgate/tests/ldap_directory.rs` |
-| Login CSRF one-time use, Origin/Referer check, rate lockout, secure-cookie HTTPS gate | `crates/ldapgate/tests/embedded.rs`, `embedded_ldap_secure_cookies_require_forwarded_https` |
+| LDAP allowlist, group membership, ambiguous search, outage, bounded pool | the ldapgate crate's `tests/ldap_directory.rs` |
+| Login CSRF one-time use, Origin/Referer check, rate lockout, secure-cookie HTTPS gate | the ldapgate crate's `tests/embedded.rs`, `embedded_ldap_secure_cookies_require_forwarded_https` |
 | Invalid LDAP config fails startup; valid config runs without a trusted proxy | `invalid_ldap_config_fails_startup`, `ldap_config_runs_in_process_without_a_trusted_proxy` |
 | Permission denial technical report, read/write/mkdir/delete | `permission_denial_includes_filesystem_context`, `write_paths_report_permission_context` |
 | Audit text and JSON bodies, secret redaction | `bulk_admin_and_trash_restart` |
