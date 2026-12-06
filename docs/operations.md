@@ -17,8 +17,9 @@ client -> TLS / HTTP/2 reverse proxy -> xwing-rs :8989 -> local storage
 
 ## Embedded LDAP
 
-`--ldap-config` reads the LDAPGate YAML shape. No LDAPGate process, reverse proxy
-hop, or body-size cap is involved.
+Build X-wing with `--features ldap` to include this path. `--ldap-config` reads
+the LDAPGate YAML shape. No LDAPGate process, reverse proxy hop, or body-size cap
+is involved.
 
 ```yaml
 ldap:

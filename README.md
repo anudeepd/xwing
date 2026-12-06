@@ -180,10 +180,10 @@ cargo clippy --workspace --all-targets --features ldap
 cargo test --workspace --features ldap
 ```
 
-The test suite includes 596 tests: 385 server unit tests, 15 server binary
-tests, 95 `ldapgate` unit tests, 36 `ldapgate` middleware integration tests, 27
-LDAP directory tests, 20 CLI process tests, 18 live HTTP tests, and three
-browser smokes. The full-stack smoke logs in through LDAP, changes the
+The Rust test suite includes 438 tests with `--features ldap`: 385 server unit
+tests, 15 server binary tests, 20 CLI process tests, 18 live HTTP tests, and
+three browser smokes. The shared `ldapgate` crate runs its own 158 tests in its
+repository. The full-stack smoke logs in through LDAP, changes the
 admin allowlist, checks the live login policy, and signs out. It covers browser JSON/HTML, ranges
 and conditionals, PUT, editor, delete/restore, WebDAV, resumable binary and
 multipart uploads, permission reload, traversal rejection, admin

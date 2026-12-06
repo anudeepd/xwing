@@ -9,18 +9,17 @@ and sendfile state transition has a unit or live test. A line percentage cannot
 prove that a route exists, that a failure is safe, or that a 512 MiB download
 matches its source. The behavior matrix is the stronger gate.
 
-Current suite: 596 tests.
+Current suite: 438 Rust tests with `--features ldap` (397 without LDAP).
 
 - 385 server unit tests
 - 15 server binary tests
-- 95 `ldapgate` unit tests
-- 36 `ldapgate` middleware integration tests
-- 27 LDAP directory tests against a real embedded LDAP server
 - 20 CLI process tests
 - 18 live HTTP tests
 - 1 browser smoke with optional upload
 - 1 login-template browser smoke (password reveal, error focus)
 - 1 full-stack LDAP browser E2E (login, admin allowlist sync, logout)
+
+The shared `ldapgate` crate runs its own 158 tests in its repository.
 
 All tests pass on macOS in the current run. Run the same commands in the Linux VM before release.
 
