@@ -824,6 +824,7 @@ proxy:
         assert_eq!(command.get_program(), "xdg-open");
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shutdown_signal_completes_on_interrupt_and_terminate() {
         let _ = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();

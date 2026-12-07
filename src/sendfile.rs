@@ -551,10 +551,22 @@ mod tests {
         offset: u64,
         count: usize,
     ) -> io::Result<usize> {
-        use std::os::unix::fs::FileExt;
-
         let mut buffer = vec![0_u8; count];
-        let read = file.read_at(&mut buffer, offset)?;
+        #[cfg(unix)]
+        let read = {
+            use std::os::unix::fs::FileExt;
+            file.read_at(&mut buffer, offset)?
+        };
+        #[cfg(windows)]
+        let read = {
+            use std::os::windows::fs::FileExt;
+            file.seek_read(&mut buffer, offset)?
+        };
+        #[cfg(not(any(unix, windows)))]
+        let read = {
+            let _ = (file, offset);
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
         out.borrow_mut().extend_from_slice(&buffer[..read]);
         Ok(read)
     }

@@ -1617,6 +1617,7 @@ async fn protocol_matrix() {
     assert_eq!(response.status(), StatusCode::OK);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn permission_denial_includes_filesystem_context() {
     let work = Work::new();
@@ -1647,6 +1648,7 @@ async fn permission_denial_includes_filesystem_context() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn write_paths_report_permission_context() {
     let work = Work::new();
@@ -1705,6 +1707,7 @@ async fn write_paths_report_permission_context() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn zip_copy_overwrite_and_diagnostics() {
     let work = Work::new();
