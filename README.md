@@ -38,6 +38,13 @@ cargo build --release --features ldap
 
 Open `http://127.0.0.1:8989`.
 
+On Windows, build and run the same commands with the `.exe` suffix:
+
+```powershell
+cargo build --release --features ldap
+.\target\release\xwing.exe serve --root C:\data --no-open
+```
+
 ```bash
 ./target/release/xwing serve \
   --root /data \
