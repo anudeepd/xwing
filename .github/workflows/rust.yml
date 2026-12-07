@@ -108,5 +108,8 @@ jobs:
           toolchain: "1.99.0"
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: Swatinem/rust-cache@v2
       - run: ./scripts/coverage.sh

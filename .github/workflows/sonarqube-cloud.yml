@@ -27,9 +27,6 @@ jobs:
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
 
-      - name: Run Rust tests with line and branch coverage
-        run: ./scripts/coverage.sh
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -37,6 +34,9 @@ jobs:
           cache-dependency-path: |
             scripts/package-lock.json
             frontend/package-lock.json
+
+      - name: Run Rust tests with line and branch coverage
+        run: ./scripts/coverage.sh
 
       - name: Install frontend test dependencies
         run: |

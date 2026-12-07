@@ -21,10 +21,17 @@ export RUSTC_BOOTSTRAP=1
 
 run_coverage() {
   local output=$1
+  local log="${output%.json}.log"
   shift
   cargo llvm-cov clean --workspace >/dev/null
-  cargo llvm-cov --workspace --all-targets --branch --json \
-    --output-path "$output" "$@" >/dev/null
+  # Keep successful runs quiet, but print the test output when a build or a
+  # test fails. Redirecting everything to /dev/null hid the failing test name
+  # from CI.
+  if ! cargo llvm-cov --workspace --all-targets --branch --json \
+    --output-path "$output" "$@" >"$log" 2>&1; then
+    cat "$log"
+    return 1
+  fi
 }
 
 run_coverage target/coverage-default.json

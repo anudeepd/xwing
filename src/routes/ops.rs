@@ -411,27 +411,25 @@ async fn copy_path_atomic(
             Ok(backup) => Some(backup),
             Err(err) => {
                 let _ = remove_path(&temp);
-                return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
-                    crate::permissions::transfer_context(
-                        &state.settings.root_dir,
-                        "Copy",
-                        &source.path,
-                        Some(&dest.path),
-                    )
-                }));
+                let hint = crate::permissions::transfer_context(
+                    &state.settings.root_dir,
+                    "Copy",
+                    &source.path,
+                    Some(&dest.path),
+                );
+                return Err(AppError::from_io(&err, "Copy failed").with_fs_hint_value(hint));
             }
         }
     } else {
         if let Err(err) = std::fs::rename(&temp, &dest.path) {
             let _ = remove_path(&temp);
-            return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
-                crate::permissions::transfer_context(
-                    &state.settings.root_dir,
-                    "Copy",
-                    &source.path,
-                    Some(&dest.path),
-                )
-            }));
+            let hint = crate::permissions::transfer_context(
+                &state.settings.root_dir,
+                "Copy",
+                &source.path,
+                Some(&dest.path),
+            );
+            return Err(AppError::from_io(&err, "Copy failed").with_fs_hint_value(hint));
         }
         None
     };
@@ -452,14 +450,13 @@ async fn move_path_atomic(
         match install_with_backup(&source.path, &dest.path) {
             Ok(backup) => dispose_backup(state, meta, &backup, &dest.path).await,
             Err(err) => {
-                return Err(AppError::from_io(&err, "Move failed").with_fs_hint(|| {
-                    crate::permissions::transfer_context(
-                        &state.settings.root_dir,
-                        "Move",
-                        &source.path,
-                        Some(&dest.path),
-                    )
-                }));
+                let hint = crate::permissions::transfer_context(
+                    &state.settings.root_dir,
+                    "Move",
+                    &source.path,
+                    Some(&dest.path),
+                );
+                return Err(AppError::from_io(&err, "Move failed").with_fs_hint_value(hint));
             }
         }
     } else if let Err(err) = std::fs::rename(&source.path, &dest.path) {
@@ -1961,6 +1958,10 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert!(
+            error.technical.is_some(),
+            "missing source should carry a filesystem hint"
+        );
 
         std::fs::create_dir(fx.root.join("occupied")).unwrap();
         let occupied = resolve_path(&fx.state, "/occupied");
@@ -1978,13 +1979,18 @@ mod tests {
         let error = copy_path_atomic(&fx.state, &admin(), &source, &dotted, true)
             .await
             .unwrap_err();
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        // Linux reports EBUSY for the dot path; macOS reports EINVAL.
+        #[cfg(target_os = "linux")]
+        let expected_status = StatusCode::CONFLICT;
+        #[cfg(not(target_os = "linux"))]
+        let expected_status = StatusCode::INTERNAL_SERVER_ERROR;
+        assert_eq!(error.status, expected_status);
         assert!(fx.root.join("dotted").is_dir());
 
         let error = move_path_atomic(&fx.state, &admin(), &source, &dotted, true)
             .await
             .unwrap_err();
-        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.status, expected_status);
         assert!(fx.root.join("source.txt").is_file());
 
         std::fs::create_dir(fx.root.join("trailing-copy")).unwrap();
@@ -1995,7 +2001,12 @@ mod tests {
         let error = copy_path_atomic(&fx.state, &admin(), &source, &trailing_copy, true)
             .await
             .unwrap_err();
-        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        // Linux reports ENOTDIR for a trailing separator, macOS ENOENT.
+        #[cfg(target_os = "linux")]
+        let expected_status = StatusCode::CONFLICT;
+        #[cfg(not(target_os = "linux"))]
+        let expected_status = StatusCode::NOT_FOUND;
+        assert_eq!(error.status, expected_status);
         assert!(fx.root.join("trailing-copy").is_dir());
 
         let trailing_new = ResolvedPath {
@@ -2005,7 +2016,7 @@ mod tests {
         let error = copy_path_atomic(&fx.state, &admin(), &source, &trailing_new, false)
             .await
             .unwrap_err();
-        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.status, expected_status);
 
         std::fs::create_dir(fx.root.join("trailing-move")).unwrap();
         let trailing_move = ResolvedPath {
@@ -2015,7 +2026,7 @@ mod tests {
         let error = move_path_atomic(&fx.state, &admin(), &source, &trailing_move, true)
             .await
             .unwrap_err();
-        assert_eq!(error.status, StatusCode::NOT_FOUND);
+        assert_eq!(error.status, expected_status);
         assert!(fx.root.join("trailing-move").is_dir());
 
         let error = move_path_atomic(&fx.state, &admin(), &missing_source, &destination, false)
@@ -2045,7 +2056,12 @@ mod tests {
         std::fs::write(fx.root.join("victim/keep.txt"), b"keep").unwrap();
         let trailing = PathBuf::from(format!("{}/", fx.root.join("victim").display()));
         let error = install_with_backup(&fx.root.join("staged2"), &trailing).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        // Linux reports ENOTDIR for the trailing separator; macOS reports ENOENT.
+        #[cfg(target_os = "linux")]
+        let expected_kind = std::io::ErrorKind::NotADirectory;
+        #[cfg(not(target_os = "linux"))]
+        let expected_kind = std::io::ErrorKind::NotFound;
+        assert_eq!(error.kind(), expected_kind);
         assert_eq!(
             std::fs::read_to_string(fx.root.join("victim/keep.txt")).unwrap(),
             "keep"

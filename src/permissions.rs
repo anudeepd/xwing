@@ -262,7 +262,7 @@ fn can_access(path: &Path, access: &str) -> bool {
             "execute" => AccessFlags::X_OK,
             _ => return false,
         };
-        return nix::unistd::eaccess(path, flag).is_ok();
+        nix::unistd::eaccess(path, flag).is_ok()
     }
     #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "android")))]
     {
@@ -285,6 +285,7 @@ fn account_name(name: Option<String>, id: u32) -> String {
     name.unwrap_or_else(|| id.to_string())
 }
 
+#[allow(dead_code)] // Linux uses eaccess; the mode-bit path is for macOS and the tests.
 fn permission_bits(process_uid: u32, process_gid: u32, uid: u32, gid: u32, mode: u32) -> u32 {
     if process_uid == uid {
         (mode >> 6) & 0o7

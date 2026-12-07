@@ -47,6 +47,16 @@ impl AppError {
         self
     }
 
+    /// Attach a filesystem hint that was already computed. The caller uses
+    /// this on error paths where the hint is cheap enough to build eagerly
+    /// and where a lazy closure would hide the computation from coverage.
+    pub fn with_fs_hint_value(mut self, hint: Value) -> Self {
+        self.technical = self
+            .technical
+            .or_else(|| fs_hint_applies(self.status).then_some(hint));
+        self
+    }
+
     pub fn bad_request(message: &str) -> Self {
         Self::message(StatusCode::BAD_REQUEST, message)
     }
@@ -340,6 +350,19 @@ mod tests {
         let existing = AppError::forbidden("no")
             .with_technical(json!({"operation": "existing"}))
             .with_fs_hint(hint);
+        assert_eq!(existing.technical.unwrap()["operation"], "existing");
+    }
+
+    #[test]
+    fn eager_fs_hint_attaches_only_to_filesystem_statuses() {
+        let hint = json!({"operation": "eager"});
+        let forbidden = AppError::forbidden("no").with_fs_hint_value(hint.clone());
+        assert_eq!(forbidden.technical.unwrap()["operation"], "eager");
+        let bad = AppError::bad_request("no").with_fs_hint_value(hint.clone());
+        assert!(bad.technical.is_none());
+        let existing = AppError::forbidden("no")
+            .with_technical(json!({"operation": "existing"}))
+            .with_fs_hint_value(hint);
         assert_eq!(existing.technical.unwrap()["operation"], "existing");
     }
 
