@@ -292,6 +292,7 @@ fn can_access(path: &Path, access: &str) -> bool {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn account_name(name: Option<String>, id: u32) -> String {
     name.unwrap_or_else(|| id.to_string())
 }

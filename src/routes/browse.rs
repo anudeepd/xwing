@@ -641,6 +641,7 @@ fn read_preview(_path: &Path, file: &mut std::fs::File, head: &mut [u8]) -> std:
 
 #[cfg(test)]
 mod test_faults {
+    #![allow(dead_code)]
     use std::path::{Path, PathBuf};
 
     use parking_lot::Mutex;
@@ -860,6 +861,7 @@ mod tests {
 
     use axum::body::to_bytes;
     use axum::http::HeaderName;
+    #[cfg(unix)]
     use http_body_util::BodyExt;
     use serde_json::Value;
     use tempfile::TempDir;

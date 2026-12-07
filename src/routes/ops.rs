@@ -802,6 +802,7 @@ mod tests {
         build_fixture(DEFAULT_MAX_UPLOAD_BYTES, false)
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     fn fixture_with_max(max_upload_bytes: u64) -> Fixture {
         build_fixture(max_upload_bytes, false)
     }
@@ -836,6 +837,7 @@ mod tests {
         resolve(&state.settings, raw, false).unwrap()
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
         for (name, value) in pairs {
@@ -847,6 +849,7 @@ mod tests {
         map
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     fn raw_header(name: &'static str, value: &[u8]) -> HeaderMap {
         let mut map = HeaderMap::new();
         map.insert(
@@ -863,6 +866,7 @@ mod tests {
         String::from_utf8(bytes.to_vec()).unwrap()
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     async fn json_body(response: Response) -> Value {
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await

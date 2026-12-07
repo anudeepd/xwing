@@ -587,6 +587,7 @@ fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
         {
             let target = std::fs::read_link(from)?;
             std::os::unix::fs::symlink(target, to)?;
+            return Ok(());
         }
         #[cfg(not(unix))]
         {
@@ -594,7 +595,6 @@ fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
                 "cross-device symlink move unsupported",
             ));
         }
-        return Ok(());
     }
     if metadata.is_dir() {
         std::fs::create_dir_all(to)?;
