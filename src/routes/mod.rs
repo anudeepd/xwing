@@ -302,7 +302,8 @@ async fn health(State(state): State<AppState>) -> Response {
 }
 
 async fn ready(State(state): State<AppState>) -> Response {
-    let root_ok = std::fs::metadata(&state.settings.root_dir)
+    let root_ok = tokio::fs::metadata(&state.settings.root_dir)
+        .await
         .map(|metadata| metadata.is_dir())
         .unwrap_or(false);
     let status = if root_ok {
