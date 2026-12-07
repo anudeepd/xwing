@@ -21,7 +21,7 @@ ldap:
   user_filter: "(uid={username})"
   allowed_users: [alice]
 proxy:
-  secret_key: "p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8"
+  secret_key: "fixture-only-0123456789-zyxwvutsrqponmlk"
   secure_cookies: false
   idle_timeout: 900
 `;

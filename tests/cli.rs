@@ -83,7 +83,7 @@ ldap:
   allowed_users: [alice]
   block_plaintext_ldap: false
 proxy:
-  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
   secure_cookies: false
 "#,
     )
@@ -284,7 +284,7 @@ ldap:
   allowed_users: [alice]
   tls_ca_cert_file: {}
 proxy:
-  secret_key: p8Kq2vN7xR4mT9wY6cJ3hF5sD1aL0zB8
+  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
   secure_cookies: false
 "#,
             ca.display()
