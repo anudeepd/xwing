@@ -62,8 +62,8 @@ All tests pass on macOS in the current run. Run the same commands in the Linux V
 Linux and macOS run the full suite. Windows runs the portable suite plus the
 wheel smoke tests in both auth modes. Tests that assert Unix errno codes, POSIX
 mode bits, root-relative paths, signals, or the `sendfile` transport are
-`#[cfg(unix)]`; the Windows code paths use buffered responses, ACL access
-checks, Ctrl+C shutdown, and positional `seek_read`/`seek_write`.
+`#[cfg(unix)]`; the Windows code paths use buffered responses, operating-system ACL
+enforcement, Ctrl+C shutdown, and positional `seek_read`/`seek_write`.
 
 ## Coverage
 

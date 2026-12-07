@@ -61,7 +61,7 @@ proxy. See [`docs/operations.md`](docs/operations.md).
 
 Release wheels cover Linux x86_64/aarch64, macOS arm64/x86_64, and Windows
 x86_64. Windows uses buffered file responses instead of `sendfile(2)`, Ctrl+C
-for shutdown, and ACL-based file access. Everything else, including the
+for shutdown, and operating-system ACL checks instead of POSIX mode bits. Everything else, including the
 embedded UI, WebDAV, uploads, LDAP, audit, and trash, works the same way.
 
 ## Install the wheel
