@@ -214,9 +214,7 @@ def test_chunked_upload_write_permission_is_403(fs_client, monkeypatch):
         fs_client.delete(f"/_upload/{upload_id}")
 
 
-def test_upload_init_destination_stat_permission_is_403(
-    fs_client, root, monkeypatch
-):
+def test_upload_init_destination_stat_permission_is_403(fs_client, root, monkeypatch):
     locked = root / "locked"
     locked.mkdir()
     original_stat = Path.stat
@@ -455,9 +453,7 @@ def test_duplicate_bulk_paths_are_consumed_once(fs_client, root):
     file = root / "file.txt"
     file.write_text("x")
 
-    response = fs_client.post(
-        "/_bulk/zip", json={"paths": ["/file.txt", "/file.txt"]}
-    )
+    response = fs_client.post("/_bulk/zip", json={"paths": ["/file.txt", "/file.txt"]})
 
     assert response.status_code == 200
 
@@ -562,7 +558,11 @@ def test_admin_restore_permission_is_403_and_keeps_the_transaction(fs_client, ro
     ("error", "status", "detail"),
     [
         (PermissionError(errno.EACCES, "denied"), 403, "Permission denied"),
-        (FileNotFoundError(errno.ENOENT, "gone"), 404, "File or folder no longer exists"),
+        (
+            FileNotFoundError(errno.ENOENT, "gone"),
+            404,
+            "File or folder no longer exists",
+        ),
         (
             NotADirectoryError(errno.ENOTDIR, "not a directory"),
             409,

@@ -88,9 +88,7 @@ def propfind_response(request: Request, path: Path, root: Path) -> Response:
     try:
         multistatus.append(_prop_response(rel, path))
         children = (
-            sorted(path.iterdir())
-            if depth_header != "0" and path.is_dir()
-            else []
+            sorted(path.iterdir()) if depth_header != "0" and path.is_dir() else []
         )
     except OSError as exc:
         return _filesystem_response(exc, "Could not list that folder")
@@ -174,9 +172,7 @@ async def _dispose_backup(backup: Path | None, dispose) -> None:
 def _temporary_copy_path(dest: Path, source_is_dir: bool) -> Path:
     if source_is_dir:
         temp_dest = Path(
-            tempfile.mkdtemp(
-                prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent
-            )
+            tempfile.mkdtemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
         )
         shutil.rmtree(temp_dest)
         return temp_dest

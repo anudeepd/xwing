@@ -72,9 +72,7 @@ WRITE_EXECUTE = ("write", "execute")
 ROLE_TARGET = "Target"
 ROLE_PARENT = "Parent"
 
-PermissionSpec = tuple[
-    str, str, list[tuple[str, Path, tuple[str, ...]]]
-]
+PermissionSpec = tuple[str, str, list[tuple[str, Path, tuple[str, ...]]]]
 
 _LOG_CONTROL_CHARS = str.maketrans(
     {chr(code): f"\\x{code:02x}" for code in range(32)}
@@ -176,13 +174,19 @@ USER_FILE_SANDBOX_CSP = (
 # Short page title and a plain-language sentence per status, used by the HTML
 # error page so a browser navigation never lands on a raw JSON body.
 _ERROR_COPY: dict[int, tuple[str, str]] = {
-    400: ("That request could not be handled", "The request was not valid. Go back and try again."),
+    400: (
+        "That request could not be handled",
+        "The request was not valid. Go back and try again.",
+    ),
     403: ("Access denied", "You do not have permission to open this."),
     404: ("Not found", "That file or folder no longer exists."),
     405: ("Not allowed", "That action is not allowed on this path."),
     409: ("Already exists", "A folder or file with that name already exists."),
     413: ("File too large", "That file is larger than this server accepts."),
-    422: ("That request could not be handled", "The request was not valid. Go back and try again."),
+    422: (
+        "That request could not be handled",
+        "The request was not valid. Go back and try again.",
+    ),
     500: ("Server error", "Something went wrong on the server. Try again."),
     507: ("No space left", "The server does not have enough space for that file."),
 }
@@ -605,9 +609,7 @@ def create_app(settings: Settings) -> FastAPI:
             # which sizes its windows from it, so cap the setting as well as the
             # session table's advertised chunk size.
             settings.max_chunk_bytes = int(body_limit)
-            upload_store.max_request_bytes = max(
-                64 * 1024, int(body_limit)
-            )
+            upload_store.max_request_bytes = max(64 * 1024, int(body_limit))
             upload_store.initial_chunk_size = min(
                 upload_store.initial_chunk_size, upload_store.max_request_bytes
             )
@@ -672,9 +674,7 @@ def create_app(settings: Settings) -> FastAPI:
             except (OSError, ValueError):  # pragma: no cover
                 dest = None
             if dest is not None and not settings.is_internal_path(dest):
-                nodes.append(
-                    ("Destination parent", dest.parent, WRITE_EXECUTE)
-                )
+                nodes.append(("Destination parent", dest.parent, WRITE_EXECUTE))
         return (
             "Move" if method == "MOVE" else "Copy",
             "Write and execute permission on the source and destination parent "
@@ -685,8 +685,7 @@ def create_app(settings: Settings) -> FastAPI:
     def _read_permission_spec(target: Path) -> PermissionSpec:
         return (
             "Read file or folder",
-            "Read permission on the target, and execute permission on its "
-            "parent.",
+            "Read permission on the target, and execute permission on its parent.",
             [
                 (ROLE_TARGET, target, READ_EXECUTE if target.is_dir() else READ),
                 (ROLE_PARENT, target.parent, EXECUTE),
@@ -710,9 +709,7 @@ def create_app(settings: Settings) -> FastAPI:
                 )
             except (OSError, ValueError):  # pragma: no cover
                 pass
-        if target is None or settings.is_internal_path(
-            target
-        ):  # pragma: no cover
+        if target is None or settings.is_internal_path(target):  # pragma: no cover
             return None
 
         spec: PermissionSpec | None = None
@@ -739,9 +736,7 @@ def create_app(settings: Settings) -> FastAPI:
     def _wants_error_details(request: Request) -> bool:
         return request.headers.get(ERROR_DETAILS_HEADER) == "1"
 
-    def _permission_denied_response(
-        request: Request, method: str
-    ) -> JSONResponse:
+    def _permission_denied_response(request: Request, method: str) -> JSONResponse:
         return JSONResponse(
             {
                 "detail": PERMISSION_DENIED,
@@ -763,10 +758,7 @@ def create_app(settings: Settings) -> FastAPI:
             technical is None
             and exc.status_code == 403
             and exc.detail == PERMISSION_DENIED
-            and (
-                accepts_html
-                or _wants_error_details(request)
-            )
+            and (accepts_html or _wants_error_details(request))
         ):
             technical = await anyio.to_thread.run_sync(
                 _permission_details,
@@ -776,10 +768,7 @@ def create_app(settings: Settings) -> FastAPI:
             )
         if not accepts_html or request.method not in {"GET", "HEAD"}:
             body: dict[str, Any] = {"detail": exc.detail}
-            if (
-                technical is not None
-                and _wants_error_details(request)
-            ):
+            if technical is not None and _wants_error_details(request):
                 body["technical"] = technical
             return JSONResponse(body, status_code=exc.status_code)
         status = exc.status_code
@@ -911,7 +900,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     def _visible_entries(fspath: Path) -> list[dict]:
         entries = []
-        stale_after = max(DEFAULT_STALE_STAGING_SECONDS, 2 * settings.session_ttl_seconds)
+        stale_after = max(
+            DEFAULT_STALE_STAGING_SECONDS, 2 * settings.session_ttl_seconds
+        )
         for entry in list_dir(fspath, stale_staging_after=stale_after):
             child = (fspath / entry["name"]).resolve()
             if _is_internal_path(child):
@@ -1012,9 +1003,7 @@ def create_app(settings: Settings) -> FastAPI:
                     raise _filesystem_http_error(
                         exc,
                         "Delete failed",
-                        technical=_permission_details(
-                            "DELETE", _to_rel_path(fspath)
-                        ),
+                        technical=_permission_details("DELETE", _to_rel_path(fspath)),
                     ) from exc
                 items.append(
                     {
@@ -1069,7 +1058,9 @@ def create_app(settings: Settings) -> FastAPI:
             try:
                 await _soft_delete_paths([backup], user, {backup: original})
             except Exception:
-                logger.exception("Could not move replaced item to the trash: %s", backup)
+                logger.exception(
+                    "Could not move replaced item to the trash: %s", backup
+                )
 
         return dispose
 
@@ -1099,7 +1090,10 @@ def create_app(settings: Settings) -> FastAPI:
                 expected_length = int(content_length)
             except ValueError:
                 expected_length = None
-            if expected_length is not None and expected_length > settings.max_upload_bytes:
+            if (
+                expected_length is not None
+                and expected_length > settings.max_upload_bytes
+            ):
                 raise HTTPException(status_code=413, detail="Upload exceeds size limit")
 
         try:
@@ -1212,9 +1206,7 @@ def create_app(settings: Settings) -> FastAPI:
             try:
                 await anyio.to_thread.run_sync(_check_file_readable, fspath)
             except OSError as exc:
-                raise _filesystem_http_error(
-                    exc, "Could not open that file"
-                ) from exc
+                raise _filesystem_http_error(exc, "Could not open that file") from exc
 
         response = FileResponse(fspath)
         # Uploaded files share the app origin: never let the browser sniff a
@@ -1488,9 +1480,7 @@ def create_app(settings: Settings) -> FastAPI:
             await anyio.to_thread.run_sync(_build)  # type: ignore[reportAttributeAccessIssue]
         except OSError as exc:
             _finish()
-            raise _filesystem_http_error(
-                exc, "Could not create that archive"
-            ) from exc
+            raise _filesystem_http_error(exc, "Could not create that archive") from exc
         except BaseException:
             _finish()
             raise
@@ -1520,7 +1510,9 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=400, detail="JSON body must be an object")
         return body
 
-    def _resolve_bulk_paths(raw_paths: object, *, follow_final: bool = True) -> list[Path]:
+    def _resolve_bulk_paths(
+        raw_paths: object, *, follow_final: bool = True
+    ) -> list[Path]:
         if not isinstance(raw_paths, list):
             raise HTTPException(status_code=400, detail="paths must be a list")
         if not raw_paths:
@@ -1632,9 +1624,7 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             zip_bytes = await anyio.to_thread.run_sync(_zip_selected, paths, base_path)  # type: ignore[reportAttributeAccessIssue]
         except OSError as exc:
-            raise _filesystem_http_error(
-                exc, "Could not create that archive"
-            ) from exc
+            raise _filesystem_http_error(exc, "Could not create that archive") from exc
         response = Response(
             zip_bytes,
             media_type="application/zip",
@@ -2434,10 +2424,7 @@ def create_app(settings: Settings) -> FastAPI:
                 return Response(status_code=201)
             _reject_sensitive_path(fspath)
             response = mkcol_response(fspath)
-            if (
-                response.status_code == 403
-                and _wants_error_details(request)
-            ):
+            if response.status_code == 403 and _wants_error_details(request):
                 response = _permission_denied_response(request, "MKCOL")
             await _record_semantic_audit(
                 user=user,
@@ -2464,10 +2451,7 @@ def create_app(settings: Settings) -> FastAPI:
             response = await copy_response(
                 fspath, dest, overwrite, dispose=_trash_displaced(dest, user)
             )
-            if (
-                response.status_code == 403
-                and _wants_error_details(request)
-            ):
+            if response.status_code == 403 and _wants_error_details(request):
                 response = _permission_denied_response(request, "COPY")
             await _record_semantic_audit(
                 user=user,
@@ -2498,10 +2482,7 @@ def create_app(settings: Settings) -> FastAPI:
             response = await move_response(
                 fspath, dest, overwrite, dispose=_trash_displaced(dest, user)
             )
-            if (
-                response.status_code == 403
-                and _wants_error_details(request)
-            ):
+            if response.status_code == 403 and _wants_error_details(request):
                 response = _permission_denied_response(request, "MOVE")
             await _record_semantic_audit(
                 user=user,

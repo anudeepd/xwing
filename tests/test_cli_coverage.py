@@ -19,7 +19,9 @@ def test_serve_removed_flags_and_log_file(monkeypatch, tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     for flag in ("--read-users", "--write-users", "--admin-users"):
-        result, _ = _run(monkeypatch, tmp_path, "serve", "--root", str(root), "--no-open", flag, "x")
+        result, _ = _run(
+            monkeypatch, tmp_path, "serve", "--root", str(root), "--no-open", flag, "x"
+        )
         assert result.exit_code != 0
         assert "was removed" in result.output
 

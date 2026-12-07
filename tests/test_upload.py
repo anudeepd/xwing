@@ -367,11 +367,14 @@ class TestUploadAuth:
     def test_write_blocked_when_require_auth(self, root, tmp_dir):
         settings = Settings(root_dir=root, tmp_dir=tmp_dir, require_auth=True)
         with TestClient(create_app(settings)) as c:
-            assert c.post(
-                f"/_upload/{'a' * 32}/chunk",
-                params={"offset": 0, "sha256": "0" * 64},
-                content=b"x",
-            ).status_code == 403
+            assert (
+                c.post(
+                    f"/_upload/{'a' * 32}/chunk",
+                    params={"offset": 0, "sha256": "0" * 64},
+                    content=b"x",
+                ).status_code
+                == 403
+            )
             assert c.post(f"/_upload/{'a' * 32}/complete").status_code == 403
             assert c.get(f"/_upload/{'a' * 32}").status_code == 403
 
@@ -453,7 +456,9 @@ class TestStaleSessionCleanup:
 
 
 class TestUploadAudit:
-    def test_completed_upload_audits_the_final_path(self, root, tmp_dir, users_yaml, tmp_path):
+    def test_completed_upload_audits_the_final_path(
+        self, root, tmp_dir, users_yaml, tmp_path
+    ):
         from xwing import audit_store
 
         db_path = tmp_path / "audit.db"
@@ -595,29 +600,38 @@ def test_admin_can_read_upload_diagnostics(root, tmp_dir, users_yaml):
     )
     headers = {"X-Forwarded-User": "alice"}
     with TestClient(create_app(settings)) as c:
-        assert c.post(
-            "/_upload/diagnostics",
-            json={
-                "event": "failed",
-                "transport": "binary_post",
-                "code": "TRANSPORT_DROPPED",
-            },
-            headers=headers,
-        ).status_code == 200
+        assert (
+            c.post(
+                "/_upload/diagnostics",
+                json={
+                    "event": "failed",
+                    "transport": "binary_post",
+                    "code": "TRANSPORT_DROPPED",
+                },
+                headers=headers,
+            ).status_code
+            == 200
+        )
         response = c.get("/_upload/diagnostics", headers=headers)
     assert response.status_code == 200
     assert response.json()["reports"][0]["code"] == "TRANSPORT_DROPPED"
 
 
 def test_upload_diagnostics_rejects_malformed_reports(client):
-    assert client.post(
-        "/_upload/diagnostics",
-        content=b"x" * (16 * 1024 + 1),
-        headers={"Content-Type": "application/json"},
-    ).status_code == 413
-    assert client.post(
-        "/_upload/diagnostics",
-        content=b"{",
-        headers={"Content-Type": "application/json"},
-    ).status_code == 400
+    assert (
+        client.post(
+            "/_upload/diagnostics",
+            content=b"x" * (16 * 1024 + 1),
+            headers={"Content-Type": "application/json"},
+        ).status_code
+        == 413
+    )
+    assert (
+        client.post(
+            "/_upload/diagnostics",
+            content=b"{",
+            headers={"Content-Type": "application/json"},
+        ).status_code
+        == 400
+    )
     assert client.post("/_upload/diagnostics", json=[]).status_code == 400

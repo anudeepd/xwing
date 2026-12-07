@@ -34,15 +34,19 @@ def _settings(
     users = tmp_path / "users.yaml"
     users.write_text("users:\n  admin: rwd\n  alice: rwd\n")
     if not ldap:
-        return Settings(
-            root_dir=root,
-            tmp_dir=tmp_dir,
-            require_auth=True,
-            users_config=users,
-            admin_users=["admin"],
-            trusted_auth_proxies=["testclient"],
-            audit_db=audit_db,
-        ), users, None
+        return (
+            Settings(
+                root_dir=root,
+                tmp_dir=tmp_dir,
+                require_auth=True,
+                users_config=users,
+                admin_users=["admin"],
+                trusted_auth_proxies=["testclient"],
+                audit_db=audit_db,
+            ),
+            users,
+            None,
+        )
 
     ldap_yaml = tmp_path / "ldapgate.yaml"
     ldap_yaml.write_text(
@@ -123,20 +127,26 @@ def test_log_file_asset_manifest_and_reload_factory(tmp_path, monkeypatch):
     ldap_env.write_text("ldap: {}\n")
     monkeypatch.setenv("XWING_LDAP_CONFIG", str(ldap_env))
     captured = []
-    monkeypatch.setattr(app_module, "create_app", lambda settings: captured.append(settings) or object())
+    monkeypatch.setattr(
+        app_module, "create_app", lambda settings: captured.append(settings) or object()
+    )
     app_module.create_app_reload()
     assert captured and captured[0].listen_port == 9001
 
 
-def test_ldapgate_missing_package_is_a_startup_error(root, tmp_dir, tmp_path, monkeypatch):
+def test_ldapgate_missing_package_is_a_startup_error(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     ldap = tmp_path / "ldap.yaml"
     ldap.write_text("ldap: {}\n")
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, ldap_config=ldap)
     real_import = builtins.__import__
+
     def fail_import(name, *args, **kwargs):
         if name.startswith("ldapgate"):
             raise ImportError(name)
         return real_import(name, *args, **kwargs)
+
     monkeypatch.setattr(builtins, "__import__", fail_import)
     with pytest.raises(RuntimeError, match="ldapgate is not installed"):
         create_app(settings)
@@ -151,7 +161,9 @@ def test_generic_audit_details_and_skip_paths(root, tmp_dir, tmp_path, monkeypat
         client.post(
             "/unknown",
             headers={**ALICE, "content-type": "application/json"},
-            content=json.dumps({"password": "secret", "token": "token", "ok": 1}).encode(),
+            content=json.dumps(
+                {"password": "secret", "token": "token", "ok": 1}
+            ).encode(),
         )
         client.post(
             "/unknown",
@@ -163,15 +175,37 @@ def test_generic_audit_details_and_skip_paths(root, tmp_dir, tmp_path, monkeypat
             headers={**ALICE, "content-type": "application/json"},
             content=b"{bad",
         )
-        client.post("/unknown", headers={**ALICE, "content-type": "application/octet-stream"}, content=b"x")
-        client.post("/unknown", headers={**ALICE, "content-length": "not-a-number"}, content=b"x")
-        client.post("/unknown", headers={**ALICE, "content-type": "text/plain"}, content=b"x" * 33_000)
-        client.post("/unknown", headers={**ALICE, "content-type": "text/plain"}, content=b"")
-        client.post("/unknown", content=iter([b"streamed"]))
-        client.post("/unknown", headers={**ALICE, "content-type": "application/json"}, content=b'{"a": "b"}')
         client.post(
             "/unknown",
-            headers={**ALICE, "Content-Length": "not-a-number", "content-type": "text/plain"},
+            headers={**ALICE, "content-type": "application/octet-stream"},
+            content=b"x",
+        )
+        client.post(
+            "/unknown",
+            headers={**ALICE, "content-length": "not-a-number"},
+            content=b"x",
+        )
+        client.post(
+            "/unknown",
+            headers={**ALICE, "content-type": "text/plain"},
+            content=b"x" * 33_000,
+        )
+        client.post(
+            "/unknown", headers={**ALICE, "content-type": "text/plain"}, content=b""
+        )
+        client.post("/unknown", content=iter([b"streamed"]))
+        client.post(
+            "/unknown",
+            headers={**ALICE, "content-type": "application/json"},
+            content=b'{"a": "b"}',
+        )
+        client.post(
+            "/unknown",
+            headers={
+                **ALICE,
+                "Content-Length": "not-a-number",
+                "content-type": "text/plain",
+            },
             content=b"",
         )
         client.post(
@@ -182,10 +216,16 @@ def test_generic_audit_details_and_skip_paths(root, tmp_dir, tmp_path, monkeypat
 
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         assert client.post("/unknown", content=b"x").status_code == 405
+
         async def fail(**kwargs):
             raise RuntimeError("audit down")
+
         monkeypatch.setattr(app_module.audit_store, "record_event_async", fail)
-        assert client.post("/unknown", headers=ALICE, content=b"x").status_code in {200, 404, 405}
+        assert client.post("/unknown", headers=ALICE, content=b"x").status_code in {
+            200,
+            404,
+            405,
+        }
 
     events = audit_store.list_events(db, username="alice")
     details = [event["details"] for event in events]
@@ -193,11 +233,15 @@ def test_generic_audit_details_and_skip_paths(root, tmp_dir, tmp_path, monkeypat
     assert any("plain text" in (item or "") for item in details)
 
 
-def test_semantic_audit_failure_does_not_fail_the_write(root, tmp_dir, tmp_path, monkeypatch):
+def test_semantic_audit_failure_does_not_fail_the_write(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     db = tmp_path / "audit.db"
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, audit_db=db)
+
     async def fail(**kwargs):
         raise RuntimeError("audit down")
+
     monkeypatch.setattr(app_module.audit_store, "record_event_async", fail)
     with TestClient(create_app(settings)) as client:
         response = client.put("/x.txt", headers=ALICE, content=b"x")
@@ -209,10 +253,25 @@ def test_webdav_destination_and_ignored_paths(root, tmp_dir, users_yaml):
     (root / "src.txt").write_text("x")
     (root / ".DS_Store").write_text("ignored")
     with TestClient(create_app(settings)) as client:
-        assert client.request("MOVE", "/src.txt", headers={"Destination": "//host/path"}).status_code == 400
+        assert (
+            client.request(
+                "MOVE", "/src.txt", headers={"Destination": "//host/path"}
+            ).status_code
+            == 400
+        )
         assert client.request("MOVE", "/src.txt", headers={}).status_code == 400
-        assert client.request("COPY", "/.DS_Store", headers={"Destination": "/copy"}).status_code == 201
-        assert client.request("MOVE", "/.DS_Store", headers={"Destination": "/moved"}).status_code == 204
+        assert (
+            client.request(
+                "COPY", "/.DS_Store", headers={"Destination": "/copy"}
+            ).status_code
+            == 201
+        )
+        assert (
+            client.request(
+                "MOVE", "/.DS_Store", headers={"Destination": "/moved"}
+            ).status_code
+            == 204
+        )
         assert client.get("/.DS_Store").status_code == 404
 
 
@@ -235,12 +294,37 @@ def test_bulk_validation_zip_limits_and_missing_paths(root, tmp_dir, users_yaml)
             {"paths": ["/.DS_Store"]},
         ):
             assert client.post("/_bulk/zip", json=body).status_code == 400
-        assert client.post("/_bulk/zip", content=b"{bad", headers={"content-type": "application/json"}).status_code == 400
-        assert client.post("/_bulk/zip", json={"paths": ["/missing"]}).status_code == 404
-        assert client.post("/_bulk/zip", json={"paths": ["/dir"], "base": 4}).status_code == 400
-        assert client.post("/_bulk/zip", json={"paths": ["/dir"], "base": "/missing"}).status_code == 404
-        assert client.post("/_bulk/zip", json={"paths": ["/dir/a.txt"], "base": "/dir"}).status_code == 413
-        assert client.post("/_bulk/delete", json={"paths": ["/missing"]}).status_code == 404
+        assert (
+            client.post(
+                "/_bulk/zip",
+                content=b"{bad",
+                headers={"content-type": "application/json"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post("/_bulk/zip", json={"paths": ["/missing"]}).status_code == 404
+        )
+        assert (
+            client.post("/_bulk/zip", json={"paths": ["/dir"], "base": 4}).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir"], "base": "/missing"}
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir/a.txt"], "base": "/dir"}
+            ).status_code
+            == 413
+        )
+        assert (
+            client.post("/_bulk/delete", json={"paths": ["/missing"]}).status_code
+            == 404
+        )
 
 
 def test_restore_candidate_conflicts_and_missing_trash(root, tmp_dir, users_yaml):
@@ -268,7 +352,9 @@ def test_restore_candidate_conflicts_and_missing_trash(root, tmp_dir, users_yaml
         assert client.post(f"/api/restore/{transaction}").status_code == 200
 
 
-def test_edit_root_and_permission_denied_listing(root, tmp_dir, users_yaml, monkeypatch):
+def test_edit_root_and_permission_denied_listing(
+    root, tmp_dir, users_yaml, monkeypatch
+):
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
     (root / "x.txt").write_text("hello")
     with TestClient(create_app(settings)) as client:
@@ -286,11 +372,18 @@ def test_edit_root_and_permission_denied_listing(root, tmp_dir, users_yaml, monk
 def test_put_error_paths_and_invalid_length(root, tmp_dir, users_yaml, monkeypatch):
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.put("/bad.txt", headers={"content-length": "abc"}, content=b"x").status_code == 204
+        assert (
+            client.put(
+                "/bad.txt", headers={"content-length": "abc"}, content=b"x"
+            ).status_code
+            == 204
+        )
         monkeypatch.setattr(
             app_module,
             "stream_to_sink",
-            lambda *args, **kwargs: (_ for _ in ()).throw(app_module.HTTPException(status_code=413, detail="no")),
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                app_module.HTTPException(status_code=413, detail="no")
+            ),
         )
         assert client.put("/too-big.txt", content=b"x").status_code == 413
         monkeypatch.setattr(
@@ -302,7 +395,9 @@ def test_put_error_paths_and_invalid_length(root, tmp_dir, users_yaml, monkeypat
         monkeypatch.setattr(
             app_module,
             "stream_to_sink",
-            lambda *args, **kwargs: (_ for _ in ()).throw(app_module.ClientDisconnect("gone")),
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                app_module.ClientDisconnect("gone")
+            ),
         )
         assert client.put("/gone.txt", content=b"x").status_code == 499
         monkeypatch.setattr(
@@ -313,7 +408,9 @@ def test_put_error_paths_and_invalid_length(root, tmp_dir, users_yaml, monkeypat
         assert client.put("/cancel.txt", content=b"x").status_code == 500
 
 
-def test_ignored_delete_and_failed_trash_persist(root, tmp_dir, users_yaml, monkeypatch):
+def test_ignored_delete_and_failed_trash_persist(
+    root, tmp_dir, users_yaml, monkeypatch
+):
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
     (root / ".DS_Store").write_text("ignored")
     (root / ".Trashes").mkdir()
@@ -338,11 +435,31 @@ def test_bulk_zip_more_edges(root, tmp_dir, users_yaml, monkeypatch):
     (root / "link").symlink_to(root / "dir", target_is_directory=True)
     with TestClient(create_app(settings)) as client:
         assert client.post("/_bulk/zip", json=[]).status_code == 400
-        assert client.post("/_bulk/zip", json={"paths": ["/dir/a.txt"], "base": "/dir/sub"}).status_code == 200
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir/a.txt"], "base": "/dir/sub"}
+            ).status_code
+            == 200
+        )
         assert client.post("/_bulk/zip", json={"paths": ["/link"]}).status_code == 200
-        assert client.post("/_bulk/zip", json={"paths": ["/dir"], "base": "/dir"}).status_code == 200
-        assert client.post("/_bulk/zip", json={"paths": ["/dir"], "base": "/../outside"}).status_code == 403
-        assert client.post("/_bulk/zip", json={"paths": ["/dir", "/dir/a.txt"]}).status_code == 200
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir"], "base": "/dir"}
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir"], "base": "/../outside"}
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/_bulk/zip", json={"paths": ["/dir", "/dir/a.txt"]}
+            ).status_code
+            == 200
+        )
 
 
 def test_zip_skips_non_utf8_and_special_files(root, tmp_dir, users_yaml):
@@ -377,11 +494,14 @@ def test_zip_finish_is_idempotent(root, tmp_dir, users_yaml, monkeypatch):
     (root / "dir").mkdir()
     (root / "dir" / "x.txt").write_text("x")
     from starlette.responses import Response
+
     captured = []
+
     class Capture(Response):
         def __init__(self, *args, on_done=None, **kwargs):
             captured.append(on_done)
             super().__init__(content=b"", status_code=200)
+
     monkeypatch.setattr(app_module, "_ReleasingStreamingResponse", Capture)
     with TestClient(create_app(settings)) as client:
         assert client.get("/dir?zip").status_code == 200
@@ -410,19 +530,31 @@ def test_bulk_outside_paths_and_top_level_dedup(root, tmp_dir, users_yaml, monke
     (root / "dir").mkdir()
     (root / "dir" / "a.txt").write_text("a")
     with TestClient(create_app(settings)) as client:
-        assert client.post("/_bulk/delete", json={"paths": ["/outlink"]}).status_code == 200
-        assert client.post("/_bulk/delete", json={"paths": ["/dir", "/dir/a.txt"]}).status_code == 200
+        assert (
+            client.post("/_bulk/delete", json={"paths": ["/outlink"]}).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/_bulk/delete", json={"paths": ["/dir", "/dir/a.txt"]}
+            ).status_code
+            == 200
+        )
 
 
 def test_zip_archive_growth_hits_build_limit(root, tmp_dir, users_yaml, monkeypatch):
-    settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml, max_upload_bytes=3)
+    settings = Settings(
+        root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml, max_upload_bytes=3
+    )
     (root / "dir").mkdir()
     (root / "dir" / "a.txt").write_text("abcd")
     original_stat = Path.stat
+
     def stat(self, *args, **kwargs):
         if self.name == "a.txt":
             return SimpleNamespace(st_size=0, st_mtime=0, st_mode=0o100644)
         return original_stat(self, *args, **kwargs)
+
     monkeypatch.setattr(Path, "stat", stat)
     with TestClient(create_app(settings)) as client:
         assert client.get("/dir?zip").status_code == 413
@@ -438,14 +570,19 @@ def test_overwrite_copy_logs_trash_failure(root, tmp_dir, users_yaml, monkeypatc
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError("trash")),
     )
     with TestClient(create_app(settings)) as client:
-        assert client.request(
-            "COPY",
-            "/src.txt",
-            headers={"Destination": "/dest.txt"},
-        ).status_code == 204
+        assert (
+            client.request(
+                "COPY",
+                "/src.txt",
+                headers={"Destination": "/dest.txt"},
+            ).status_code
+            == 204
+        )
 
 
-def test_restore_another_user_and_candidate_exhaustion(root, tmp_dir, tmp_path, monkeypatch):
+def test_restore_another_user_and_candidate_exhaustion(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=False)
     settings.users_config.write_text("users:\n  admin: rwd\n  alice: rwd\n  bob: rwd\n")
     settings._user_config = UserConfig(settings.users_config)
@@ -453,9 +590,16 @@ def test_restore_another_user_and_candidate_exhaustion(root, tmp_dir, tmp_path, 
     with TestClient(create_app(settings)) as client:
         deleted = client.delete("/owned.txt", headers=ALICE)
         transaction = deleted.json()["transaction_id"]
-        assert client.post(f"/api/restore/{transaction}", headers={"X-Forwarded-User": "bob"}).status_code == 403
+        assert (
+            client.post(
+                f"/api/restore/{transaction}", headers={"X-Forwarded-User": "bob"}
+            ).status_code
+            == 403
+        )
         monkeypatch.setattr(app_module.os.path, "lexists", lambda path: True)
-        assert client.post(f"/api/restore/{transaction}", headers=ALICE).status_code == 409
+        assert (
+            client.post(f"/api/restore/{transaction}", headers=ALICE).status_code == 409
+        )
 
 
 def test_admin_access_users_errors_and_wildcard(root, tmp_dir, tmp_path, monkeypatch):
@@ -474,17 +618,44 @@ def test_admin_access_users_errors_and_wildcard(root, tmp_dir, tmp_path, monkeyp
         assert client.get("/api/admin/users", headers=ADMIN).status_code == 500
         users.write_text("users:\n  '*': rwd\n")
         assert client.get("/api/admin/users", headers=ADMIN).status_code == 200
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "*", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 400
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bad/name", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 400
-        assert client.delete("/api/admin/users/missing", headers=ADMIN).status_code == 404
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "*",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bad/name",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 400
+        )
+        assert (
+            client.delete("/api/admin/users/missing", headers=ADMIN).status_code == 404
+        )
 
     settings, users, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=False)
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.get("/api/admin/users", headers={"X-Forwarded-User": ""}).status_code == 403
+        assert (
+            client.get("/api/admin/users", headers={"X-Forwarded-User": ""}).status_code
+            == 403
+        )
         monkeypatch.setattr(
             app_module.UserConfig,
             "_parse",
-            staticmethod(lambda username, value: (_ for _ in ()).throw(ValueError("bad perm"))),
+            staticmethod(
+                lambda username, value: (_ for _ in ()).throw(ValueError("bad perm"))
+            ),
         )
         response = client.get("/api/admin/users", headers=ADMIN)
         assert response.status_code == 400
@@ -501,20 +672,37 @@ def test_admin_user_update_and_ldap_session_hooks(root, tmp_dir, tmp_path, monke
         root, tmp_dir, tmp_path, monkeypatch, ldap=True, manager=manager
     )
     with TestClient(create_app(settings)) as client:
-        payload = {"username": "alice", "permissions": {"read": True, "write": True, "delete": True}}
-        assert client.post("/api/admin/users", headers=ADMIN, json=payload).status_code == 200
+        payload = {
+            "username": "alice",
+            "permissions": {"read": True, "write": True, "delete": True},
+        }
+        assert (
+            client.post("/api/admin/users", headers=ADMIN, json=payload).status_code
+            == 200
+        )
         assert "alice" in restored
         assert client.delete("/api/admin/users/alice", headers=ADMIN).status_code == 200
         assert "alice" in revoked
         assert loaded.ldap.allowed_users == ["admin"]
 
-    no_revoke = SimpleNamespace(restore_user_sessions=lambda username: None, revoke_user_sessions=None)
-    settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=True, manager=no_revoke)
+    no_revoke = SimpleNamespace(
+        restore_user_sessions=lambda username: None, revoke_user_sessions=None
+    )
+    settings, _, _ = _settings(
+        root, tmp_dir, tmp_path, monkeypatch, ldap=True, manager=no_revoke
+    )
     with TestClient(create_app(settings)) as client:
-        assert client.delete("/api/admin/users/alice", headers=ADMIN).json()["revoked_sessions"] == 0
+        assert (
+            client.delete("/api/admin/users/alice", headers=ADMIN).json()[
+                "revoked_sessions"
+            ]
+            == 0
+        )
 
 
-def test_empty_ldap_allowlist_and_user_config_exception(root, tmp_dir, tmp_path, monkeypatch):
+def test_empty_ldap_allowlist_and_user_config_exception(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=True)
     settings.admin_users = []
     monkeypatch.setattr(Settings, "is_admin_user", lambda self, user: True)
@@ -527,13 +715,18 @@ def test_empty_ldap_allowlist_and_user_config_exception(root, tmp_dir, tmp_path,
     monkeypatch.setattr(
         app_module,
         "UserConfig",
-        lambda path: (_ for _ in ()).throw(app_module.HTTPException(status_code=409, detail="config")),
+        lambda path: (_ for _ in ()).throw(
+            app_module.HTTPException(status_code=409, detail="config")
+        ),
     )
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         response = client.post(
             "/api/admin/users",
             headers=ADMIN,
-            json={"username": "new", "permissions": {"read": True, "write": False, "delete": False}},
+            json={
+                "username": "new",
+                "permissions": {"read": True, "write": False, "delete": False},
+            },
         )
         assert response.status_code == 409
 
@@ -547,7 +740,9 @@ def test_ldap_config_errors_and_validation(root, tmp_dir, tmp_path, monkeypatch)
     config = types.ModuleType("ldapgate.config")
     middleware = types.ModuleType("ldapgate.middleware")
     config.load_config = lambda path: SimpleNamespace(
-        proxy=SimpleNamespace(static_paths=[], idle_timeout=0, trusted_proxies=[], session_cookie_name="x"),
+        proxy=SimpleNamespace(
+            static_paths=[], idle_timeout=0, trusted_proxies=[], session_cookie_name="x"
+        ),
         ldap=SimpleNamespace(allowed_users=[]),
     )
     middleware.add_ldap_auth = lambda *args, **kwargs: None
@@ -556,112 +751,248 @@ def test_ldap_config_errors_and_validation(root, tmp_dir, tmp_path, monkeypatch)
     monkeypatch.setitem(sys.modules, "ldapgate.middleware", middleware)
     # The configured file does not exist: admin save hits the 404 branch.
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 404
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 404
+        )
 
     settings.ldap_config.write_text("{bad")
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 500
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 500
+        )
 
 
-def test_ldap_validation_import_and_unlink_failures(root, tmp_dir, tmp_path, monkeypatch):
+def test_ldap_validation_import_and_unlink_failures(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=True)
     real_import = builtins.__import__
     fail_import = False
+
     def guarded_import(name, *args, **kwargs):
         if fail_import and name.startswith("ldapgate"):
             raise ImportError(name)
         return real_import(name, *args, **kwargs)
+
     monkeypatch.setattr(builtins, "__import__", guarded_import)
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         fail_import = True
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 503
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 503
+        )
         fail_import = False
-        sys.modules["ldapgate.config"].load_config = lambda path: (_ for _ in ()).throw(ValueError("bad ldap"))
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 400
+        sys.modules["ldapgate.config"].load_config = lambda path: (_ for _ in ()).throw(
+            ValueError("bad ldap")
+        )
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 400
+        )
 
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=True)
     original_unlink = Path.unlink
+
     def fail_unlink(self, *args, **kwargs):
         if self.name.startswith(".ldapgate.yaml."):
             raise OSError("unlink")
         return original_unlink(self, *args, **kwargs)
+
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         monkeypatch.setattr(Path, "unlink", fail_unlink)
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 200
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 200
+        )
 
 
 def test_ldap_document_is_not_a_mapping(root, tmp_dir, tmp_path, monkeypatch):
-    settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=True, ldap_document="[1]\n")
+    settings, _, _ = _settings(
+        root, tmp_dir, tmp_path, monkeypatch, ldap=True, ldap_document="[1]\n"
+    )
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         response = client.post(
             "/api/admin/users",
             headers=ADMIN,
-            json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}},
+            json={
+                "username": "bob",
+                "permissions": {"read": True, "write": False, "delete": False},
+            },
         )
         assert response.status_code == 500
     settings.ldap_config.write_text("[]")
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 500
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 500
+        )
     settings.ldap_config.write_text("ldap: []\n")
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.post("/api/admin/users", headers=ADMIN, json={"username": "bob", "permissions": {"read": True, "write": False, "delete": False}}).status_code == 500
+        assert (
+            client.post(
+                "/api/admin/users",
+                headers=ADMIN,
+                json={
+                    "username": "bob",
+                    "permissions": {"read": True, "write": False, "delete": False},
+                },
+            ).status_code
+            == 500
+        )
 
 
 def test_admin_activity_and_purge_validation(root, tmp_dir, tmp_path, monkeypatch):
-    settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=False, audit_db=None)
+    settings, _, _ = _settings(
+        root, tmp_dir, tmp_path, monkeypatch, ldap=False, audit_db=None
+    )
     settings.audit_db = None
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-        assert client.get("/api/admin/activity?scope=bad", headers=ADMIN).status_code == 400
-        assert client.get("/api/admin/activity?limit=bad", headers=ADMIN).status_code == 400
+        assert (
+            client.get("/api/admin/activity?scope=bad", headers=ADMIN).status_code
+            == 400
+        )
+        assert (
+            client.get("/api/admin/activity?limit=bad", headers=ADMIN).status_code
+            == 400
+        )
         assert client.get("/api/admin/activity", headers=ADMIN).status_code == 200
-        assert client.delete("/api/admin/activity?older_than_days=bad", headers=ADMIN).status_code == 400
-        assert client.delete("/api/admin/activity?older_than_days=0", headers=ADMIN).status_code == 400
+        assert (
+            client.delete(
+                "/api/admin/activity?older_than_days=bad", headers=ADMIN
+            ).status_code
+            == 400
+        )
+        assert (
+            client.delete(
+                "/api/admin/activity?older_than_days=0", headers=ADMIN
+            ).status_code
+            == 400
+        )
         metrics = client.get("/api/admin/metrics", headers=ADMIN)
         assert metrics.status_code == 200
         assert metrics.json()["activity_events"] == 0
 
 
-def test_admin_trash_missing_and_directory_actions(root, tmp_dir, tmp_path, monkeypatch):
+def test_admin_trash_missing_and_directory_actions(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     settings, _, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=False)
     (root / "dir").mkdir()
     (root / "dir" / "x.txt").write_text("x")
     (root / "file.txt").write_text("f")
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         deleted_dir = client.delete("/dir", headers=ALICE).json()["transaction_id"]
-        deleted_file = client.delete("/file.txt", headers=ALICE).json()["transaction_id"]
-        assert client.post("/api/admin/trash/restore", headers=ADMIN, json={"transaction_ids": []}).status_code == 400
-        assert client.post("/api/admin/trash/restore", headers=ADMIN, json={"transaction_ids": ["missing"]}).status_code == 404
-        assert client.post("/api/admin/trash/missing/restore", headers=ADMIN).status_code == 404
-        assert client.delete("/api/admin/trash/missing", headers=ADMIN).status_code == 404
+        deleted_file = client.delete("/file.txt", headers=ALICE).json()[
+            "transaction_id"
+        ]
+        assert (
+            client.post(
+                "/api/admin/trash/restore", headers=ADMIN, json={"transaction_ids": []}
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/admin/trash/restore",
+                headers=ADMIN,
+                json={"transaction_ids": ["missing"]},
+            ).status_code
+            == 404
+        )
+        assert (
+            client.post("/api/admin/trash/missing/restore", headers=ADMIN).status_code
+            == 404
+        )
+        assert (
+            client.delete("/api/admin/trash/missing", headers=ADMIN).status_code == 404
+        )
         trash = client.get("/api/admin/trash", headers=ADMIN)
         assert trash.status_code == 200
-        assert client.delete(f"/api/admin/trash/{deleted_dir}", headers=ADMIN).status_code == 200
+        assert (
+            client.delete(f"/api/admin/trash/{deleted_dir}", headers=ADMIN).status_code
+            == 200
+        )
         for item in (root / ".xwing-trash").iterdir():
             if item.name != ".index.json":
                 if item.is_dir():
                     import shutil
+
                     shutil.rmtree(item)
                 else:
                     item.unlink()
         assert client.get("/api/admin/trash", headers=ADMIN).status_code == 200
-        assert client.post(f"/api/admin/trash/{deleted_file}/restore", headers=ADMIN).status_code == 200
+        assert (
+            client.post(
+                f"/api/admin/trash/{deleted_file}/restore", headers=ADMIN
+            ).status_code
+            == 200
+        )
         (root / "third.txt").write_text("third")
         third = client.delete("/third.txt", headers=ALICE).json()["transaction_id"]
         for item in (root / ".xwing-trash").iterdir():
             if item.name != ".index.json":
                 item.unlink()
-        assert client.delete(f"/api/admin/trash/{third}", headers=ADMIN).status_code == 200
+        assert (
+            client.delete(f"/api/admin/trash/{third}", headers=ADMIN).status_code == 200
+        )
         (root / ".xwing-trash" / "orphan-dir").mkdir()
         assert client.delete("/api/admin/trash", headers=ADMIN).status_code == 200
 
 
-def test_admin_metrics_storage_error_and_ldap_helpers(root, tmp_dir, tmp_path, monkeypatch):
+def test_admin_metrics_storage_error_and_ldap_helpers(
+    root, tmp_dir, tmp_path, monkeypatch
+):
     settings, users, _ = _settings(root, tmp_dir, tmp_path, monkeypatch, ldap=False)
     settings.audit_db = None
     (root / "file.txt").write_text("x")
     with TestClient(create_app(settings)) as client:
         original_stat = Path.stat
         stat_calls = 0
+
         def fail_stat(self, *args, **kwargs):
             nonlocal stat_calls
             if self.name == "file.txt":
@@ -669,6 +1000,7 @@ def test_admin_metrics_storage_error_and_ldap_helpers(root, tmp_dir, tmp_path, m
                 if stat_calls > 2:
                     raise OSError("stat")
             return original_stat(self, *args, **kwargs)
+
         monkeypatch.setattr(Path, "stat", fail_stat)
         response = client.get("/api/admin/metrics", headers=ADMIN)
         assert response.status_code == 200
@@ -676,8 +1008,12 @@ def test_admin_metrics_storage_error_and_ldap_helpers(root, tmp_dir, tmp_path, m
     proxy = SimpleNamespace()
     app_module._ensure_ldapgate_static_paths(SimpleNamespace(proxy=None))
     app_module._ensure_ldapgate_cookie_name(SimpleNamespace(proxy=None))
-    app_module._sync_ldapgate_trusted_proxies(SimpleNamespace(proxy=proxy), Settings(root_dir=root))
-    app_module._sync_ldapgate_trusted_proxies(SimpleNamespace(proxy=None), Settings(root_dir=root))
+    app_module._sync_ldapgate_trusted_proxies(
+        SimpleNamespace(proxy=proxy), Settings(root_dir=root)
+    )
+    app_module._sync_ldapgate_trusted_proxies(
+        SimpleNamespace(proxy=None), Settings(root_dir=root)
+    )
 
 
 def test_trash_size_survives_a_vanished_child(root, tmp_dir, tmp_path, monkeypatch):
@@ -687,10 +1023,12 @@ def test_trash_size_survives_a_vanished_child(root, tmp_dir, tmp_path, monkeypat
     with TestClient(create_app(settings), raise_server_exceptions=False) as client:
         transaction = client.delete("/dir", headers=ALICE).json()["transaction_id"]
         original_stat = Path.stat
+
         def fail_stat(self, *args, **kwargs):
             if self.name == "inner.txt":
                 raise OSError("gone")
             return original_stat(self, *args, **kwargs)
+
         monkeypatch.setattr(Path, "stat", fail_stat)
         response = client.get("/api/admin/trash", headers=ADMIN)
         assert response.status_code == 200
@@ -702,7 +1040,9 @@ def test_trash_size_returns_zero_for_a_symlink(root, tmp_dir, tmp_path, monkeypa
     (root / "target.txt").write_text("target")
     (root / "link").symlink_to(root / "target.txt")
     with TestClient(create_app(settings)) as client:
-        response = client.post("/_bulk/delete", json={"paths": ["/link"]}, headers=ALICE)
+        response = client.post(
+            "/_bulk/delete", json={"paths": ["/link"]}, headers=ALICE
+        )
         assert response.status_code == 200, response.text
         response = client.get("/api/admin/trash", headers=ADMIN)
         assert response.status_code == 200

@@ -55,7 +55,9 @@ def _filesystem_http_error(exc: OSError, fallback: str) -> HTTPException:
 def _read_umask() -> int:
     # Round trip once at import (startup, before any request threads exist):
     # os.umask can only be read by setting it, which is not thread safe later.
-    mask = os.umask(0o022)  # NOSONAR(S2612) temporary read; the original mask is restored immediately.
+    mask = os.umask(
+        0o022
+    )  # NOSONAR(S2612) temporary read; the original mask is restored immediately.
     os.umask(mask)
     return mask
 
@@ -132,9 +134,7 @@ class LocalFileSink:
             raise OSError("upload sink is closed")
         fd = await self._descriptor()
         try:
-            await anyio.to_thread.run_sync(
-                _pwrite_all, fd, memoryview(data), offset
-            )
+            await anyio.to_thread.run_sync(_pwrite_all, fd, memoryview(data), offset)
         except OSError as exc:
             raise _filesystem_http_error(exc, "Upload failed") from exc
 
@@ -212,7 +212,9 @@ def create_upload_router(settings: Settings, store: UploadStore) -> APIRouter:
             size = int(body.get("size", 0))
         except (TypeError, ValueError, OverflowError):
             # OverflowError: JSON ``Infinity`` / ``1e999`` parse to float inf.
-            raise HTTPException(status_code=400, detail="size must be an integer") from None
+            raise HTTPException(
+                status_code=400, detail="size must be an integer"
+            ) from None
 
         raw_dir = body.get("dir", "")
         if not isinstance(raw_dir, str):
@@ -220,24 +222,34 @@ def create_upload_router(settings: Settings, store: UploadStore) -> APIRouter:
         try:
             dest_dir = safe_path(settings.root_dir, unquote(raw_dir))
         except PermissionError:
-            raise HTTPException(status_code=403, detail="Forbidden destination") from None
+            raise HTTPException(
+                status_code=403, detail="Forbidden destination"
+            ) from None
         # InvalidPath (NUL byte) becomes a 400 in the app's exception handler.
         if settings.is_internal_path(dest_dir) or settings.is_internal_path(
             dest_dir / filename
         ):
-            raise HTTPException(status_code=404, detail="Destination directory not found")
+            raise HTTPException(
+                status_code=404, detail="Destination directory not found"
+            )
         try:
             dest_stat = dest_dir.stat()
         except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Destination directory not found")
+            raise HTTPException(
+                status_code=404, detail="Destination directory not found"
+            )
         except OSError as exc:
             raise _filesystem_http_error(
                 exc, "Could not open the destination folder"
             ) from exc
         if not stat.S_ISDIR(dest_stat.st_mode):
-            raise HTTPException(status_code=404, detail="Destination directory not found")
+            raise HTTPException(
+                status_code=404, detail="Destination directory not found"
+            )
         if (dest_dir / filename).is_dir():
-            raise HTTPException(status_code=409, detail="A folder with that name exists")
+            raise HTTPException(
+                status_code=409, detail="A folder with that name exists"
+            )
 
         return UploadTarget(
             session_id=str(body["session_id"]),
@@ -314,9 +326,13 @@ def create_upload_diagnostics_router(settings: Settings) -> APIRouter:
         if raw_length is not None:
             try:
                 if int(raw_length) > 16 * 1024:
-                    raise HTTPException(status_code=413, detail="Diagnostic report is too large")
+                    raise HTTPException(
+                        status_code=413, detail="Diagnostic report is too large"
+                    )
             except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid Content-Length") from None
+                raise HTTPException(
+                    status_code=400, detail="Invalid Content-Length"
+                ) from None
         try:
             payload = await request.json()
         except Exception:
@@ -336,7 +352,9 @@ def create_upload_diagnostics_router(settings: Settings) -> APIRouter:
         report["user_agent"] = request.headers.get("user-agent", "")[:512]
         report["received_at"] = time.time()
         reports.append(report)
-        logger.info("upload diagnostics %s", json.dumps(report, ensure_ascii=False)[:4000])
+        logger.info(
+            "upload diagnostics %s", json.dumps(report, ensure_ascii=False)[:4000]
+        )
         return JSONResponse({"ok": True})
 
     @router.get("/diagnostics")

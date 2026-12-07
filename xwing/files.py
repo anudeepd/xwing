@@ -130,9 +130,7 @@ def _permission_node(
     return node
 
 
-def _permission_reason(
-    nodes: list[dict[str, Any]], process_user: str
-) -> str:
+def _permission_reason(nodes: list[dict[str, Any]], process_user: str) -> str:
     for node in nodes:
         if not node.get("exists"):
             continue
@@ -163,8 +161,7 @@ def filesystem_permission_context(
     """Facts an administrator needs to explain a filesystem permission denial."""
     process = _effective_identity()
     details = [
-        _permission_node(root, role, path, requires)
-        for role, path, requires in nodes
+        _permission_node(root, role, path, requires) for role, path, requires in nodes
     ]
     return {
         "operation": operation,
@@ -206,9 +203,7 @@ def filesystem_failure(
     if isinstance(exc, IsADirectoryError):
         return FilesystemFailure(409, "A folder already exists at that path")
     if isinstance(exc, FileExistsError):
-        return FilesystemFailure(
-            409, "A file or folder with that name already exists"
-        )
+        return FilesystemFailure(409, "A file or folder with that name already exists")
     status, detail = _ERRNO_FAILURES.get(exc.errno or -1, (500, fallback))
     return FilesystemFailure(status, detail)
 

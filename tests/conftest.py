@@ -65,7 +65,10 @@ def asset_url():
 
     def resolve(name: str) -> str:
         manifest = json.loads(
-            (Path(__file__).resolve().parents[1] / "xwing/static/assets/manifest.json").read_text()
+            (
+                Path(__file__).resolve().parents[1]
+                / "xwing/static/assets/manifest.json"
+            ).read_text()
         )
         return f"/static/assets/{manifest.get(name, name)}"
 

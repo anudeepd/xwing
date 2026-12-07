@@ -42,18 +42,26 @@ def _read(root: Path) -> tuple[str, dict, dict]:
     if project_name != "xwing":
         raise SystemExit(f"Expected Python distribution 'xwing', got {project_name!r}")
     if not VERSION_RE.fullmatch(version):
-        raise SystemExit(f"Expected a stable MAJOR.MINOR.PATCH version, got {version!r}")
+        raise SystemExit(
+            f"Expected a stable MAJOR.MINOR.PATCH version, got {version!r}"
+        )
 
-    init_matches = re.findall(r"(?m)^__version__\s*=\s*['\"]([^'\"]+)['\"]\s*$", init_text)
+    init_matches = re.findall(
+        r"(?m)^__version__\s*=\s*['\"]([^'\"]+)['\"]\s*$", init_text
+    )
     lock_versions = re.findall(
         r'(?m)^\[\[package\]\]\r?\nname = "xwing"\r?\nversion = "([^"]+)"\s*$',
         lock_text,
     )
     package = json.loads(package_text)
-    package_lock = json.loads((root / "scripts/package-lock.json").read_text(encoding="utf-8"))
+    package_lock = json.loads(
+        (root / "scripts/package-lock.json").read_text(encoding="utf-8")
+    )
     lock_root = package_lock.get("packages", {}).get("", {})
     versions = {
-        "xwing/__init__.py": init_matches[0] if len(init_matches) == 1 else init_matches,
+        "xwing/__init__.py": init_matches[0]
+        if len(init_matches) == 1
+        else init_matches,
         "uv.lock": lock_versions[0] if len(lock_versions) == 1 else lock_versions,
         "scripts/package.json": package.get("version"),
         "scripts/package-lock.json": package_lock.get("version"),
@@ -64,12 +72,16 @@ def _read(root: Path) -> tuple[str, dict, dict]:
         "scripts/package-lock.json": package_lock.get("name"),
         "scripts/package-lock.json packages root": lock_root.get("name"),
     }
-    wrong_names = {name: value for name, value in names.items() if value != "xwing-frontend"}
+    wrong_names = {
+        name: value for name, value in names.items() if value != "xwing-frontend"
+    }
     mismatches = {name: value for name, value in versions.items() if value != version}
     if wrong_names:
         raise SystemExit(f"Unexpected package names: {wrong_names}")
     if mismatches:
-        raise SystemExit(f"Release versions are not synchronized with {version!r}: {mismatches}")
+        raise SystemExit(
+            f"Release versions are not synchronized with {version!r}: {mismatches}"
+        )
     return version, package, package_lock
 
 
@@ -94,7 +106,9 @@ def _replace_section_value(contents: str, section: str, key: str, value: str) ->
         raise SystemExit(f"Missing TOML section [{section}]")
     section_contents = contents[header.end() :]
     next_header = re.search(r"(?m)^\[", section_contents)
-    section_end = header.end() + (next_header.start() if next_header is not None else len(section_contents))
+    section_end = header.end() + (
+        next_header.start() if next_header is not None else len(section_contents)
+    )
     updated, count = re.subn(
         rf'(?m)^({re.escape(key)}\s*=\s*)"[^"]+"\s*$',
         lambda match: f'{match.group(1)}"{value}"',
@@ -107,18 +121,24 @@ def _replace_section_value(contents: str, section: str, key: str, value: str) ->
 
 def set_version(root: Path, version: str) -> None:
     if not VERSION_RE.fullmatch(version):
-        raise SystemExit(f"Expected a stable MAJOR.MINOR.PATCH version, got {version!r}")
+        raise SystemExit(
+            f"Expected a stable MAJOR.MINOR.PATCH version, got {version!r}"
+        )
     previous, package, package_lock = _read(root)
     pyproject_text, init_text, lock_text, _ = _manifest_text(root)
 
-    pyproject_text = _replace_section_value(pyproject_text, "project", "version", version)
+    pyproject_text = _replace_section_value(
+        pyproject_text, "project", "version", version
+    )
     init_text, init_count = re.subn(
         r"(?m)^(__version__\s*=\s*['\"])[^'\"]+(['\"]\s*)$",
         lambda match: f"{match.group(1)}{version}{match.group(2)}",
         init_text,
     )
     if init_count != 1:
-        raise SystemExit(f"Expected one __version__ in xwing/__init__.py, found {init_count}")
+        raise SystemExit(
+            f"Expected one __version__ in xwing/__init__.py, found {init_count}"
+        )
     lock_text, lock_count = re.subn(
         r'(?m)(^\[\[package\]\]\r?\nname = "xwing"\r?\nversion = ")[^"]+("\s*$)',
         lambda match: f"{match.group(1)}{version}{match.group(2)}",
@@ -148,10 +168,16 @@ def set_version(root: Path, version: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("current", help="print and validate the synchronized current version")
+    commands.add_parser(
+        "current", help="print and validate the synchronized current version"
+    )
     next_command = commands.add_parser("next", help="print the next semantic version")
-    next_command.add_argument("--bump", choices=("patch", "minor", "major"), default="patch")
-    set_command = commands.add_parser("set", help="synchronize all package version files")
+    next_command.add_argument(
+        "--bump", choices=("patch", "minor", "major"), default="patch"
+    )
+    set_command = commands.add_parser(
+        "set", help="synchronize all package version files"
+    )
     set_command.add_argument("version")
     args = parser.parse_args()
     if args.command == "current":

@@ -81,9 +81,7 @@ def test_reload_reads_every_environment_setting(monkeypatch, tmp_path):
     }
 
 
-def test_reload_uses_defaults_when_optional_environment_is_unset(
-    monkeypatch, tmp_path
-):
+def test_reload_uses_defaults_when_optional_environment_is_unset(monkeypatch, tmp_path):
     captured = {}
 
     class FakeSettings:
@@ -118,17 +116,13 @@ def test_reload_uses_defaults_when_optional_environment_is_unset(
     }
 
 
-def test_generic_audit_accepts_non_object_json(
-    root, tmp_dir, tmp_path, monkeypatch
-):
+def test_generic_audit_accepts_non_object_json(root, tmp_dir, tmp_path, monkeypatch):
     recorded = []
 
     async def record(**kwargs):
         recorded.append(kwargs)
 
-    settings = _admin_settings(
-        root, tmp_dir, tmp_path, audit_db=tmp_path / "audit.db"
-    )
+    settings = _admin_settings(root, tmp_dir, tmp_path, audit_db=tmp_path / "audit.db")
     monkeypatch.setattr(app_module.audit_store, "record_event_async", record)
 
     with TestClient(create_app(settings)) as client:

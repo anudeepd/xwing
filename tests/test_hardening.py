@@ -63,7 +63,9 @@ def read_asgi(app, method, path, *, query=b"", messages=(), headers=(), send=Non
 
     asyncio.run(asyncio.wait_for(run(), 10))
     status = next(m["status"] for m in sent if m["type"] == "http.response.start")
-    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    body = b"".join(
+        m.get("body", b"") for m in sent if m["type"] == "http.response.body"
+    )
     return status, body
 
 
@@ -261,7 +263,8 @@ class TestInternalPathsHidden:
 
     def test_upload_into_trash_dir_is_404(self, internal_client, root):
         r = internal_client.post(
-            "/_upload/init", json={"filename": "x.txt", "size": 1, "dir": "/.xwing-trash/"}
+            "/_upload/init",
+            json={"filename": "x.txt", "size": 1, "dir": "/.xwing-trash/"},
         )
         assert r.status_code == 404
         r = internal_client.post(
@@ -396,9 +399,7 @@ class TestSymlinks:
         (root / "docs").mkdir()
         (root / "docs" / "a.txt").write_text("a")
         (root / "docs-link").symlink_to(root / "docs")
-        r = client.post(
-            "/_bulk/delete", json={"paths": ["/docs-link", "/docs/a.txt"]}
-        )
+        r = client.post("/_bulk/delete", json={"paths": ["/docs-link", "/docs/a.txt"]})
         assert r.status_code == 200 and r.json()["count"] == 2
         assert not (root / "docs" / "a.txt").exists()
 
@@ -426,7 +427,9 @@ class TestSymlinks:
         assert (root / "hello.txt").read_bytes() == b"changed"
         assert (root / "link").is_symlink()
 
-    def test_escaping_parent_chain_is_still_refused(self, client, root, tmp_path_factory):
+    def test_escaping_parent_chain_is_still_refused(
+        self, client, root, tmp_path_factory
+    ):
         outside = tmp_path_factory.mktemp("outside")
         (outside / "victim.txt").write_text("secret")
         (root / "escape").symlink_to(outside)

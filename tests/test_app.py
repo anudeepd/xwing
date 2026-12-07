@@ -220,9 +220,7 @@ class TestEditorTruncation:
         assert data["totalSize"] == 5
         assert data["previewBytes"] == 5
 
-    def test_file_at_full_edit_limit_is_not_truncated(
-        self, client, root, monkeypatch
-    ):
+    def test_file_at_full_edit_limit_is_not_truncated(self, client, root, monkeypatch):
         import xwing.app as app_module
 
         monkeypatch.setattr(app_module, "EDITOR_FULL_EDIT_MAX", 100)
@@ -233,9 +231,7 @@ class TestEditorTruncation:
         assert data["truncated"] is False
         assert data["content"] == "a" * 100
 
-    def test_large_file_opens_as_truncated_preview(
-        self, client, root, monkeypatch
-    ):
+    def test_large_file_opens_as_truncated_preview(self, client, root, monkeypatch):
         import xwing.app as app_module
 
         monkeypatch.setattr(app_module, "EDITOR_FULL_EDIT_MAX", 100)
@@ -270,7 +266,9 @@ class TestEditorTruncation:
         half = len(new_content) // 2
         assert send_chunk(client, upload_id, 0, new_content[:half]).status_code == 200
         assert client.get(f"/_upload/{upload_id}").json()["ranges"] == [[0, half]]
-        assert send_chunk(client, upload_id, half, new_content[half:]).status_code == 200
+        assert (
+            send_chunk(client, upload_id, half, new_content[half:]).status_code == 200
+        )
         assert client.post(f"/_upload/{upload_id}/complete").status_code == 200
         assert (root / "doc.txt").read_bytes() == new_content
 
@@ -328,7 +326,9 @@ class TestAuth:
         assert "font-src 'self'" in csp
         assert "'unsafe-inline'" not in csp
 
-    def test_app_html_revalidates_and_hashed_assets_are_immutable(self, client, asset_url):
+    def test_app_html_revalidates_and_hashed_assets_are_immutable(
+        self, client, asset_url
+    ):
         listing = client.get("/", headers=HTML)
         asset = client.get(asset_url("app.js"))
 
@@ -350,7 +350,9 @@ class TestAuth:
         is simply missing. The boot card used one to ask whether the load was a
         panel handover, and kept painting its spinner because it never ran."""
         templates = Path(__file__).parents[1] / "xwing" / "templates"
-        executable = re.compile(r"<script(?![^>]*\bsrc=)(?![^>]*application/json)[^>]*>", re.I)
+        executable = re.compile(
+            r"<script(?![^>]*\bsrc=)(?![^>]*application/json)[^>]*>", re.I
+        )
         for name in ("index.html", "admin.html", "editor.html"):
             source = (templates / name).read_text()
             assert not executable.search(source), f"{name} carries an inline script"
@@ -1494,7 +1496,9 @@ class TestAdminConsole:
         assert users.read_text() == original_users
         assert ldap_path.read_text() == original_ldap
 
-    def test_admin_page_and_user_management(self, root, tmp_dir, tmp_path, monkeypatch, asset_url):
+    def test_admin_page_and_user_management(
+        self, root, tmp_dir, tmp_path, monkeypatch, asset_url
+    ):
         settings, users, loaded_config = self._settings(
             root, tmp_dir, tmp_path, monkeypatch
         )

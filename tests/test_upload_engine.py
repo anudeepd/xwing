@@ -558,9 +558,12 @@ class TestSessionTable:
         assert restored.ranges.to_json() == [[0, 4]]
         assert restored.target.filename == "a.bin"
         assert restored.staged_path == staged
-        assert json.loads((state_dir / f"{session.session_id}.json").read_text())[
-            "version"
-        ] == 2
+        assert (
+            json.loads((state_dir / f"{session.session_id}.json").read_text())[
+                "version"
+            ]
+            == 2
+        )
 
     @pytest.mark.asyncio
     async def test_persist_creates_a_missing_manifest_path(self, tmp_path):

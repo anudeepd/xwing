@@ -125,6 +125,7 @@ def test_list_dir_permission_and_vanished_entries(monkeypatch, tmp_path):
         _FakeEntry("vanished.txt", dir_error=OSError("gone")),
         _FakeEntry("broken.txt", stat_error=OSError("broken")),
     ]
+
     class Scan:
         def __enter__(self):
             return entries
@@ -159,11 +160,14 @@ def test_list_dir_skips_non_utf8_names(tmp_path):
 
 def test_list_dir_skips_a_surrogate_name(monkeypatch, tmp_path):
     entry = _FakeEntry("\udcff")
+
     class Scan:
         def __enter__(self):
             return [entry]
+
         def __exit__(self, *args):
             return False
+
     monkeypatch.setattr(files.os, "scandir", lambda path: Scan())
     assert files.list_dir(tmp_path) == []
 
@@ -173,7 +177,9 @@ def test_list_dir_reaps_stale_staging_survives_unlink_error(monkeypatch, tmp_pat
     stale.write_text("x")
     old = 0
     os.utime(stale, (old, old))
-    monkeypatch.setattr(files.os, "unlink", lambda path: (_ for _ in ()).throw(OSError("denied")))
+    monkeypatch.setattr(
+        files.os, "unlink", lambda path: (_ for _ in ()).throw(OSError("denied"))
+    )
     assert files.list_dir(tmp_path, stale_staging_after=1) == []
 
 
@@ -189,10 +195,22 @@ def test_trash_load_rejects_each_bad_shape(tmp_path):
     records = [
         {"transaction_id": "", "items": []},
         {"transaction_id": "x", "items": [1]},
-        {"transaction_id": "x", "items": [{"original": "relative", "trash_name": "a", "kind": "file"}]},
-        {"transaction_id": "x", "items": [{"original": "/a", "trash_name": "a/b", "kind": "file"}]},
-        {"transaction_id": "x", "items": [{"original": "/a", "trash_name": "a", "kind": "link"}]},
-        {"transaction_id": "x", "items": [{"original": "/../escape", "trash_name": "a", "kind": "file"}]},
+        {
+            "transaction_id": "x",
+            "items": [{"original": "relative", "trash_name": "a", "kind": "file"}],
+        },
+        {
+            "transaction_id": "x",
+            "items": [{"original": "/a", "trash_name": "a/b", "kind": "file"}],
+        },
+        {
+            "transaction_id": "x",
+            "items": [{"original": "/a", "trash_name": "a", "kind": "link"}],
+        },
+        {
+            "transaction_id": "x",
+            "items": [{"original": "/../escape", "trash_name": "a", "kind": "file"}],
+        },
     ]
     index.write_text(json.dumps(records))
     assert trash_store.load_transactions(trash, root) == {}
@@ -216,7 +234,13 @@ def test_trash_save_skips_outside_paths_and_survives_chmod(tmp_path):
                 "outside": {
                     "user": "a",
                     "created": 1,
-                    "items": [{"original": str(tmp_path / "outside"), "trash": trash / "a", "kind": "file"}],
+                    "items": [
+                        {
+                            "original": str(tmp_path / "outside"),
+                            "trash": trash / "a",
+                            "kind": "file",
+                        }
+                    ],
                 }
             },
         )
@@ -227,8 +251,14 @@ def test_trash_save_skips_outside_paths_and_survives_chmod(tmp_path):
 
 def test_trash_save_cleans_temp_file_after_failure(monkeypatch, tmp_path):
     trash = tmp_path / ".xwing-trash"
-    monkeypatch.setattr(trash_store.os, "replace", lambda *args: (_ for _ in ()).throw(OSError("replace")))
-    monkeypatch.setattr(trash_store.os, "unlink", lambda *args: (_ for _ in ()).throw(OSError("unlink")))
+    monkeypatch.setattr(
+        trash_store.os,
+        "replace",
+        lambda *args: (_ for _ in ()).throw(OSError("replace")),
+    )
+    monkeypatch.setattr(
+        trash_store.os, "unlink", lambda *args: (_ for _ in ()).throw(OSError("unlink"))
+    )
     with pytest.raises(OSError):
         trash_store.save_transactions(
             trash,
@@ -252,7 +282,9 @@ def test_local_sink_short_writes_and_abort_errors(tmp_path, monkeypatch):
     sink = upload.LocalFileSink(tmp_path / "staged", tmp_path / "dest")
     asyncio.run(sink.write_at(0, b"data"))
     with monkeypatch.context() as patch:
-        patch.setattr(upload.os, "close", lambda fd: (_ for _ in ()).throw(OSError("close")))
+        patch.setattr(
+            upload.os, "close", lambda fd: (_ for _ in ()).throw(OSError("close"))
+        )
         asyncio.run(sink.abort())
 
     missing = upload.LocalFileSink(tmp_path / "missing", tmp_path / "dest")
@@ -325,7 +357,9 @@ def test_upload_init_rejects_non_string_dir(client):
     assert "dir must be a string" in response.text
 
 
-def test_upload_open_sink_rejects_directory_outside_root(monkeypatch, root, tmp_dir, users_yaml):
+def test_upload_open_sink_rejects_directory_outside_root(
+    monkeypatch, root, tmp_dir, users_yaml
+):
     from test_upload import init_upload, send_chunk
 
     outside = root.parent / "outside"
@@ -335,7 +369,9 @@ def test_upload_open_sink_rejects_directory_outside_root(monkeypatch, root, tmp_
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
     try:
         app = FastAPI()
-        app.include_router(upload.create_upload_router(settings, upload.build_upload_store(settings)))
+        app.include_router(
+            upload.create_upload_router(settings, upload.build_upload_store(settings))
+        )
         with TestClient(app) as client:
             init = init_upload(client, "x.txt", 1)
             put = send_chunk(client, init["upload_id"], 0, b"x")
@@ -363,18 +399,23 @@ def test_upload_open_sink_rejects_staging_path_outside_root(
 
 def test_upload_audit_error_is_logged(monkeypatch, tmp_path):
     settings = Settings(root_dir=tmp_path, audit_db=tmp_path / "audit.db")
+
     async def fail(**kwargs):
         raise RuntimeError("db down")
+
     monkeypatch.setattr(upload.audit_store, "record_event_async", fail)
-    asyncio.run(upload._record_upload_audit(
-        settings=settings, user="alice", path="/x", total_bytes=1
-    ))
+    asyncio.run(
+        upload._record_upload_audit(
+            settings=settings, user="alice", path="/x", total_bytes=1
+        )
+    )
 
 
 def test_cleanup_stale_sessions_logs_and_stops(monkeypatch):
     class Store:
         def __init__(self):
             self.calls = 0
+
         async def sweep(self):
             self.calls += 1
             if self.calls == 1:
@@ -382,11 +423,13 @@ def test_cleanup_stale_sessions_logs_and_stops(monkeypatch):
             raise RuntimeError("sweep down")
 
     sleeps = 0
+
     async def fake_sleep(seconds):
         nonlocal sleeps
         sleeps += 1
         if sleeps > 2:
             raise asyncio.CancelledError
+
     monkeypatch.setattr(upload.asyncio, "sleep", fake_sleep)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(upload.cleanup_stale_sessions(Store()))
@@ -460,7 +503,11 @@ def test_upload_diagnostics_rejects_invalid_content_length(tmp_path):
     users.write_text("users:\n  '*': rwd\n")
     settings = Settings(root_dir=tmp_path, users_config=users)
     router = upload.create_upload_diagnostics_router(settings)
-    endpoint = next(route.endpoint for route in router.routes if route.path == "/_upload/diagnostics")
+    endpoint = next(
+        route.endpoint
+        for route in router.routes
+        if route.path == "/_upload/diagnostics"
+    )
     scope = {
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -488,7 +535,12 @@ def test_chunk_without_content_length_still_enforces_request_limit(
     with client:
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "no-length-key", "filename": "x.bin", "size": 4, "dir": "/"},
+            json={
+                "upload_key": "no-length-key",
+                "filename": "x.bin",
+                "size": 4,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         store.max_request_bytes = 1
@@ -509,7 +561,12 @@ def test_chunk_client_disconnect_returns_499(root, tmp_dir, users_yaml):
     with client:
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "disconnect-key", "filename": "x.bin", "size": 4, "dir": "/"},
+            json={
+                "upload_key": "disconnect-key",
+                "filename": "x.bin",
+                "size": 4,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         sha = "0" * 64
@@ -527,9 +584,7 @@ def test_chunk_client_disconnect_returns_499(root, tmp_dir, users_yaml):
     assert result["status"] == 499
 
 
-def test_upload_router_closing_max_bytes_and_finalize_errors(
-    root, tmp_dir, users_yaml
-):
+def test_upload_router_closing_max_bytes_and_finalize_errors(root, tmp_dir, users_yaml):
     from test_upload import send_chunk
 
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
@@ -537,7 +592,12 @@ def test_upload_router_closing_max_bytes_and_finalize_errors(
     with client:
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "edge-key-one", "filename": "x.txt", "size": 1, "dir": "/"},
+            json={
+                "upload_key": "edge-key-one",
+                "filename": "x.txt",
+                "size": 1,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         session = store.get(upload_id)
@@ -556,16 +616,24 @@ def test_upload_router_closing_max_bytes_and_finalize_errors(
         class Sink:
             async def write_at(self, offset, data):
                 session.closing = True
+
             async def finalize(self):
                 pass
+
             async def abort(self):
                 pass
+
         session.sink = Sink()
         assert send_chunk(client, upload_id, 0, b"x").status_code == 409
 
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "edge-key-two", "filename": "none.txt", "size": 1, "dir": "/"},
+            json={
+                "upload_key": "edge-key-two",
+                "filename": "none.txt",
+                "size": 1,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         session = store.get(upload_id)
@@ -574,13 +642,18 @@ def test_upload_router_closing_max_bytes_and_finalize_errors(
         assert client.post(f"/_upload/{upload_id}/complete").status_code == 409
 
 
-def test_upload_complete_http_and_internal_errors(root, tmp_dir, users_yaml, monkeypatch):
+def test_upload_complete_http_and_internal_errors(
+    root, tmp_dir, users_yaml, monkeypatch
+):
     from fastapi import HTTPException
 
     settings = Settings(root_dir=root, tmp_dir=tmp_dir, users_config=users_yaml)
     client, store = _router_client(settings)
     with client:
-        for error, expected in ((HTTPException(status_code=409, detail="close"), 409), (OSError("finalize"), 500)):
+        for error, expected in (
+            (HTTPException(status_code=409, detail="close"), 409),
+            (OSError("finalize"), 500),
+        ):
             init = client.post(
                 "/_upload/init",
                 json={
@@ -592,13 +665,17 @@ def test_upload_complete_http_and_internal_errors(root, tmp_dir, users_yaml, mon
             )
             upload_id = init.json()["upload_id"]
             session = store.get(upload_id)
+
             class Sink:
                 async def write_at(self, offset, data):
                     pass
+
                 async def finalize(self):
                     raise error
+
                 async def abort(self):
                     pass
+
             session.sink = Sink()
             session.ranges.add(0, 1)
             session.staged_path = None
@@ -606,14 +683,24 @@ def test_upload_complete_http_and_internal_errors(root, tmp_dir, users_yaml, mon
 
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "edge-empty", "filename": "empty.txt", "size": 0, "dir": "/"},
+            json={
+                "upload_key": "edge-empty",
+                "filename": "empty.txt",
+                "size": 0,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         assert client.post(f"/_upload/{upload_id}/complete").status_code == 200
 
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "edge-outside", "filename": "outside.txt", "size": 0, "dir": "/"},
+            json={
+                "upload_key": "edge-outside",
+                "filename": "outside.txt",
+                "size": 0,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
         store.get(upload_id).target.directory = str(root.parent / "outside-empty")
@@ -621,11 +708,18 @@ def test_upload_complete_http_and_internal_errors(root, tmp_dir, users_yaml, mon
 
         init = client.post(
             "/_upload/init",
-            json={"upload_key": "edge-hook", "filename": "hook.txt", "size": 0, "dir": "/"},
+            json={
+                "upload_key": "edge-hook",
+                "filename": "hook.txt",
+                "size": 0,
+                "dir": "/",
+            },
         )
         upload_id = init.json()["upload_id"]
+
         async def fail(*args, **kwargs):
             raise RuntimeError("hook")
+
         monkeypatch.setattr(upload, "_record_upload_audit", fail)
         assert client.post(f"/_upload/{upload_id}/complete").status_code == 200
 
@@ -635,16 +729,21 @@ async def test_stream_to_sink_limits():
     class Request:
         def __init__(self, chunks):
             self.chunks = chunks
+
         async def stream(self):
             for chunk in self.chunks:
                 yield chunk
+
     class Sink(UploadSink):
         async def write_at(self, offset, data):
             pass
+
         async def finalize(self):
             pass
+
         async def abort(self):
             pass
+
     with pytest.raises(Exception):
         await stream_to_sink(Request([b"long"]), Sink(), max_bytes=3)
     with pytest.raises(Exception):
@@ -654,9 +753,18 @@ async def test_stream_to_sink_limits():
 
 
 def test_upload_router_rejects_bad_json_and_offsets(client):
-    assert client.post("/_upload/init", content=b"{bad", headers={"content-type": "application/json"}).status_code == 400
+    assert (
+        client.post(
+            "/_upload/init",
+            content=b"{bad",
+            headers={"content-type": "application/json"},
+        ).status_code
+        == 400
+    )
     assert client.post("/_upload/init", json=[]).status_code == 400
-    init = client.post("/_upload/init", json={"filename": "x.txt", "size": 4, "dir": "/"})
+    init = client.post(
+        "/_upload/init", json={"filename": "x.txt", "size": 4, "dir": "/"}
+    )
     upload_id = init.json()["upload_id"]
     sha = hashlib.sha256(b"x").hexdigest()
     assert (
@@ -690,6 +798,7 @@ def test_webdav_propfind_and_copy_edges(tmp_path, monkeypatch):
         @staticmethod
         def fromtimestamp(*args, **kwargs):
             raise OSError("time")
+
     monkeypatch.setattr(webdav, "datetime", BadDatetime)
     webdav._prop_response("/x", broken)
 
@@ -697,20 +806,49 @@ def test_webdav_propfind_and_copy_edges(tmp_path, monkeypatch):
     src.write_text("x")
     bad_dest = root / "missing-parent" / "dest.txt"
     assert asyncio.run(webdav.copy_response(src, bad_dest, True)).status_code == 409
-    assert asyncio.run(webdav.copy_response(root / "none", root / "x", True)).status_code == 404
+    assert (
+        asyncio.run(webdav.copy_response(root / "none", root / "x", True)).status_code
+        == 404
+    )
 
     with monkeypatch.context() as patch:
-        patch.setattr(webdav, "_temporary_copy_path", lambda *args: (_ for _ in ()).throw(OSError("temp")))
-        assert asyncio.run(webdav.copy_response(src, root / "dest.txt", True)).status_code == 500
+        patch.setattr(
+            webdav,
+            "_temporary_copy_path",
+            lambda *args: (_ for _ in ()).throw(OSError("temp")),
+        )
+        assert (
+            asyncio.run(webdav.copy_response(src, root / "dest.txt", True)).status_code
+            == 500
+        )
 
     with monkeypatch.context() as patch:
-        patch.setattr(webdav, "_cleanup_path", lambda *args: (_ for _ in ()).throw(RuntimeError("cleanup")))
-        patch.setattr(webdav.shutil, "copy2", lambda *args: (_ for _ in ()).throw(OSError("copy")))
-        assert asyncio.run(webdav.copy_response(src, root / "dest2.txt", True)).status_code == 500
+        patch.setattr(
+            webdav,
+            "_cleanup_path",
+            lambda *args: (_ for _ in ()).throw(RuntimeError("cleanup")),
+        )
+        patch.setattr(
+            webdav.shutil, "copy2", lambda *args: (_ for _ in ()).throw(OSError("copy"))
+        )
+        assert (
+            asyncio.run(webdav.copy_response(src, root / "dest2.txt", True)).status_code
+            == 500
+        )
 
-    assert asyncio.run(webdav.move_response(root / "missing", root / "dest", False)).status_code == 404
+    assert (
+        asyncio.run(
+            webdav.move_response(root / "missing", root / "dest", False)
+        ).status_code
+        == 404
+    )
     assert asyncio.run(webdav.move_response(src, src, False)).status_code == 412
-    assert asyncio.run(webdav.move_response(src, root / "missing" / "dest", True)).status_code == 409
+    assert (
+        asyncio.run(
+            webdav.move_response(src, root / "missing" / "dest", True)
+        ).status_code
+        == 409
+    )
 
 
 @pytest.mark.asyncio
@@ -718,10 +856,12 @@ async def test_webdav_child_propfind_and_dispose(tmp_path, monkeypatch):
     root = tmp_path
     (root / "child.txt").write_text("x")
     original = webdav._prop_response
+
     def maybe_fail(href, path):
         if path != root:
             raise OSError("child")
         return original(href, path)
+
     monkeypatch.setattr(webdav, "_prop_response", maybe_fail)
     request = SimpleNamespace(headers={"depth": "1"})
     assert webdav.propfind_response(request, root, root).status_code == 207
@@ -738,13 +878,17 @@ def test_webdav_install_staged_path_rolls_back(tmp_path, monkeypatch):
     staged = tmp_path / "staged.txt"
     staged.write_text("new")
     original_replace = type(staged).replace
+
     def replace(source, target):
         if str(source) == str(staged):
             Path(target).write_text("partial")
             raise OSError("install")
         return original_replace(source, target)
+
     monkeypatch.setattr(type(staged), "replace", replace)
-    monkeypatch.setattr(webdav.shutil, "move", lambda *args: (_ for _ in ()).throw(OSError("move")))
+    monkeypatch.setattr(
+        webdav.shutil, "move", lambda *args: (_ for _ in ()).throw(OSError("move"))
+    )
     with pytest.raises(OSError):
         webdav._install_staged_path(staged, dest)
     assert dest.read_text() == "old"

@@ -103,7 +103,9 @@ def _fsync_directory(path: Path) -> None:
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.tmp")
-    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
     with temporary.open("wb") as handle:
         handle.write(data)
         handle.flush()
@@ -321,7 +323,9 @@ class UploadStore:
     def new_session_id(self) -> str:
         return uuid.uuid4().hex
 
-    async def register(self, target: UploadTarget, *, user: str | None) -> UploadSession:
+    async def register(
+        self, target: UploadTarget, *, user: str | None
+    ) -> UploadSession:
         now = time.time()
         session = UploadSession(
             session_id=target.session_id,
@@ -381,7 +385,9 @@ class UploadStore:
             "created_at": session.created_at,
             "updated_at": session.updated_at,
         }
-        await anyio.to_thread.run_sync(_atomic_write_json, session.manifest_path, payload)
+        await anyio.to_thread.run_sync(
+            _atomic_write_json, session.manifest_path, payload
+        )
 
     async def drop(self, session_id: str, *, abort: bool = True) -> None:
         async with self._lock:
@@ -429,7 +435,9 @@ class UploadStore:
                 await sink.abort()
             except Exception:
                 logger.warning(
-                    "upload sink abort failed session=%s", session.session_id, exc_info=True
+                    "upload sink abort failed session=%s",
+                    session.session_id,
+                    exc_info=True,
                 )
         if abort:
             await anyio.to_thread.run_sync(
@@ -455,9 +463,7 @@ class UploadStore:
                     or path.name != f"{session_id}.json"
                 ):
                     raise ValueError("manifest identity does not match its filename")
-                directory = _manifest_directory(
-                    self.storage_root, payload["directory"]
-                )
+                directory = _manifest_directory(self.storage_root, payload["directory"])
                 filename = str(payload["filename"])
                 if (
                     not filename
@@ -505,7 +511,9 @@ class UploadStore:
                 )
                 self._sessions[session.session_id] = session
             except Exception:
-                logger.warning("ignoring damaged upload manifest %r", path.name, exc_info=True)
+                logger.warning(
+                    "ignoring damaged upload manifest %r", path.name, exc_info=True
+                )
                 _remove_file(path, self.state_dir)
 
 
@@ -557,7 +565,9 @@ def _as_int(value: Any, field_name: str) -> int:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
-        raise HTTPException(status_code=400, detail=f"{field_name} must be an integer") from None
+        raise HTTPException(
+            status_code=400, detail=f"{field_name} must be an integer"
+        ) from None
 
 
 def _valid_sha(value: Any) -> str | None:
@@ -704,13 +714,17 @@ def create_upload_router(
 
         content_type = request.headers.get("content-type", "").lower()
         multipart = content_type.startswith("multipart/form-data")
-        limit = store.max_request_bytes + (MULTIPART_OVERHEAD_ALLOWANCE if multipart else 0)
+        limit = store.max_request_bytes + (
+            MULTIPART_OVERHEAD_ALLOWANCE if multipart else 0
+        )
         raw_length = request.headers.get("content-length")
         if raw_length is not None:
             try:
                 content_length = int(raw_length)
             except ValueError:
-                raise HTTPException(status_code=400, detail="Invalid Content-Length") from None
+                raise HTTPException(
+                    status_code=400, detail="Invalid Content-Length"
+                ) from None
             if content_length > limit:
                 raise HTTPException(
                     status_code=413,
@@ -750,14 +764,20 @@ def create_upload_router(
                     },
                 )
             expected_length = (
-                _as_int(declared_length, "length") if declared_length is not None else None
+                _as_int(declared_length, "length")
+                if declared_length is not None
+                else None
             )
             if expected_length is not None and expected_length < 0:
-                raise HTTPException(status_code=400, detail="length must not be negative")
+                raise HTTPException(
+                    status_code=400, detail="length must not be negative"
+                )
 
             async with session.lock:
                 if session.closing:
-                    raise HTTPException(status_code=409, detail="Upload session is closing")
+                    raise HTTPException(
+                        status_code=409, detail="Upload session is closing"
+                    )
                 sink = session.sink
                 if sink is None:
                     sink = await open_sink(session.target)
@@ -790,7 +810,9 @@ def create_upload_router(
             if multipart:
                 upload = form.get("file") if form is not None else None
                 if not isinstance(upload, UploadFile):
-                    raise HTTPException(status_code=400, detail="multipart field 'file' is required")
+                    raise HTTPException(
+                        status_code=400, detail="multipart field 'file' is required"
+                    )
                 while True:
                     data = await upload.read(1024 * 1024)
                     if not data:
@@ -803,7 +825,9 @@ def create_upload_router(
             if written == 0:
                 raise HTTPException(status_code=400, detail="Empty chunk")
             if expected_length is not None and written != expected_length:
-                raise HTTPException(status_code=400, detail="Body length does not match declaration")
+                raise HTTPException(
+                    status_code=400, detail="Body length does not match declaration"
+                )
             if hasher.hexdigest() != sha256:
                 raise HTTPException(
                     status_code=400,
@@ -815,7 +839,9 @@ def create_upload_router(
 
             async with session.lock:
                 if session.closing:
-                    raise HTTPException(status_code=409, detail="Upload session is closing")
+                    raise HTTPException(
+                        status_code=409, detail="Upload session is closing"
+                    )
                 session.ranges.add(offset, offset + written)
                 store.touch(session)
                 await store.persist(session)
@@ -827,14 +853,18 @@ def create_upload_router(
                     transport=(
                         "multipart_post"
                         if multipart
-                        else ("binary_put" if request.method == "PUT" else "binary_post")
+                        else (
+                            "binary_put" if request.method == "PUT" else "binary_post"
+                        )
                     ),
                 )
             return JSONResponse(body)
         except HTTPException:
             raise
         except ClientDisconnect:
-            return JSONResponse(status_code=499, content={"code": "CLIENT_DISCONNECTED"})
+            return JSONResponse(
+                status_code=499, content={"code": "CLIENT_DISCONNECTED"}
+            )
         except UploadSinkError as exc:
             logger.warning(
                 "upload sink rejected data session=%s code=%s",
@@ -941,7 +971,9 @@ def create_upload_router(
             try:
                 await on_complete(session, destination)
             except Exception:
-                logger.exception("upload completion hook failed session=%s", session.session_id)
+                logger.exception(
+                    "upload completion hook failed session=%s", session.session_id
+                )
         return JSONResponse(
             {"path": destination, "size": session.size, "verified": True}
         )
