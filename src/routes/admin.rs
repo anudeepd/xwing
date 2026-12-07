@@ -682,7 +682,7 @@ ldap:
   block_plaintext_ldap: false
   require_authorization_rule: true
 proxy:
-  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
+  secret_key: fixture-only-9876543210-zyxwvutsrqponmlk
   secure_cookies: false
 "#;
 

@@ -870,7 +870,7 @@ ldap:
   allowed_users: [alice]
   block_plaintext_ldap: false
 proxy:
-  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
+  secret_key: fixture-only-9876543210-zyxwvutsrqponmlk
   idle_timeout: 900
   secure_cookies: false
 "#,
@@ -1120,7 +1120,7 @@ ldap:
   allowed_users: [alice]
   block_plaintext_ldap: false
 proxy:
-  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
+  secret_key: fixture-only-9876543210-zyxwvutsrqponmlk
   app_name: Custom
   secure_cookies: false
   session_cookie_name: custom_session

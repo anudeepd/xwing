@@ -92,7 +92,7 @@ ldap:
   block_plaintext_ldap: false
   pool_size: 4
 proxy:
-  secret_key: fixture-only-0123456789-zyxwvutsrqponmlk
+  secret_key: fixture-only-9876543210-zyxwvutsrqponmlk
   session_ttl: 3600
   idle_timeout: {idle_timeout}
   secure_cookies: false
