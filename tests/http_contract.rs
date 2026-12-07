@@ -1,3 +1,5 @@
+#![cfg_attr(windows, allow(dead_code))]
+
 //! End-to-end HTTP contract tests against the real binary.
 
 #[cfg(feature = "ldap")]
