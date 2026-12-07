@@ -649,7 +649,7 @@ fn detect_file_mode(dir: &Path) -> u32 {
         if let Ok(file) = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
-            .mode(0o666)
+            .mode(0o666) // NOSONAR: umask probe; the file is private and removed immediately.
             .open(&path)
         {
             let mode = file
