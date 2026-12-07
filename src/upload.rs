@@ -962,6 +962,7 @@ mod store_tests {
         assert!(reloaded.get(&session.id).is_none());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn publish_moves_and_preserves_mode() {
         let (_dir, settings) = settings();
@@ -1593,6 +1594,7 @@ mod coverage_tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn load_skips_non_json_and_invalid_names() {
         let (_dir, settings) = settings();
@@ -1629,6 +1631,7 @@ mod coverage_tests {
         assert!(file_store.get(&session_id(132)).is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn atomic_json_writes_private_permissions() {
         let dir = tempfile::tempdir().unwrap();
@@ -1745,6 +1748,7 @@ mod coverage_tests {
         assert!(read_at(&directory, &mut missing, 0).is_err());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn staging_file_is_cached_private_and_rejects_symlinks() {
         let (_dir, settings) = settings();
@@ -1927,6 +1931,7 @@ mod coverage_tests {
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn publish_preserves_existing_mode_and_reports_rename_failure() {
         let (_dir, settings) = settings();

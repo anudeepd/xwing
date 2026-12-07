@@ -194,6 +194,8 @@ fn audit_resolves_database_paths_from_environment_and_home() {
         .env_remove("XWING_AUDIT_DB")
         .env_remove("XDG_DATA_HOME")
         .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .env_remove("LOCALAPPDATA")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

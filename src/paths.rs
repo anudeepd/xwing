@@ -457,6 +457,7 @@ mod more_tests {
         assert!(!is_sensitive_path(root, Path::new("/root/..")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolve_rejects_nul_invalid_encoding_and_permission_denied() {
         use std::os::unix::fs::PermissionsExt;

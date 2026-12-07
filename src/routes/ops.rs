@@ -123,10 +123,11 @@ pub async fn handle_put(
         &uuid::Uuid::new_v4().simple().to_string(),
     ));
     let result: AppResult<u64> = async {
-        let mut file = tokio::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
+        let mut options = tokio::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
             .open(&staged)
             .await
             .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
@@ -547,12 +548,12 @@ fn copy_tree(source: &Path, dest: &Path) -> std::io::Result<()> {
             let times = std::fs::FileTimes::new()
                 .set_modified(metadata.modified().unwrap_or(std::time::UNIX_EPOCH));
             let _ = std::fs::set_times_nofollow(dest, times);
+            return Ok(());
         }
         #[cfg(not(unix))]
         {
             return Err(std::io::Error::other("symlink copy unsupported"));
         }
-        return Ok(());
     }
     if metadata.is_dir() {
         std::fs::create_dir(dest)?;
@@ -922,6 +923,7 @@ mod tests {
         assert_eq!(text_body(unlock).await, "");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn put_creates_files_nested_parents_and_preserves_modes() {
         let fx = fixture();
@@ -991,6 +993,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn put_rejects_guarded_invalid_and_unaligned_bodies() {
         let fx = fixture_with_max(4);
@@ -1179,6 +1182,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn delete_soft_deletes_files_directories_symlinks_and_ignored_paths() {
         let fx = fixture();
@@ -1294,6 +1298,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn mkcol_creates_and_rejects_existing_missing_and_locked_parents() {
         let fx = fixture();
@@ -1385,6 +1390,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn copy_and_move_reject_bad_permissions_and_destinations() {
         let fx = fixture();
@@ -1796,6 +1802,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn copy_and_move_handle_files_directories_symlinks_and_backups() {
         let fx = fixture();
@@ -2100,6 +2107,7 @@ mod tests {
         std::fs::remove_file(&trash_file).unwrap();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn copy_tree_and_remove_path_cover_each_node_kind() {
         let fx = fixture();
@@ -2183,6 +2191,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn propfind_reports_depth_children_and_filters_guard_paths() {
         let fx = fixture();
@@ -2322,6 +2331,7 @@ mod tests {
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn propfind_reports_locked_directories_and_skips_their_children() {
         let fx = fixture();

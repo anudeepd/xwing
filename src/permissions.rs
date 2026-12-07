@@ -264,7 +264,10 @@ fn can_access(path: &Path, access: &str) -> bool {
         };
         nix::unistd::eaccess(path, flag).is_ok()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "android")))]
+    #[cfg(all(
+        unix,
+        not(any(target_os = "linux", target_os = "freebsd", target_os = "android"))
+    ))]
     {
         let Ok(metadata) = std::fs::metadata(path) else {
             return false;
@@ -278,6 +281,14 @@ fn can_access(path: &Path, access: &str) -> bool {
             "execute" => bits & 0o1 != 0,
             _ => false,
         }
+    }
+    #[cfg(windows)]
+    {
+        // Unix mode bits do not describe Windows ACLs. Treat an existing path
+        // as accessible; the diagnostic reports the ACL gap rather than
+        // denying a request based on a synthetic mode.
+        let _ = access;
+        std::fs::metadata(path).is_ok()
     }
 }
 
@@ -422,6 +433,7 @@ mod tests {
         assert_eq!(transfer["nodes"].as_array().unwrap().len(), 2);
     }
 
+    #[cfg(unix)]
     #[test]
     fn missing_nodes_are_reported_not_guessed() {
         let root = tempfile::tempdir().unwrap();
@@ -486,6 +498,7 @@ mod tests {
         assert_eq!(permission_bits(1, 2, 9, 9, 0o640), 0o0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn mode_bits_feed_access_for_a_private_file() {
         use std::os::unix::fs::PermissionsExt;

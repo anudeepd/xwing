@@ -1462,6 +1462,7 @@ mod tests {
         target_os = "ios",
         target_os = "freebsd"
     ))]
+    #[cfg(unix)]
     #[test]
     fn sendfile_errno_maps_would_block_and_os_errors() {
         let error = sendfile_errno(nix::errno::Errno::EAGAIN);
@@ -1471,6 +1472,7 @@ mod tests {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
+    #[cfg(unix)]
     #[test]
     fn darwin_sendfile_result_keeps_partial_writes() {
         assert_eq!(darwin_sendfile_result(Ok(()), 9).unwrap(), 9);

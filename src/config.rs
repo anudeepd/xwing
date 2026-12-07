@@ -652,6 +652,8 @@ fn create_private_dir(path: &Path) -> Result<(), ConfigError> {
 /// umask, without calling unsafe umask() twice. The probe lives in the private
 /// temp directory and is removed immediately.
 fn detect_file_mode(dir: &Path) -> u32 {
+    #[cfg(not(unix))]
+    let _ = dir;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

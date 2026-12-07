@@ -1,6 +1,6 @@
 //! Directory bootstrap, ZIP downloads, file downloads, and the text editor.
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::SystemTime;
@@ -591,7 +591,7 @@ pub async fn serve_editor(
 }
 
 fn archive_length(file: &std::fs::File) -> std::io::Result<u64> {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     if test_faults::take_fd(file.as_raw_fd(), test_faults::Fault::ZipMetadata) {
         return Err(std::io::Error::other("injected archive metadata failure"));
     }
@@ -1248,6 +1248,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::MULTI_STATUS);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn directory_reports_listing_failures() {
         let fx = fixture();
@@ -1371,6 +1372,7 @@ mod tests {
         assert_eq!(err.detail_text(), "Server is shutting down");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn zip_response_reports_metadata_and_stream_failures() {
         let fx = fixture();
@@ -1432,6 +1434,7 @@ mod tests {
         assert_eq!(err.detail_text(), "Not found");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_reports_open_metadata_and_nonfile_failures() {
         let fx = fixture();
@@ -1514,6 +1517,7 @@ mod tests {
         assert!(err.technical.is_some());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_serves_full_and_range_content() {
         let _ = tracing_subscriber::fmt()
@@ -2189,6 +2193,7 @@ mod tests {
         assert!(html.contains("\"previewBytes\":1048576"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn editor_reports_sensitive_missing_directory_and_permission_failures() {
         let fx = fixture();

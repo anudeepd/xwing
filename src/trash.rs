@@ -895,6 +895,7 @@ mod more_tests {
         assert_eq!(store.payload()["count"], 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn payload_counts_directory_bytes_and_skips_symlinks() {
         let (_dir, root) = root();
@@ -994,6 +995,7 @@ mod coverage_tests {
         assert_eq!(store.transaction_count(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn directory_and_symlink_deletions_report_kinds_and_restore() {
         let dir = tempfile::tempdir().unwrap();
@@ -1095,6 +1097,7 @@ mod coverage_tests {
         assert_eq!(store.transaction_count(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn empty_reports_directory_and_entry_removal_failures() {
         let dir = tempfile::tempdir().unwrap();
@@ -1211,6 +1214,7 @@ mod coverage_tests {
         assert_eq!(store.transaction_count(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn purge_skips_missing_items_and_keeps_state_when_removal_fails() {
         let dir = tempfile::tempdir().unwrap();
@@ -1292,6 +1296,7 @@ mod coverage_tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn restore_move_failure_keeps_the_transaction_for_retry() {
         let dir = tempfile::tempdir().unwrap();
@@ -1438,6 +1443,7 @@ mod coverage_tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn path_size_handles_missing_unreadable_and_nested_entries() {
         let dir = tempfile::tempdir().unwrap();
@@ -1456,6 +1462,7 @@ mod coverage_tests {
         set_mode(&root.join("tree"), 0o700);
     }
 
+    #[cfg(unix)]
     #[test]
     fn copy_recursive_copies_every_node_kind() {
         let dir = tempfile::tempdir().unwrap();
@@ -1537,6 +1544,7 @@ mod coverage_tests {
         assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
     }
 
+    #[cfg(unix)]
     #[test]
     fn loader_rejects_every_malformed_record_and_recovers_pending_items() {
         let dir = tempfile::tempdir().unwrap();

@@ -506,6 +506,7 @@ proxy:
         assert_eq!(prepared.new_allowed, vec!["admin"]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn commit_reports_a_users_write_failure() {
         use std::os::unix::fs::PermissionsExt;
