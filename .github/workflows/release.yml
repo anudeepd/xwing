@@ -181,7 +181,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: auto
           command: build
-          args: --release --features ldap --out dist
+          args: --release --out dist
       - name: Smoke-test the wheel without LDAP
         run: node scripts/smoke-wheel.mjs dist
       - name: Smoke-test the wheel with LDAP configured
