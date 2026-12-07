@@ -329,9 +329,14 @@ fn yaml_kind(value: &serde_yaml::Value) -> &'static str {
 #[derive(Debug)]
 pub struct PermissionManager {
     path: Option<PathBuf>,
-    table: RwLock<PermissionTable>,
+    state: RwLock<PermissionState>,
     last_check: AtomicU64,
-    last_mtime: RwLock<Option<SystemTime>>,
+}
+
+#[derive(Debug)]
+struct PermissionState {
+    table: PermissionTable,
+    last_mtime: Option<SystemTime>,
 }
 
 impl PermissionManager {
@@ -343,15 +348,17 @@ impl PermissionManager {
         let mtime = path.and_then(|path| config_modified(&config_metadata(path).ok()?).ok());
         Ok(Self {
             path: path.map(Path::to_path_buf),
-            table: RwLock::new(table),
+            state: RwLock::new(PermissionState {
+                table,
+                last_mtime: mtime,
+            }),
             last_check: AtomicU64::new(0),
-            last_mtime: RwLock::new(mtime),
         })
     }
 
     pub fn perms_for(&self, user: &str) -> UserPerms {
         self.reload_if_changed();
-        self.table.read().get(user)
+        self.state.read().table.get(user)
     }
 
     fn reload_if_changed(&self) {
@@ -361,6 +368,9 @@ impl PermissionManager {
         if !self.check_due() {
             return;
         }
+        // The baseline and table move under one lock, so a reload and a
+        // replace cannot interleave halfway through each other.
+        let mut state = self.state.write();
         let Ok(metadata) = config_metadata(path) else {
             let display_path = path.display();
             warn!(path = %display_path, "could not stat users config; keeping cached permissions");
@@ -369,20 +379,20 @@ impl PermissionManager {
         let Ok(mtime) = config_modified(&metadata) else {
             return;
         };
-        if self.last_mtime.read().as_ref() == Some(&mtime) {
+        if state.last_mtime.as_ref() == Some(&mtime) {
             return;
         }
         match PermissionTable::parse(path) {
             Ok(table) => {
-                *self.table.write() = table;
-                *self.last_mtime.write() = Some(mtime);
+                state.table = table;
+                state.last_mtime = Some(mtime);
                 let display_path = path.display();
                 info!(path = %display_path, "users config reloaded");
             }
             Err(err) => {
                 // Remember the mtime so a half-written file logs once, not on
                 // every request.
-                *self.last_mtime.write() = Some(mtime);
+                state.last_mtime = Some(mtime);
                 let display_path = path.display();
                 warn!(path = %display_path, error = %err, "users config invalid; keeping previous permissions");
             }
@@ -403,10 +413,17 @@ impl PermissionManager {
     }
 
     pub fn replace(&self, path: &Path) -> Result<(), ConfigError> {
+        let watched = self.path.as_deref().unwrap_or(path);
+        let mut state = self.state.write();
+        // Read the baseline before parsing, so an edit during the parse still
+        // triggers the next reload.
+        let mtime = config_metadata(watched)
+            .ok()
+            .and_then(|metadata| config_modified(&metadata).ok());
         let table = PermissionTable::parse(path)?;
-        *self.table.write() = table;
-        if let Ok(metadata) = config_metadata(path) {
-            *self.last_mtime.write() = config_modified(&metadata).ok();
+        state.table = table;
+        if let Some(mtime) = mtime {
+            state.last_mtime = Some(mtime);
         }
         Ok(())
     }
@@ -1026,7 +1043,25 @@ proxy:
         let replacement = path.with_file_name("replacement.yaml");
         std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
         manager.replace(&replacement).unwrap();
+        manager.last_check.store(0, Ordering::Relaxed);
         assert!(manager.perms_for("bob").delete);
+    }
+
+    #[test]
+    fn permission_manager_reloads_the_watched_file_after_a_replacement() {
+        let _logs = debug_logs();
+        let (_dir, path) = users_file("users:\n  alice: rw\n");
+        let manager = PermissionManager::new(Some(&path)).unwrap();
+        let replacement = path.with_file_name("replacement.yaml");
+        std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
+        manager.replace(&replacement).unwrap();
+        manager.last_check.store(0, Ordering::Relaxed);
+        assert!(manager.perms_for("bob").delete);
+        std::thread::sleep(Duration::from_millis(1100));
+        std::fs::write(&path, "users:\n  carol: rw\n").unwrap();
+        manager.last_check.store(0, Ordering::Relaxed);
+        assert!(manager.perms_for("carol").write);
+        assert!(!manager.perms_for("bob").read);
     }
 
     #[test]
@@ -1173,7 +1208,7 @@ proxy:
         let (_dir, path) = users_file("users:\n  alice: rw\n");
         fail_next_metadata();
         let manager = PermissionManager::new(Some(&path)).unwrap();
-        assert!(manager.last_mtime.read().is_none());
+        assert!(manager.state.read().last_mtime.is_none());
         assert!(manager.perms_for("alice").write);
     }
 
