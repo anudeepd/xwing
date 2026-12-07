@@ -405,7 +405,11 @@ impl PermissionManager {
     pub fn replace(&self, path: &Path) -> Result<(), ConfigError> {
         let table = PermissionTable::parse(path)?;
         *self.table.write() = table;
-        if let Ok(metadata) = config_metadata(path) {
+        // The manager hot-reloads `self.path`, which may not be `path`. Record
+        // the watched file's mtime so the next check does not reload the old
+        // table over the replacement.
+        let watched = self.path.as_deref().unwrap_or(path);
+        if let Ok(metadata) = config_metadata(watched) {
             *self.last_mtime.write() = config_modified(&metadata).ok();
         }
         Ok(())
