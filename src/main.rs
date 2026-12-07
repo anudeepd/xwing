@@ -359,8 +359,8 @@ async fn audit(args: AuditArgs) -> Result<()> {
     let db = audit_db_path(
         args.audit_db.clone(),
         std::env::var_os("XWING_AUDIT_DB"),
-        std::env::var_os("XDG_DATA_HOME"),
-        std::env::var_os("HOME"),
+        std::env::var_os("XDG_DATA_HOME").or_else(|| std::env::var_os("LOCALAPPDATA")),
+        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
     );
     match args.command {
         Some(AuditCommand::Purge {

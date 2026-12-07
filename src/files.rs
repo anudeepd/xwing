@@ -334,6 +334,7 @@ mod more_tests {
         assert!(!is_editable(&dir.path().join("missing.txt")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn unreadable_file_is_not_editable() {
         use std::os::unix::fs::PermissionsExt;
@@ -439,6 +440,7 @@ mod more_tests {
         assert!(!staging.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn broken_symlinks_staging_directories_and_editor_rejections() {
         use std::os::unix::fs::symlink;

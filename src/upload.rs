@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(unix)]
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
-
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -612,15 +609,11 @@ pub fn staging_file(session: &UploadSession) -> AppResult<Arc<std::fs::File>> {
         return Ok(file.clone());
     }
     let mut options = std::fs::OpenOptions::new();
-    options
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600);
+    options.create(true).truncate(false).read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
         options.custom_flags(libc::O_NOFOLLOW);
     }
     let file = options
@@ -650,9 +643,43 @@ fn write_all_with(
     Ok(())
 }
 
+#[cfg(unix)]
+fn write_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.write_at(data, offset)
+}
+
+#[cfg(windows)]
+fn write_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_write(data, offset)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn write_at(_file: &std::fs::File, _data: &[u8], _offset: u64) -> std::io::Result<usize> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+#[cfg(unix)]
+fn read_at_file(file: &std::fs::File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.read_at(buffer, offset)
+}
+
+#[cfg(windows)]
+fn read_at_file(file: &std::fs::File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_read(buffer, offset)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_at_file(_file: &std::fs::File, _buffer: &mut [u8], _offset: u64) -> std::io::Result<usize> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
 pub fn write_all_at(file: &std::fs::File, data: &[u8], offset: u64) -> std::io::Result<()> {
     write_all_with(data, offset, &mut |data, offset| {
-        file.write_at(data, offset)
+        write_at(file, data, offset)
     })
 }
 
@@ -662,7 +689,7 @@ pub fn read_at(
     mut offset: u64,
 ) -> std::io::Result<()> {
     while !buffer.is_empty() {
-        let read = file.read_at(buffer, offset)?;
+        let read = read_at_file(file, buffer, offset)?;
         if read == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,

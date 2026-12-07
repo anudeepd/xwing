@@ -148,6 +148,11 @@ fn fs_hint_applies(status: StatusCode) -> bool {
     )
 }
 
+#[cfg(unix)]
+const DISK_QUOTA_EXCEEDED: i32 = libc::EDQUOT;
+#[cfg(not(unix))]
+const DISK_QUOTA_EXCEEDED: i32 = -1;
+
 pub fn filesystem_failure(err: &std::io::Error, fallback: &str) -> (StatusCode, &'static str) {
     use std::io::ErrorKind;
     match err.kind() {
@@ -165,7 +170,7 @@ pub fn filesystem_failure(err: &std::io::Error, fallback: &str) -> (StatusCode, 
         ErrorKind::DirectoryNotEmpty => (StatusCode::CONFLICT, "That folder is not empty"),
         ErrorKind::ReadOnlyFilesystem => (StatusCode::FORBIDDEN, "The storage is read-only"),
         _ => match err.raw_os_error() {
-            Some(code) if code == libc::ENOSPC || code == libc::EDQUOT => (
+            Some(code) if code == libc::ENOSPC || code == DISK_QUOTA_EXCEEDED => (
                 StatusCode::INSUFFICIENT_STORAGE,
                 "Not enough space on the server",
             ),
@@ -290,7 +295,7 @@ mod tests {
                 "Not enough space on the server",
             ),
             (
-                libc::EDQUOT,
+                DISK_QUOTA_EXCEEDED,
                 StatusCode::INSUFFICIENT_STORAGE,
                 "Not enough space on the server",
             ),

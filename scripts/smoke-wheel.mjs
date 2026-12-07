@@ -43,7 +43,7 @@ if (wheels.length !== 1) {
   process.exit(1);
 }
 const wheel = join(wheelDir, wheels[0]);
-const python = process.env.PYTHON ?? "python3";
+const python = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
 
 const freePort = () =>
   new Promise((resolve, reject) => {

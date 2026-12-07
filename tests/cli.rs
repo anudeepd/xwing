@@ -45,6 +45,7 @@ impl Server {
         panic!("xwing did not start");
     }
 
+    #[cfg(unix)]
     fn signal(mut self, signal: &str) -> ExitStatus {
         let status = Command::new("kill")
             .args([signal, &self.child.id().to_string()])
@@ -353,6 +354,7 @@ fn serve_reports_a_conflicting_listener() {
     assert!(text.contains("could not bind"), "{text}");
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_accepts_the_full_flag_set_and_exits_cleanly() {
     let dir = tempfile::tempdir().unwrap();
@@ -383,6 +385,7 @@ fn serve_accepts_the_full_flag_set_and_exits_cleanly() {
     assert!(log.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_requires_auth_with_a_trusted_proxy() {
     let dir = tempfile::tempdir().unwrap();
@@ -405,6 +408,7 @@ fn serve_requires_auth_with_a_trusted_proxy() {
 }
 
 #[cfg(feature = "ldap")]
+#[cfg(unix)]
 #[test]
 fn ldap_config_runs_in_process_without_a_trusted_proxy() {
     let dir = tempfile::tempdir().unwrap();
@@ -427,6 +431,7 @@ fn ldap_config_runs_in_process_without_a_trusted_proxy() {
 }
 
 #[cfg(feature = "ldap")]
+#[cfg(unix)]
 #[test]
 fn ldap_config_can_come_from_the_environment() {
     let dir = tempfile::tempdir().unwrap();
@@ -447,6 +452,7 @@ fn ldap_config_can_come_from_the_environment() {
     assert!(status.success(), "{status:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_opens_browser_and_handles_default_and_ipv6_hosts() {
     let dir = tempfile::tempdir().unwrap();
@@ -471,6 +477,7 @@ fn serve_opens_browser_and_handles_default_and_ipv6_hosts() {
     assert!(log.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn serve_explicit_open_and_bracketed_ipv6_host_handles_interrupt() {
     let dir = tempfile::tempdir().unwrap();

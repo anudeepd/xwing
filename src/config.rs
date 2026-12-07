@@ -68,6 +68,24 @@ fn fail_next_current_dir() {
     CURRENT_DIR_FAILURE.with(|flag| flag.set(true));
 }
 
+fn home_dir() -> PathBuf {
+    config_env("HOME")
+        .or_else(|| config_env("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn data_dir() -> PathBuf {
+    if let Some(path) = config_env("XDG_DATA_HOME") {
+        return PathBuf::from(path);
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(path) = config_env("LOCALAPPDATA") {
+        return PathBuf::from(path);
+    }
+    home_dir().join(".local/share")
+}
+
 fn config_env(key: &str) -> Option<std::ffi::OsString> {
     #[cfg(test)]
     if let Some(index) =
@@ -507,15 +525,7 @@ impl Settings {
         if let Some(path) = &self.audit_db {
             self.audit_db = Some(absolute_parent(path)?);
         } else if self.require_auth || self.ldap_config.is_some() {
-            let data_home = config_env("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    config_env("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| PathBuf::from("."))
-                        .join(".local/share")
-                });
-            self.audit_db = Some(data_home.join("xwing/audit.db"));
+            self.audit_db = Some(data_dir().join("xwing/audit.db"));
         }
         if self.admin_users.is_empty()
             && let Some(value) = admin_env_value()
@@ -1225,6 +1235,8 @@ proxy:
     fn missing_home_falls_back_to_the_current_directory() {
         set_env_override("XDG_DATA_HOME", None);
         set_env_override("HOME", None);
+        set_env_override("USERPROFILE", None);
+        set_env_override("LOCALAPPDATA", None);
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
         std::fs::create_dir(&root).unwrap();
