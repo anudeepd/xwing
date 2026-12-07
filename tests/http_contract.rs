@@ -361,8 +361,13 @@ async fn browser_download_and_ranges() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(response.headers().get("content-encoding").is_none());
-    assert_eq!(response.headers().get("content-length").unwrap(), "131072");
+    #[cfg(unix)]
+    {
+        // The sendfile path bypasses compression. Windows uses the buffered
+        // path, where the compression layer may legitimately gzip the body.
+        assert!(response.headers().get("content-encoding").is_none());
+        assert_eq!(response.headers().get("content-length").unwrap(), "131072");
+    }
 
     let response = client
         .head(format!("{}/large.txt", server.base))
@@ -371,8 +376,11 @@ async fn browser_download_and_ranges() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(response.headers().get("content-encoding").is_none());
-    assert_eq!(response.headers().get("content-length").unwrap(), "131072");
+    #[cfg(unix)]
+    {
+        assert!(response.headers().get("content-encoding").is_none());
+        assert_eq!(response.headers().get("content-length").unwrap(), "131072");
+    }
 
     let response = client
         .get(format!("{}/page.html", server.base))
@@ -2151,18 +2159,32 @@ async fn bulk_admin_and_trash_restart() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    let response = auth(
-        client.get(format!(
-            "{}/api/admin/activity?scope=all&limit=100",
-            server.base
-        )),
-        "alice",
-    )
-    .send()
-    .await
-    .unwrap();
-    let events = json(response).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let events = loop {
+        let response = auth(
+            client.get(format!(
+                "{}/api/admin/activity?scope=all&limit=100",
+                server.base
+            )),
+            "alice",
+        )
+        .send()
+        .await
+        .unwrap();
+        let events = json(response).await;
+        let found = events["events"].as_array().is_some_and(|events| {
+            let has = |path: &str| {
+                events
+                    .iter()
+                    .any(|event| event["method"] == "PUT" && event["path"] == path)
+            };
+            has("/audit.txt") && has("/secret.json")
+        });
+        if found || Instant::now() >= deadline {
+            break events;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
     let text_event = events["events"]
         .as_array()
         .unwrap()
