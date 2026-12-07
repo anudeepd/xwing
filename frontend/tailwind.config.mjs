@@ -6,7 +6,7 @@ export default {
   // the admin console's skip link and its auth overlay are rendered by Jinja, so
   // their utilities have to be generated from here. `login.html` is left out on
   // purpose — LDAPGate owns that page and its inline stylesheet.
-  content: ['./src/**/*.{ts,tsx,js}', '../templates/index.html', '../templates/editor.html', '../templates/admin.html'],
+  content: ['./src/**/*.{ts,tsx,js}', '../assets/templates/index.html', '../assets/templates/editor.html', '../assets/templates/admin.html'],
   darkMode: 'class',
   // Preflight is on. It is the user-agent reset: without it every <button> keeps
   // its 2px outset border, its face colour and its `appearance` wherever a

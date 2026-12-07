@@ -51,4 +51,4 @@ text responses at or above 1 KiB.
 
 These numbers were taken on the same 12-core host under varying load. Treat
 them as directional evidence for a design choice, not as benchmark results to
-quote. The reproducible comparison is `benchmark/run.py`.
+quote. The reproducible comparison is archived on the `python` branch.

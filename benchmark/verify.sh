@@ -31,13 +31,13 @@ echo "range download: byte match"
 curl -fsS -H 'Accept-Encoding: gzip' -H 'Accept: application/vnd.xwing.directory+json' \
   "http://127.0.0.1:$PORT/10k/" -o "$WORK/list.gz"
 gunzip -c "$WORK/list.gz" >"$WORK/list.json"
-python3 - "$WORK/list.json" <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1]))
-assert data["version"] == 1
-assert len(data["files"]) == 10_000
-print("gzip listing: 10000 entries")
-PY
+node - "$WORK/list.json" <<'JS'
+const fs = require("node:fs");
+const data = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+if (data.version !== 1) throw new Error("unexpected listing version");
+if (data.files.length !== 10_000) throw new Error("unexpected listing length");
+console.log("gzip listing: 10000 entries");
+JS
 
 curl -fsS "http://127.0.0.1:$PORT/hello.txt" -o "$WORK/hello.txt"
 cmp "$DATA/hello.txt" "$WORK/hello.txt"

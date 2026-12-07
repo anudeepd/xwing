@@ -20,28 +20,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: "3.12"
+          toolchain: "1.99.0"
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Install Python dependencies
-        run: uv sync --frozen --extra dev --extra ldap
-
-      - name: Run Python tests with coverage
-        run: |
-          mkdir -p coverage
-          uv run --frozen pytest --cov=xwing --cov-report=xml:coverage/python-coverage.xml --cov-fail-under=100 -q
+      - name: Run Rust tests with line and branch coverage
+        run: ./scripts/coverage.sh
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: scripts/package-lock.json
+          cache-dependency-path: |
+            scripts/package-lock.json
+            frontend/package-lock.json
 
       - name: Install frontend test dependencies
         run: |
           npm ci --prefix scripts
-          npm install --prefix xwing/frontend
+          npm ci --prefix frontend
 
       - name: Run frontend tests with coverage
         run: npm --prefix scripts run test:coverage

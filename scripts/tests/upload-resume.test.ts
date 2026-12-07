@@ -5,7 +5,7 @@ import {
   loadResumeSession,
   resumeRecordKey,
   saveResumeSession,
-} from "../../xwing/frontend/src/upload-resume";
+} from "../../frontend/src/upload-resume";
 
 function file(name = "a.bin", size = 8, lastModified = 123): File {
   return new File([new Uint8Array(size)], name, { lastModified });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { Logo } from "../../xwing/frontend/src/logo";
+import { Logo } from "../../frontend/src/logo";
 
 describe("Logo", () => {
   it("renders the shared brand mark", () => {

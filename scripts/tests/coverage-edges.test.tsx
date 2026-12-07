@@ -1,12 +1,12 @@
-import { act, createElement } from "../../xwing/frontend/node_modules/react";
-import { createRoot } from "../../xwing/frontend/node_modules/react-dom/client";
+import { act, createElement } from "../../frontend/node_modules/react";
+import { createRoot } from "../../frontend/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AuthOverlay } from "../../xwing/frontend/src/auth-overlay";
-import { trapFocus } from "../../xwing/frontend/src/focus-trap";
-import { useModalFocus } from "../../xwing/frontend/src/keyboard";
-import { formatBytes, formatDate, prefersReducedMotion } from "../../xwing/frontend/src/format";
-import { nearestSurvivor, selectionRange } from "../../xwing/frontend/src/selection";
+import { AuthOverlay } from "../../frontend/src/auth-overlay";
+import { trapFocus } from "../../frontend/src/focus-trap";
+import { useModalFocus } from "../../frontend/src/keyboard";
+import { formatBytes, formatDate, prefersReducedMotion } from "../../frontend/src/format";
+import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 import {
   AUTH_ACTIVITY_EVENT,
   beginAuthRedirect,
@@ -22,11 +22,11 @@ import {
   resetAuthActivityForTests,
   startAuthActivityHeartbeat,
   startAuthIdleTimer,
-} from "../../xwing/frontend/src/shared.js";
-import { nextSort, normalizeSortPreference, sortFiles } from "../../xwing/frontend/src/sort";
-import { Tooltip } from "../../xwing/frontend/src/tooltip";
-import { encodePath, parseBootstrap } from "../../xwing/frontend/src/types";
-import type { XwingBootstrapV1, XwingFile } from "../../xwing/frontend/src/types";
+} from "../../frontend/src/shared.js";
+import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src/sort";
+import { Tooltip } from "../../frontend/src/tooltip";
+import { encodePath, parseBootstrap } from "../../frontend/src/types";
+import type { XwingBootstrapV1, XwingFile } from "../../frontend/src/types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

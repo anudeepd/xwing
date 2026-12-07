@@ -2,8 +2,9 @@
 //
 // PLAYWRIGHT_PATH=/path/to/playwright/index.mjs node scripts/ui-login-smoke.mjs
 //
-// The script renders assets/templates/login.html with Jinja, then checks the
-// real CSS and script in Chromium. It does not need a running server.
+// The script renders assets/templates/login.html through the Rust minijinja
+// environment, then checks the real CSS and script in Chromium. It does not
+// need a running server.
 
 import { execFileSync } from "node:child_process";
 
@@ -12,16 +13,13 @@ const { chromium } = await import(playwrightPath);
 
 const render = (error) =>
   execFileSync(
-    "uv",
+    "cargo",
     [
       "run",
-      "python",
-      "-c",
-      [
-        "from jinja2 import Environment, FileSystemLoader",
-        "env = Environment(loader=FileSystemLoader('assets/templates'), autoescape=True)",
-        `print(env.get_template('login.html').render(csrf_nonce='n', csrf_token='t', login_path='/_auth/login', redirect='/', error=${error === null ? 'None' : JSON.stringify(error)}))`,
-      ].join("\n"),
+      "--quiet",
+      "--example",
+      "render_login",
+      ...(error === null ? [] : ["--", error]),
     ],
     { cwd: ".", encoding: "utf8" },
   );

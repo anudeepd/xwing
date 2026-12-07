@@ -2,7 +2,7 @@ name: Rust
 
 on:
   push:
-    branches: [main, "rust-rewrite", "feat/**"]
+    branches: [main, "feat/**"]
   pull_request:
 
 permissions:
@@ -19,12 +19,65 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
-      - run: cargo check --no-default-features --all-targets
+      - run: cargo check --all-targets
+      - run: cargo check --all-targets --features ldap
       - run: cargo clippy --all-targets --features ldap -- -D warnings
       - run: cargo test --release --features ldap
       - run: cargo build --release --locked --features ldap
 
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            scripts/package-lock.json
+            frontend/package-lock.json
+      - name: Install test and build tooling
+        run: npm ci --prefix scripts
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+      - run: npm --prefix scripts run lint
+      - run: npm --prefix scripts test
+      - run: npm --prefix scripts run typecheck
+      - name: Build the bundle
+        run: npm --prefix scripts run build
+      - name: The committed bundle matches the source
+        run: |
+          if ! git diff --quiet -- assets/static/assets; then
+            echo "::error::assets/static/assets is stale; run 'npm --prefix scripts run build' and commit the result"
+            git --no-pager diff --stat -- assets/static/assets
+            exit 1
+          fi
+
+  e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server used by the Playwright web servers
+        run: cargo build --release --features ldap
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+      - name: Install Playwright dependencies
+        run: npm ci --prefix scripts
+      - name: Install Chromium, Firefox and WebKit
+        working-directory: scripts
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Run the Playwright suite
+        run: npm --prefix scripts run test:e2e
+
   wheel:
+    name: Wheel
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -35,17 +88,16 @@ jobs:
       - uses: PyO3/maturin-action@v1
         with:
           command: build
-          working-directory: packaging/rust
-          args: --release --out ../../dist-rust
+          args: --release --features ldap --out dist
           manylinux: auto
-      - name: Smoke-test the Rust wheel
-        run: python3 scripts/smoke_rust_wheel.py dist-rust
-      - name: Smoke-test the LDAP Rust wheel
-        run: python3 scripts/smoke_rust_wheel.py dist-rust --ldap
+      - name: Smoke-test the wheel without LDAP
+        run: node scripts/smoke-wheel.mjs dist
+      - name: Smoke-test the wheel with LDAP configured
+        run: node scripts/smoke-wheel.mjs dist --ldap
       - uses: actions/upload-artifact@v4
         with:
-          name: xwing-rust-wheel
-          path: dist-rust/*.whl
+          name: xwing-wheel
+          path: dist/*.whl
 
   coverage:
     runs-on: ubuntu-latest
@@ -57,4 +109,4 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
-      - run: ./scripts/coverage.sh --summary-only
+      - run: ./scripts/coverage.sh

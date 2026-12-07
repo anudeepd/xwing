@@ -1,23 +1,16 @@
-# Python
-__pycache__/
-*.py[cod]
-.coverage
-*.egg-info/
-.venv/
-dist/
-build/
-
 # Frontend bundle build tooling (node_modules kept local, bundles committed)
-# Generated assets: edit source in xwing/frontend/src/, rebuild, commit output
+# Generated assets: edit source in frontend/src/, rebuild, commit output
 node_modules/
 package-lock.json
 scripts/node_modules/
+frontend/node_modules/
 !scripts/package-lock.json
-!xwing/frontend/package-lock.json
+!frontend/package-lock.json
 # Test coverage reports.
 coverage/
 coverage-e2e/
 .scannerwork/
+.venv/
 # Playwright's outputDir, wherever it is run from.
 test-results/
 
@@ -44,8 +37,11 @@ scripts/e2e/xwing.spec.ts-snapshots/*-darwin.png
 
 # Rust
 /target/
-packaging/rust/target/
+/dist/
 dist-rust/
 
 # Benchmark scratch
 benchmark/*.log
+
+# Local wheel build environment
+.venv-wheel/

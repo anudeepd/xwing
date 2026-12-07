@@ -48,7 +48,7 @@ describe("admin user form errors", () => {
   async function mount({ save } = {}) {
     const { mock, calls } = routeMock({ save });
     vi.stubGlobal("fetch", mock);
-    await import("../../xwing/frontend/src/admin.tsx?admin-user-form-regression");
+    await import("../../frontend/src/admin.tsx?admin-user-form-regression");
     await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
     return calls;
   }

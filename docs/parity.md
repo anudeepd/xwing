@@ -1,6 +1,6 @@
 # Parity with Python X-wing
 
-The reference is `xwing` 0.4.5 on `origin/main`. Status values:
+The reference is `xwing` 0.4.5 on the archived `python` branch. Status values:
 
 - **Yes**: implemented and exercised by the Rust test suite or a live check.
 - **Partial**: ordinary paths work; the listed edge or admin detail differs.

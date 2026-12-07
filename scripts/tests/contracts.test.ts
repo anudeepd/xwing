@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodePath, parseBootstrap } from "../../xwing/frontend/src/types";
+import { encodePath, parseBootstrap } from "../../frontend/src/types";
 
 const payload = {
   version: 1,

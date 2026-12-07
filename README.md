@@ -1,13 +1,13 @@
-# X-wing (Rust core)
+# X-wing
 
-A drop-in Rust implementation of the X-wing server. It keeps the existing
-browser UI, WebDAV surface, `users.yaml` format, resumable upload protocol, and
-trash format, then replaces the Python request path with one binary
-built on Tokio, Hyper, and Axum.
+A self-contained file server and WebDAV endpoint: one Rust binary with the
+browser UI, templates, LDAP authentication, audit log, resumable uploads, and
+trash embedded. It keeps the X-wing `users.yaml` format, WebDAV surface, upload
+protocol, and trash format. There is no Python runtime or sidecar process.
 
-**Status:** production-candidate core, with the gaps listed in
-[`docs/parity.md`](docs/parity.md). The Python server remains the reference; its
-original README is preserved as [`README.python.md`](README.python.md).
+**Status:** production-candidate. The behavior matrix and remaining limits are
+tracked in [`docs/testing.md`](docs/testing.md) and [`docs/parity.md`](docs/parity.md).
+The pre-Rust implementation is archived on the `python` branch.
 
 ## What is here
 
@@ -24,7 +24,7 @@ original README is preserved as [`README.python.md`](README.python.md).
 - ZIP downloads for folders and selections
 - Optional zero-copy `sendfile(2)` on Linux, macOS, iOS, and FreeBSD
 - Embedded frontend assets and templates: one binary, no runtime asset path
-- Embedded LDAP authentication (build with `--features ldap`): login form, signed sessions, WebDAV Basic auth,
+- Embedded LDAP authentication: login form, signed sessions, WebDAV Basic auth,
   allowlist/group checks, referral chasing, shared revocation and rate state,
   idle timeout, and header stripping
 - Graceful shutdown, connection cap, health/readiness, Prometheus metrics
@@ -32,8 +32,7 @@ original README is preserved as [`README.python.md`](README.python.md).
 ## Build and run
 
 ```bash
-cargo build --release                  # core server
-cargo build --release --features ldap  # with embedded LDAP
+cargo build --release --features ldap
 ./target/release/xwing serve --root /path/to/serve
 ```
 
@@ -49,30 +48,49 @@ Open `http://127.0.0.1:8989`.
 ```
 
 The local listener is HTTP/1.1 and has no TLS. Put TLS and HTTP/2 at the reverse
-proxy, as the Python deployment does. See [`docs/operations.md`](docs/operations.md).
+proxy. See [`docs/operations.md`](docs/operations.md).
 
-### Rust wheel
+## Install the wheel
 
-The Rust core also builds as a platform-specific pip wheel that carries the
-binary and the embedded frontend. It is separate from the legacy Python package
-wheel:
+Every release publishes one platform-specific wheel per target. The wheel
+carries the binary and the embedded frontend, has no Python runtime
+dependencies, and puts `xwing` on `PATH`:
 
 ```bash
-cd packaging/rust
-maturin build --release -o ../../dist-rust
-pip install ../../dist-rust/xwing-*.whl
+pip install xwing
 xwing serve --root /data
 ```
 
-The wheel includes the `ldap` feature. `scripts/smoke_rust_wheel.py dist-rust
-[--ldap]` installs it into a throwaway venv and checks the CLI, health endpoint,
-and login redirect. The root `pyproject.toml` still builds the Python package;
-the Rust wheel uses the Cargo version.
+Build the wheel locally with maturin:
 
-### LDAP authentication
+```bash
+python3 -m pip install "maturin>=1.14,<2"
+maturin build --release -o dist
+pip install dist/xwing-*.whl
+```
 
-`--ldap-config` reads the same YAML shape as LDAPGate and runs authentication in
-the X-wing process. There is no sidecar, reverse proxy hop, or body-size cap:
+LDAP is compiled into every wheel through `features = ["ldap"]` in
+`pyproject.toml`. `node scripts/smoke-wheel.mjs dist [--ldap]` installs a built
+wheel into a throwaway venv and checks the CLI, health endpoint, embedded UI,
+and login redirect.
+
+## Frontend
+
+Frontend source lives in `frontend/src`; the shipped browser assets are the
+committed, fingerprinted files under `assets/static`. The Rust binary embeds
+both `assets/static` and `assets/templates` at compile time. Rebuild after a
+frontend change:
+
+```bash
+npm ci --prefix scripts
+npm ci --prefix frontend
+npm --prefix scripts run build
+```
+
+## LDAP authentication
+
+LDAP is always compiled in. Authentication activates when `--ldap-config` or
+`XWING_LDAP_CONFIG` is set:
 
 ```yaml
 ldap:
@@ -114,7 +132,7 @@ and applies the change live unless `manage_ldap_allowlist: false` is set.
 already authenticated the user. Do not combine the two header-trust paths; the
 embedded user always wins when `--ldap-config` is present.
 
-### CLI compatibility
+## CLI compatibility
 
 The common `xwing serve` flags are supported:
 
@@ -128,7 +146,7 @@ LDAP session idle timeout comes from `proxy.idle_timeout` unless
 fallback for `--ldap-config`.
 
 `xwing audit` and `xwing audit purge` read and purge the same SQLite schema as
-Python X-wing.
+the archived Python implementation.
 
 `--reload` is accepted but is a no-op: code reload is not useful for a compiled
 binary, and `users.yaml` already hot-reloads.
@@ -138,16 +156,17 @@ binary, and `users.yaml` already hot-reloads.
 - The built frontend in `assets/static` is the current X-wing frontend.
 - The `users.yaml` compact and verbose formats are unchanged.
 - Upload manifests (`version: 2`) and the `.xwing-uploads` layout are compatible.
-- Trash uses the same `.xwing-trash/.index.json` record shape as Python X-wing,
-  so a cutover can still restore items deleted by the Python server.
+- Trash uses the same `.xwing-trash/.index.json` record shape, so a cutover can
+  still restore items deleted by the Python server.
 - WebDAV clients see the same methods and status codes.
 - The admin JSON shapes match the current admin bundle.
 
 ## Measured performance
 
-Interleaved loopback runs, five runs per side, 12-core `Mac18,5`, 16 GB,
-Linux/macOS page cache warm. These runs use the unauthenticated path. Full
-method and caveats in [`benchmark/README.md`](benchmark/README.md).
+These loopback runs were measured against the archived Python implementation
+and copyparty. They are historical reference numbers, not a capacity promise.
+Five runs per side, 12-core `Mac18,5`, 16 GB, warm page cache, unauthenticated
+path. Full method and caveats in [`benchmark/README.md`](benchmark/README.md).
 
 | workload | Rust | Python X-wing | copyparty | Rust vs Python | Rust vs copyparty |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -157,13 +176,6 @@ method and caveats in [`benchmark/README.md`](benchmark/README.md).
 | 256 MiB PUT, median | 2,084 MiB/s | 1,034 MiB/s | n/a | 2.0x | n/a |
 | RSS, small-file load | 16 MB | 96 MB | 45 MB | 6.1x less | 2.9x less |
 | cold start, median | 59 ms | 171 ms | 210 ms | 2.9x | 3.5x |
-
-The large-file result changed after the zero-copy work: the userspace body path
-measured about 3.4 GiB/s in the one-run build check; adding a `sendfile(2)`
-transport moved the five-run median to about 26.5 GiB/s at two connections.
-The request-rate range overlaps copyparty's (46.2..55.5 vs 44.0..56.3 req/s),
-so this run does not establish a large-file winner. Small-file and directory-listing paths
-are substantially faster.
 
 ## Honest limits
 
@@ -194,21 +206,16 @@ are substantially faster.
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace --all-targets --features ldap
-cargo test --workspace --features ldap
+cargo clippy --all-targets --features ldap -- -D warnings
+cargo test --release --features ldap
+./scripts/coverage.sh
 ```
 
 The Rust test suite includes 438 tests with `--features ldap`: 385 server unit
 tests, 15 server binary tests, 20 CLI process tests, 18 live HTTP tests, and
 three browser smokes. The shared `ldapgate` crate runs its own 158 tests in its
-repository. The full-stack smoke logs in through LDAP, changes the
-admin allowlist, checks the live login policy, and signs out. It covers browser JSON/HTML, ranges
-and conditionals, PUT, editor, delete/restore, WebDAV, resumable binary and
-multipart uploads, permission reload, traversal rejection, admin
-users/metrics/activity/trash, audit body capture, trash restart, sendfile-backed
-files over 64 KiB, and a real local LDAP server for login, Basic auth, group
-checks, header stripping, logout, and idle expiry. See
-[docs/testing.md](docs/testing.md) for the full matrix and coverage gate.
+repository. The full-stack smoke logs in through LDAP, changes the admin
+allowlist, checks the live login policy, and signs out.
 
 An optional browser smoke against a running instance:
 
@@ -217,10 +224,3 @@ PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \
   node scripts/ui-smoke.mjs
 ```
-
-`benchmark/verify.sh` checks full-file and range bytes, gzip listing, and a small
-download against the release binary.
-
-## License
-
-MIT, same as X-wing.

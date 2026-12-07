@@ -154,7 +154,7 @@ function mount(tab = "overview", { ldapConfigured = false, overrides = {}, idle 
     <script id="admin-bootstrap" type="application/json">${JSON.stringify({ user: "admin", ldapConfigured })}</script>
   `;
   const calls = installFetch(overrides);
-  return import("../../xwing/frontend/src/admin.tsx?admin-coverage").then(async () => {
+  return import("../../frontend/src/admin.tsx?admin-coverage").then(async () => {
     await vi.waitFor(() => expect(document.querySelector("#admin-view, .admin-fatal")).not.toBeNull());
     return calls;
   });
@@ -756,10 +756,10 @@ describe("admin coverage edges", () => {
     window.__xwingAdminRoot?.unmount();
     window.__xwingAdminRoot = undefined;
     document.body.innerHTML = "";
-    await import("../../xwing/frontend/src/admin.tsx?admin-missing-markup");
+    await import("../../frontend/src/admin.tsx?admin-missing-markup");
     expect(document.querySelector("#admin-view")).toBeNull();
     document.body.innerHTML = '<div id="admin-root"></div>';
-    await import("../../xwing/frontend/src/admin.tsx?admin-missing-bootstrap");
+    await import("../../frontend/src/admin.tsx?admin-missing-bootstrap");
     expect(document.querySelector("#admin-view")).toBeNull();
   });
 });

@@ -13,7 +13,7 @@ const { createContext } = report;
 const scriptsRoot = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(scriptsRoot, "..");
 const repoRoot = path.resolve(scriptsRoot, "..", "..");
-const assetsRoot = path.join(repoRoot, "xwing", "static", "assets");
+const assetsRoot = path.join(repoRoot, "assets", "static", "assets");
 const rawRoot = path.join(projectRoot, "coverage-e2e", "raw");
 const output = path.join(projectRoot, "coverage-e2e", "lcov.info");
 
@@ -57,7 +57,7 @@ for (const block of blocks) {
   const match = block.match(/^SF:(.+)$/m);
   if (!match) continue;
   const file = match[1].trim().replace(/^(\.\.\/)+/, "");
-  if (!file.startsWith("xwing/frontend/src/")) continue;
+  if (!file.startsWith("frontend/src/")) continue;
   kept.push(block.replace(/^SF:.+$/m, `SF:${file}`));
 }
 writeFileSync(output, kept.map(block => `${block.trimEnd()}\nend_of_record\n`).join(""));

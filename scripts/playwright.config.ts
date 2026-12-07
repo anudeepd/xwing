@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const xwingBin = process.env.XWING_BIN ?? "../target/release/xwing";
+
 const webServerOutput = process.env.XWING_E2E_QUIET === "1" ? "ignore" : "pipe";
 
 export default defineConfig({
@@ -16,7 +18,7 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:8990", colorScheme: "dark", contextOptions: { reducedMotion: "reduce" }, trace: "retain-on-failure" },
   webServer: [
     {
-      command: "uv run xwing serve --root e2e/fixtures --port 8990 --no-open --users-config e2e/users.yaml",
+      command: `${xwingBin} serve --root e2e/fixtures --port 8990 --no-open --users-config e2e/users.yaml`,
       url: "http://127.0.0.1:8990/",
       reuseExistingServer: false,
       timeout: 20_000,
@@ -26,8 +28,7 @@ export default defineConfig({
     {
       // Read-only permissions and an oversized file, so the read-only and
       // truncated-preview paths get a real browser instead of a source check.
-      command:
-        "node e2e/prepare-roots.mjs && uv run xwing serve --root .e2e-limited --port 8991 --no-open --users-config e2e/users-readonly.yaml",
+      command: `node e2e/prepare-roots.mjs && ${xwingBin} serve --root .e2e-limited --port 8991 --no-open --users-config e2e/users-readonly.yaml`,
       url: "http://127.0.0.1:8991/",
       reuseExistingServer: false,
       timeout: 60_000,
@@ -35,11 +36,10 @@ export default defineConfig({
       stderr: webServerOutput,
     },
     {
-      // The admin console. It only answers behind LDAPGate, so this one runs with
-      // the trusted-proxy header mode and an admin user; the specs that use it
-      // send the matching `X-Forwarded-User` header.
-      command:
-        "uv run xwing serve --root e2e/fixtures --port 8993 --no-open --users-config e2e/users.yaml --require-auth --trusted-auth-proxy 127.0.0.1 --admin-user e2e-admin",
+      // The admin console. It only answers behind an authenticated user, so this
+      // one runs with the trusted-proxy header mode and an admin user; the specs
+      // that use it send the matching `X-Forwarded-User` header.
+      command: `${xwingBin} serve --root e2e/fixtures --port 8993 --no-open --users-config e2e/users.yaml --require-auth --trusted-auth-proxy 127.0.0.1 --admin-user e2e-admin`,
       url: "http://127.0.0.1:8993/",
       reuseExistingServer: false,
       timeout: 60_000,
@@ -50,8 +50,7 @@ export default defineConfig({
       // A writable root of its own for the rename tests. They create and remove
       // real files, and e2e/fixtures is shared with the tests that assert on
       // that listing's row order, selection counts and snapshots.
-      command:
-        "node e2e/prepare-roots.mjs && uv run xwing serve --root .e2e-rename --port 8992 --no-open --users-config e2e/users-full.yaml",
+      command: `node e2e/prepare-roots.mjs && ${xwingBin} serve --root .e2e-rename --port 8992 --no-open --users-config e2e/users-full.yaml`,
       url: "http://127.0.0.1:8992/",
       reuseExistingServer: false,
       timeout: 60_000,
@@ -59,8 +58,7 @@ export default defineConfig({
       stderr: webServerOutput,
     },
     {
-      command:
-        "node e2e/prepare-upload-root.mjs && uv run xwing serve --root .e2e-upload --port 8994 --no-open --users-config e2e/users-full.yaml",
+      command: `node e2e/prepare-upload-root.mjs && ${xwingBin} serve --root .e2e-upload --port 8994 --no-open --users-config e2e/users-full.yaml`,
       url: "http://127.0.0.1:8994/",
       reuseExistingServer: false,
       timeout: 60_000,

@@ -14,7 +14,7 @@ questions:
 - `hello.txt`: 32 B
 - `10k/`: 10,000 files named `f00000.txt` through `f09999.txt`, one byte each
 - `big.bin`: 512 MiB of zeros
-- `upload.bin`: 256 MiB of zeros, created by `benchmark/upload.py`
+- `upload.bin`: 256 MiB of zeros, created by `benchmark/prepare.sh`
 - `128k.bin` and `text1m.txt`: added during sendfile/compression checks
 
 The 512 MiB file is larger than page cache on a cold boot but warm after the
@@ -23,13 +23,11 @@ copyless path, not cold disk.
 
 ## Servers
 
-- Rust: `target/release/xwing serve --root /tmp/xwing-bench-data --port 9201 --no-open`
-- Python X-wing: `uv run --project . --python 3.12 xwing serve --root /tmp/xwing-bench-data --host 127.0.0.1 --port 9202 --no-open`
-- copyparty 1.20.29 from source:
-  `uv run --python 3.12 --with jinja2 python -m copyparty -p 9203 -i 127.0.0.1 -v /tmp/xwing-bench-data::r -q --no-crt --http-only --no-thumb -nw`
-
-All three run as single processes. No side is given a multi-worker deployment
-because the X-wing reference deployment is one uvicorn process.
+The comparison ran three single-process servers: the Rust binary at port 9201,
+the Python X-wing implementation at 9202, and copyparty 1.20.29 at 9203. The
+Python X-wing and its driving scripts are archived on the `python` branch.
+The tables below are historical reference numbers; the current tree ships only
+the Rust server.
 
 The runs use the unauthenticated path. Embedded LDAP adds one HMAC-SHA256
 verification and a few header operations per authenticated request; it does not
@@ -39,9 +37,12 @@ buffer request or response bodies.
 
 ```bash
 ./benchmark/prepare.sh
-python3 benchmark/run.py --runs 5 --duration 5
-python3 benchmark/upload.py
+./benchmark/verify.sh
 ```
+
+The interleaved runner and upload driver that produced the Python comparison
+live on the `python` branch. `verify.sh` still checks the current binary
+against the same corpus.
 
 - `oha 1.17.0` drives requests.
 - Each side is warmed for one second before measurement.
@@ -112,7 +113,7 @@ establish a large-file winner; both are in the kernel-copy/loopback range.
 
 ### Upload
 
-`benchmark/upload.py`, single PUT of 256 MiB, five runs per side:
+Single PUT of 256 MiB, five runs per side, from the archived upload driver:
 
 | server | median MiB/s | range |
 | --- | ---: | ---: |

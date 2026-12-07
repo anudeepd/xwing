@@ -1,8 +1,8 @@
 // Build X-wing's frontend: Vite (React + the PostCSS chain that runs Tailwind)
-// produces the entries, then this script fingerprints them the way app.py's
-// `asset()` expects.
+// produces the entries, then this script fingerprints them the way the Rust
+// `asset()` helper expects.
 //
-// The Python app owns the HTML, so Vite runs without an index.html: the entries
+// The Rust server owns the HTML, so Vite runs without an index.html: the entries
 // are the three React roots plus the stylesheet the Jinja templates link. The
 // emitted JS keeps Vite's own hashed names, because its chunk graph references
 // them; only the CSS is renamed here, after the bundled font URLs inside it have
@@ -18,8 +18,8 @@ import { createHash } from "crypto";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptDir, "..");
-const frontendDir = resolve(projectRoot, "xwing/frontend");
-const staticDir = resolve(projectRoot, "xwing/static");
+const frontendDir = resolve(projectRoot, "frontend");
+const staticDir = resolve(projectRoot, "assets/static");
 const outDir = resolve(staticDir, "assets");
 
 const hash8 = (data) => createHash("sha256").update(data).digest("hex").slice(0, 8);
@@ -28,7 +28,7 @@ rmSync(outDir, { recursive: true, force: true });
 
 // Vite empties the output directory itself; keeping the rm above means a failed
 // build cannot leave yesterday's hashed entries behind next to new ones.
-execFileSync(process.execPath, [resolve(projectRoot, "xwing/frontend/node_modules/vite/bin/vite.js"), "build", "--config", resolve(frontendDir, "vite.config.ts")], {
+execFileSync(process.execPath, [resolve(projectRoot, "frontend/node_modules/vite/bin/vite.js"), "build", "--config", resolve(frontendDir, "vite.config.ts")], {
   cwd: frontendDir,
   stdio: "inherit",
 });
@@ -63,7 +63,7 @@ const entryFile = (source) => {
   return record.file;
 };
 
-// Logical name to emitted file, which is what `asset()` in app.py resolves.
+// Logical name to emitted file, which is what `asset()` in src/templates.rs resolves.
 const manifest = {
   "app.js": entryFile("src/app.tsx"),
   "editor.js": entryFile("src/editor.tsx"),

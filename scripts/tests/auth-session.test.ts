@@ -6,7 +6,7 @@ import {
   loginUrlForCurrentPage,
   resetAuthActivityForTests,
   startAuthActivityHeartbeat,
-} from "../../xwing/frontend/src/shared.js";
+} from "../../frontend/src/shared.js";
 
 /** A window stand-in that records redirects and timer scheduling. */
 function fakeWindow(href = "http://files.example/releases/?sort=name#top") {

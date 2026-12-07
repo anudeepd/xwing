@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { UploadItem, UploadSnapshot, UploadStatus } from "../../xwing/frontend/src/upload-manager";
-import { uploadItemLabel, uploadSummary, uploadSummaryKind } from "../../xwing/frontend/src/upload-summary";
+import type { UploadItem, UploadSnapshot, UploadStatus } from "../../frontend/src/upload-manager";
+import { uploadItemLabel, uploadSummary, uploadSummaryKind } from "../../frontend/src/upload-summary";
 
 function item(status: UploadStatus, error?: string): UploadItem {
   return {

@@ -1,13 +1,32 @@
 # Releasing X-wing
 
-> The Rust core wheel is built by the Rust workflow from `packaging/rust` and
-> uploaded as an artifact. The Python release workflow below still ships the
-> legacy Python package. Publishing the Rust wheel to PyPI needs a separate
-> platform matrix under the same `xwing` project.
+X-wing ships one self-contained platform wheel per target. The wheel carries
+the Rust binary and the embedded frontend, and the `ldap` feature is compiled
+in. Python is only the packaging host: `pip install` puts `xwing` on `PATH`,
+and there are no Python runtime dependencies.
 
-1. Run the **release** workflow from `main` with `publish` enabled and choose the version bump.
-2. The workflow runs the backend matrix, frontend tests, typecheck, lint, bundle freshness check, and Playwright suite. It then bumps the version in `pyproject.toml`, `xwing/__init__.py`, `uv.lock`, `scripts/package.json`, and `scripts/package-lock.json`, builds and smoke-tests the wheel, publishes to PyPI through trusted publishing, and creates the `v<version>` tag and GitHub Release.
-3. To preview, run with `publish` off. The distributions are kept as the `xwing-dist` artifact. Nothing is tagged, committed, or published.
+1. Run the **release** workflow from `main` with `publish` enabled and choose
+   the version bump.
+2. The workflow runs Rust tests and clippy, frontend lint/tests/typecheck, the
+   bundle freshness check, and the Playwright suite. It then sets the version
+   in `Cargo.toml`, `Cargo.lock`, `scripts/package.json`, and
+   `scripts/package-lock.json`, builds and smoke-tests a wheel on each target,
+   publishes the wheels to PyPI through trusted publishing, and creates the
+   `v<version>` tag and GitHub Release.
+3. To preview, run with `publish` off. The wheels are kept as
+   `xwing-wheel-<target>` artifacts. Nothing is tagged, committed, or published.
+
+## Targets
+
+| Target | Runner |
+| --- | --- |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` |
+| `aarch64-apple-darwin` | `macos-15` |
+| `x86_64-apple-darwin` | `macos-15-intel` |
+
+Each wheel is installed into a fresh virtual environment and tested twice: once
+without LDAP and once with an LDAP config that must redirect to the login page.
 
 ## PyPI trusted publishing
 
@@ -18,4 +37,5 @@ The `pypi-publish` job uses OIDC. Configure the publisher on PyPI with:
 - Workflow name: `release.yml`
 - Environment: `pypi`
 
-Create the `pypi` environment in the GitHub repository settings if it does not exist. No PyPI API token is stored in GitHub Actions.
+Create the `pypi` environment in the GitHub repository settings if it does not
+exist. No PyPI API token is stored in GitHub Actions.

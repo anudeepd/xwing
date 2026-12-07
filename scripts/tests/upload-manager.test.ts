@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UploadManager } from "../../xwing/frontend/src/upload-manager";
-import { saveResumeSession } from "../../xwing/frontend/src/upload-resume";
-import { AUTH_ACTIVITY_EVENT, resetAuthActivityForTests } from "../../xwing/frontend/src/shared.js";
+import { UploadManager } from "../../frontend/src/upload-manager";
+import { saveResumeSession } from "../../frontend/src/upload-resume";
+import { AUTH_ACTIVITY_EVENT, resetAuthActivityForTests } from "../../frontend/src/shared.js";
 
 /**
  * The manager owns queueing, item state and the concurrency budget. Transfer
@@ -39,7 +39,7 @@ const engine = vi.hoisted(() => {
   };
 });
 
-vi.mock("../../xwing/frontend/src/upload-engine", () => ({
+vi.mock("../../frontend/src/upload-engine", () => ({
   UploadClient: class {
     constructor(options: Record<string, unknown>) {
       engine.clientOptions.push(options);

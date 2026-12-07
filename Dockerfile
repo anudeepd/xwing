@@ -4,7 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock /src/
 COPY src /src/src
 COPY assets /src/assets
-RUN cargo build --release --locked
+RUN cargo build --release --locked --features ldap
 
 # Runtime
 FROM debian:bookworm-slim

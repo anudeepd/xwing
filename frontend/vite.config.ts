@@ -3,10 +3,10 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 /**
- * X-wing is server rendered: the Python app owns the HTML, so this build only
- * produces the fingerprinted entries the Jinja templates link. There is no
+ * X-wing is server rendered: the Rust server owns the HTML, so this build only
+ * produces the fingerprinted entries the embedded templates link. There is no
  * index.html and no dev-time HTML shell — `npm run dev` rebuilds on change and
- * the Python server serves the result.
+ * the Rust server serves the result.
  */
 export default defineConfig({
   plugins: [react()],
@@ -21,13 +21,13 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../static/assets',
+    outDir: '../assets/static/assets',
     emptyOutDir: true,
     target: 'es2020',
     minify: 'esbuild',
     sourcemap: process.env.XWING_COVERAGE === "1",
     // The post-build step reads this to write xwing's own manifest, which is
-    // what `asset()` in app.py resolves.
+    // what `asset()` in src/templates.rs resolves.
     manifest: true,
     // Every page links its own entry; nothing is preloaded by hand.
     modulePreload: false,
@@ -42,7 +42,7 @@ export default defineConfig({
         style: path.resolve(__dirname, 'src/style.css'),
       },
       output: {
-        // app.py serves anything under /static/assets that matches
+        // src/templates.rs serves anything under /static/assets that matches
         // `-[A-Za-z0-9]{8}.js` as immutable. Rollup's default hash is base64url
         // and can contain `_`, which silently downgraded every entry to
         // revalidate-on-every-load; hex keeps the contract.

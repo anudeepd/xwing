@@ -1,6 +1,6 @@
 {
   "name": "xwing-frontend",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "type": "commonjs",
   "private": true,
   "engines": {
@@ -10,13 +10,13 @@
     "build": "node bundle-editor.mjs && node build-frontend.mjs",
     "build:app": "node build-frontend.mjs",
     "build:editor": "node bundle-editor.mjs",
-    "lint": "cd .. && scripts/node_modules/.bin/eslint eslint.config.mjs xwing/frontend/src scripts/tests scripts/e2e scripts/*.mjs scripts/*.ts",
+    "lint": "cd .. && scripts/node_modules/.bin/eslint eslint.config.mjs frontend/src scripts/tests scripts/e2e scripts/*.mjs scripts/*.ts",
     "test": "vitest run tests --environment jsdom",
-    "test:coverage": "vitest run scripts/tests --environment jsdom --root .. --coverage --coverage.provider=v8 --coverage.include='xwing/frontend/src/**' --coverage.reporter=lcov --coverage.reportsDirectory=scripts/coverage --coverage.thresholds.lines=100 --coverage.thresholds.branches=100",
+    "test:coverage": "vitest run scripts/tests --environment jsdom --root .. --coverage --coverage.provider=v8 --coverage.include='frontend/src/**' --coverage.reporter=lcov --coverage.reportsDirectory=scripts/coverage --coverage.thresholds.lines=100 --coverage.thresholds.branches=100",
     "test:e2e": "playwright test",
     "test:e2e:coverage": "playwright test --config=playwright.coverage.config.ts",
     "test:e2e:update": "playwright test --project=chromium --update-snapshots",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p ../tsconfig.json"
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",

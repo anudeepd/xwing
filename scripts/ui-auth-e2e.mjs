@@ -5,7 +5,6 @@
 
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
@@ -108,7 +107,9 @@ const stop = () => {
   for (const child of children) {
     try {
       child.kill("SIGTERM");
-    } catch {}
+    } catch {
+      // The process is already gone; stop the rest.
+    }
   }
 };
 process.on("exit", stop);
@@ -153,7 +154,9 @@ for (let attempt = 0; attempt < 100; attempt += 1) {
   try {
     const response = await fetch(`${base}/_xwing/healthz`);
     if (response.ok) break;
-  } catch {}
+  } catch {
+    // Not listening yet; retry until the deadline.
+  }
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 

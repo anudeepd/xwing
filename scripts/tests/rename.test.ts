@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { renameDestination } from "../../xwing/frontend/src/rename";
+import { renameDestination } from "../../frontend/src/rename";
 
 describe("renameDestination", () => {
   it("keeps a file in its own directory", () => {

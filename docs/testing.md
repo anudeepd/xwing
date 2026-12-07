@@ -70,15 +70,16 @@ Measured on the current tree:
 
 | Metric | Coverage |
 | --- | ---: |
-| Lines | 100.00% (19,954 / 19,954) |
-| Branches | 100.00% (1,952 / 1,952) |
+| Lines | 100.00% (16,619 / 16,619) |
+| Branches | 100.00% (1,426 / 1,426) |
 
-The gate is `scripts/coverage-union.py`. It unions counters by source location.
+The gate is `scripts/coverage-union.mjs`. It unions counters by source location.
 `cargo-llvm-cov`'s own summary counts the same source region once per test
 binary that links it, so a branch exercised by one binary can still be reported
 as missing by another binary's copy. The raw LLVM summary for the same run is
-99.98% lines and 99.69% branches; the difference is exactly those duplicate
-regions, not uncovered source. Both numbers are printed on every run.
+99.98% lines and 99.78% branches on the default build; the difference is
+exactly those duplicate regions, not uncovered source. Both numbers are
+printed on every run.
 
 There are no `#[coverage(off)]` attributes, no ignored tests, and no coverage
 exclusions. Failure paths that the operating system cannot produce portably
