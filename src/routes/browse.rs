@@ -869,7 +869,9 @@ mod tests {
     use crate::auth::Identity;
     use crate::config::{Settings, UserPerms};
     use crate::paths::resolve;
-    use crate::sendfile::{SendfileMark, SendfileSlot};
+    use crate::sendfile::SendfileMark;
+    #[cfg(unix)]
+    use crate::sendfile::SendfileSlot;
 
     struct Fixture {
         _dir: TempDir,

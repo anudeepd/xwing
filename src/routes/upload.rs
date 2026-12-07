@@ -809,6 +809,7 @@ async fn reclaim_stale(store: &UploadStore) {
 mod http_tests {
     use super::*;
     use std::path::Path as StdPath;
+    #[cfg(unix)]
     use std::sync::Arc;
 
     use axum::extract::{Extension, State};
