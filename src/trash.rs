@@ -106,7 +106,7 @@ impl TrashStore {
             return Err(AppError::bad_request("No selectable paths"));
         }
         for item in &paths {
-            if std::fs::symlink_metadata(&item.path).is_err() {
+            if tokio::fs::symlink_metadata(&item.path).await.is_err() {
                 return Err(AppError::not_found("Selected path not found"));
             }
         }
@@ -128,7 +128,8 @@ impl TrashStore {
                 .unwrap_or_else(|| "item".to_string());
             let trash_name = format!("{}-{}-{}-{}", created as i64, &id[..8], index, safe_name);
             let trash = self.dir.join(&trash_name);
-            let kind = std::fs::symlink_metadata(&item.path)
+            let kind = tokio::fs::symlink_metadata(&item.path)
+                .await
                 .map(|metadata| {
                     if metadata.is_dir() {
                         TrashKind::Directory
@@ -219,7 +220,7 @@ impl TrashStore {
 
         let mut restored = Vec::new();
         for item in &transaction.items {
-            if std::fs::symlink_metadata(&item.trash).is_err() {
+            if tokio::fs::symlink_metadata(&item.trash).await.is_err() {
                 continue;
             }
             let target = restore_candidate(&item.original, item.kind);
@@ -255,7 +256,7 @@ impl TrashStore {
             .ok_or_else(|| AppError::not_found("Trash transaction not found"))?;
         let mut deleted = 0;
         for item in &transaction.items {
-            if std::fs::symlink_metadata(&item.trash).is_err() {
+            if tokio::fs::symlink_metadata(&item.trash).await.is_err() {
                 continue;
             }
             if let Err(err) = remove_path(&item.trash) {
@@ -275,9 +276,14 @@ impl TrashStore {
         let transactions = self.transactions.read().len();
         let mut deleted = 0;
         if self.dir.exists() {
-            let entries = std::fs::read_dir(&self.dir)
+            let mut entries = tokio::fs::read_dir(&self.dir)
+                .await
                 .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-            for entry in entries.flatten() {
+            while let Some(entry) = entries
+                .next_entry()
+                .await
+                .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?
+            {
                 if entry.file_name() == INDEX_NAME {
                     continue;
                 }

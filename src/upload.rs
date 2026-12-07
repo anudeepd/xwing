@@ -289,7 +289,7 @@ impl UploadStore {
         }
         // A new session shares its id with no live manifest, so any file at the
         // staging name is an orphan from a crash.
-        let _ = std::fs::remove_file(&session.staged_path);
+        let _ = tokio::fs::remove_file(&session.staged_path).await;
         self.persist(&session)?;
         {
             let size = session.size;
@@ -328,9 +328,9 @@ impl UploadStore {
         }
         session.file.lock().take();
         if abort {
-            let _ = std::fs::remove_file(&session.staged_path);
+            let _ = tokio::fs::remove_file(&session.staged_path).await;
         }
-        let _ = std::fs::remove_file(&session.manifest_path);
+        let _ = tokio::fs::remove_file(&session.manifest_path).await;
     }
 
     pub async fn sweep(&self) -> usize {

@@ -88,7 +88,8 @@ pub async fn handle_put(
     if is_sensitive_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
-    if std::fs::metadata(&resolved.path)
+    if tokio::fs::metadata(&resolved.path)
+        .await
         .map(|metadata| metadata.is_dir())
         .unwrap_or(false)
     {
@@ -168,10 +169,12 @@ pub async fn handle_put(
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&resolved.path)
+            let mode = tokio::fs::metadata(&resolved.path)
+                .await
                 .map(|metadata| metadata.permissions().mode() & 0o7777)
                 .unwrap_or(state.settings.default_file_mode);
-            let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode));
+            let _ =
+                tokio::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode)).await;
         }
         rename_staged(&staged, &resolved.path)
             .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
@@ -209,7 +212,7 @@ pub async fn handle_delete(
         return Err(AppError::forbidden("Cannot delete root"));
     }
     if is_ignored_path(&state.settings.root_dir, &resolved.path) {
-        if std::fs::symlink_metadata(&resolved.path).is_ok() {
+        if tokio::fs::symlink_metadata(&resolved.path).await.is_ok() {
             remove_path(&resolved.path).map_err(|err| AppError::from_io(&err, "Delete failed"))?;
         }
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -217,7 +220,7 @@ pub async fn handle_delete(
     if is_sensitive_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
-    if std::fs::symlink_metadata(&resolved.path).is_err() {
+    if tokio::fs::symlink_metadata(&resolved.path).await.is_err() {
         return Err(AppError::not_found("Not found"));
     }
     let outcome = state
@@ -265,7 +268,7 @@ pub async fn handle_mkcol(
     if is_sensitive_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
-    if std::fs::symlink_metadata(&resolved.path).is_ok() {
+    if tokio::fs::symlink_metadata(&resolved.path).await.is_ok() {
         return Ok((
             StatusCode::METHOD_NOT_ALLOWED,
             "A folder or file with that name already exists.",
@@ -278,7 +281,7 @@ pub async fn handle_mkcol(
     if !parent.is_dir() {
         return Err(AppError::conflict("Parent does not exist"));
     }
-    std::fs::create_dir(&resolved.path).map_err(|err| {
+    tokio::fs::create_dir(&resolved.path).await.map_err(|err| {
         AppError::from_io(&err, "Could not create that folder").with_fs_hint(|| {
             crate::permissions::mkdir_context(&state.settings.root_dir, &resolved.path)
         })
@@ -331,11 +334,11 @@ pub async fn handle_copy_or_move(
         .and_then(|value| value.to_str().ok())
         .map(|value| !value.eq_ignore_ascii_case("F"))
         .unwrap_or(true);
-    let source_exists = std::fs::symlink_metadata(&resolved.path).is_ok();
+    let source_exists = tokio::fs::symlink_metadata(&resolved.path).await.is_ok();
     if !source_exists {
         return Err(AppError::not_found("Not found"));
     }
-    let dest_exists = std::fs::symlink_metadata(&dest.path).is_ok();
+    let dest_exists = tokio::fs::symlink_metadata(&dest.path).await.is_ok();
     if dest_exists && !overwrite {
         return Ok((StatusCode::PRECONDITION_FAILED, "Destination exists").into_response());
     }
@@ -397,7 +400,7 @@ async fn copy_path_atomic(
     let temp_clone = temp.clone();
     let copied = tokio::task::spawn_blocking(move || copy_tree(&source_path, &temp_clone)).await?;
     if let Err(err) = copied {
-        let _ = std::fs::remove_file(&temp);
+        let _ = tokio::fs::remove_file(&temp).await;
         return Err(AppError::from_io(&err, "Copy failed").with_fs_hint(|| {
             crate::permissions::transfer_context(
                 &state.settings.root_dir,
@@ -422,7 +425,7 @@ async fn copy_path_atomic(
             }
         }
     } else {
-        if let Err(err) = std::fs::rename(&temp, &dest.path) {
+        if let Err(err) = tokio::fs::rename(&temp, &dest.path).await {
             let _ = remove_path(&temp);
             let hint = crate::permissions::transfer_context(
                 &state.settings.root_dir,
@@ -460,7 +463,7 @@ async fn move_path_atomic(
                 return Err(AppError::from_io(&err, "Move failed").with_fs_hint_value(hint));
             }
         }
-    } else if let Err(err) = std::fs::rename(&source.path, &dest.path) {
+    } else if let Err(err) = tokio::fs::rename(&source.path, &dest.path).await {
         return Err(AppError::from_io(&err, "Move failed").with_fs_hint(|| {
             crate::permissions::transfer_context(
                 &state.settings.root_dir,
@@ -520,7 +523,7 @@ fn install_with_backup(staged: &Path, dest: &Path) -> std::io::Result<PathBuf> {
 }
 
 async fn dispose_backup(state: &AppState, meta: &RequestMeta, backup: &Path, original: &Path) {
-    if std::fs::symlink_metadata(backup).is_err() {
+    if tokio::fs::symlink_metadata(backup).await.is_err() {
         return;
     }
     let resolved = ResolvedPath {
@@ -604,7 +607,7 @@ pub async fn propfind_response(
     if is_sensitive_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
-    if std::fs::symlink_metadata(&resolved.path).is_err() {
+    if tokio::fs::symlink_metadata(&resolved.path).await.is_err() {
         return Err(AppError::not_found("Not found"));
     }
     let mut depth = headers
@@ -623,28 +626,33 @@ pub async fn propfind_response(
         String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
     append_prop_response(&mut xml, state, resolved)?;
     if depth != "0" && resolved.path.is_dir() {
-        let mut children: Vec<PathBuf> = std::fs::read_dir(&resolved.path)
-            .map_err(|err| {
-                AppError::from_io(&err, "Could not list that folder").with_fs_hint(|| {
-                    crate::permissions::read_context(&state.settings.root_dir, &resolved.path)
-                })
-            })?
-            .flatten()
-            .map(|entry| entry.path())
-            .collect();
+        let list_error = |err: std::io::Error| {
+            AppError::from_io(&err, "Could not list that folder").with_fs_hint(|| {
+                crate::permissions::read_context(&state.settings.root_dir, &resolved.path)
+            })
+        };
+        let mut entries = tokio::fs::read_dir(&resolved.path)
+            .await
+            .map_err(list_error)?;
+        let mut children: Vec<PathBuf> = Vec::new();
+        while let Some(entry) = entries.next_entry().await.map_err(list_error)? {
+            children.push(entry.path());
+        }
         children.sort();
         for child in children {
             if state.settings.is_internal_path(&child)
                 || is_ignored_path(&state.settings.root_dir, &child)
                 || is_sensitive_path(&state.settings.root_dir, &child)
-                || std::fs::symlink_metadata(&child).is_err()
+                || tokio::fs::symlink_metadata(&child).await.is_err()
             {
                 continue;
             }
-            if std::fs::symlink_metadata(&child)
+            if tokio::fs::symlink_metadata(&child)
+                .await
                 .map(|metadata| metadata.file_type().is_symlink())
                 .unwrap_or(false)
-                && std::fs::canonicalize(&child)
+                && tokio::fs::canonicalize(&child)
+                    .await
                     .map(|target| !crate::paths::is_within(&state.settings.root_dir, &target))
                     .unwrap_or(true)
             {
