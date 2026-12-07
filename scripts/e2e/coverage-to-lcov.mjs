@@ -60,5 +60,11 @@ for (const block of blocks) {
   if (!file.startsWith("frontend/src/")) continue;
   kept.push(block.replace(/^SF:.+$/m, `SF:${file}`));
 }
+if (kept.length === 0) {
+  throw new Error(
+    "Browser coverage produced no frontend source records. " +
+      "The server used by Playwright must embed the coverage build in assets/static/assets.",
+  );
+}
 writeFileSync(output, kept.map(block => `${block.trimEnd()}\nend_of_record\n`).join(""));
 writeFileSync(`${output}.json`, JSON.stringify(coverageMap.toJSON()));

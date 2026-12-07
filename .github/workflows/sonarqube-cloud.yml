@@ -54,6 +54,9 @@ jobs:
         env:
           XWING_COVERAGE: "1"
 
+      - name: Build the server with the coverage bundle embedded
+        run: cargo build --release --features ldap
+
       - name: Install Chromium for browser coverage
         working-directory: scripts
         run: npx playwright install --with-deps chromium
