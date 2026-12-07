@@ -12,8 +12,9 @@ on:
         description: Version increment to apply when publishing
         type: choice
         required: true
-        default: patch
+        default: current
         options:
+          - current
           - patch
           - minor
           - major
@@ -123,7 +124,7 @@ jobs:
             echo "::error::Publishing must be dispatched from the main branch."
             exit 1
           fi
-          if [[ "$PUBLISH" == "true" ]]; then
+          if [[ "$PUBLISH" == "true" && "$BUMP" != "current" ]]; then
             version="$(node scripts/release_version.mjs next --bump "$BUMP")"
           else
             version="$(node scripts/release_version.mjs current)"

@@ -5,8 +5,9 @@ the Rust binary and the embedded frontend, and the `ldap` feature is compiled
 in. Python is only the packaging host: `pip install` puts `xwing` on `PATH`,
 and there are no Python runtime dependencies.
 
-1. Run the **release** workflow from `main` with `publish` enabled and choose
-   the version bump.
+1. Run the **release** workflow from `main` with `publish` enabled. Choose
+   `current` for a version already set in `Cargo.toml` (the first Rust
+   release, 0.5.0), or `patch`/`minor`/`major` to bump it.
 2. The workflow runs Rust tests and clippy, frontend lint/tests/typecheck, the
    bundle freshness check, and the Playwright suite. It then sets the version
    in `Cargo.toml`, `Cargo.lock`, `scripts/package.json`, and
