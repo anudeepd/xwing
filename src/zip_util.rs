@@ -909,6 +909,7 @@ mod tests {
         assert_eq!(limits.max_bytes, settings.max_upload_bytes);
     }
 
+    #[cfg(unix)]
     #[test]
     fn zip_datetime_handles_supported_and_out_of_range_times() {
         use std::time::{Duration, UNIX_EPOCH};

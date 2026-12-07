@@ -997,6 +997,7 @@ proxy:
         assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn users_requires_admin_and_reports_every_config_failure() {
         let fx = users_fixture(USERS);

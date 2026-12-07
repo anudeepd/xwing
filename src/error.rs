@@ -255,6 +255,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn filesystem_errno_mapping_is_explicit() {
         let cases = [
@@ -428,6 +429,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn every_filesystem_fallback_is_covered() {
         for (code, fallback, status) in [

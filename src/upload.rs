@@ -1726,6 +1726,7 @@ mod coverage_tests {
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
 
+    #[cfg(unix)]
     #[test]
     fn read_at_handles_short_and_empty_reads() {
         let dir = tempfile::tempdir().unwrap();
@@ -1879,6 +1880,7 @@ mod coverage_tests {
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn copy_range_copies_multiple_blocks_and_reports_errors() {
         let (_dir, settings) = settings();

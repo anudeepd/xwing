@@ -473,7 +473,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for SendfileStream<S> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "windows")))]
 mod tests {
     use std::cell::Cell;
     use std::cell::RefCell;

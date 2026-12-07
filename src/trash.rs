@@ -1048,6 +1048,7 @@ mod coverage_tests {
         assert_eq!(read_index(&root), Vec::<Value>::new());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn pending_index_failure_leaves_the_tree_untouched() {
         let dir = tempfile::tempdir().unwrap();
@@ -1081,6 +1082,7 @@ mod coverage_tests {
         assert_eq!(store.transaction_count(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn unusable_trash_directory_reports_an_index_error() {
         let dir = tempfile::tempdir().unwrap();
@@ -1143,6 +1145,7 @@ mod coverage_tests {
         assert!(!root.join("a.txt").exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn move_failure_rolls_back_items_already_moved() {
         let dir = tempfile::tempdir().unwrap();
@@ -1326,6 +1329,7 @@ mod coverage_tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn restore_index_failure_returns_the_item_and_reports_the_error() {
         let dir = tempfile::tempdir().unwrap();

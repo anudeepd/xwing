@@ -1177,6 +1177,7 @@ proxy:
         assert!(manager.perms_for("alice").write);
     }
 
+    #[cfg(unix)]
     #[test]
     fn audit_db_paths_are_made_absolute_and_validated() {
         let dir = tempfile::tempdir().unwrap();

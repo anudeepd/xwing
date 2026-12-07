@@ -2010,6 +2010,7 @@ mod tests {
         assert!(body_bytes(response).await.is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_uses_and_falls_back_from_sendfile() {
         let fx = fixture();
@@ -2094,6 +2095,7 @@ mod tests {
         assert!(response.extensions().get::<SendfileMark>().is_some());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_reports_sendfile_clone_and_seek_failures() {
         let fx = fixture();

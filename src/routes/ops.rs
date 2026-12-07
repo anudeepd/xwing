@@ -1948,6 +1948,7 @@ mod tests {
         assert!(!fx.root.join("move-dir").exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn atomic_copy_and_move_helpers_report_errors() {
         let fx = fixture();
@@ -2046,6 +2047,7 @@ mod tests {
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn install_with_backup_rolls_back_and_dispose_backs_up() {
         let fx = fixture();

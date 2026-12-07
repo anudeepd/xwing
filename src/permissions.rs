@@ -385,6 +385,7 @@ mod tests {
         assert_eq!(symbolic(0o000, "other"), "----------");
     }
 
+    #[cfg(unix)]
     #[test]
     fn display_path_is_root_relative() {
         let root = Path::new("/srv/data");

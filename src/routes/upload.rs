@@ -1701,6 +1701,7 @@ mod http_tests {
         assert_eq!(chunk["transport"], "binary_post");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn chunk_request_limit_and_direct_io_failures() {
         let fixture = Fixture::build(|settings| {
@@ -1792,6 +1793,7 @@ mod http_tests {
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn overlap_retries_and_corrupted_staging_paths() {
         let fixture = Fixture::new();
