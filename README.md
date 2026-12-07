@@ -50,11 +50,18 @@ Open `http://127.0.0.1:8989`.
 The local listener is HTTP/1.1 and has no TLS. Put TLS and HTTP/2 at the reverse
 proxy. See [`docs/operations.md`](docs/operations.md).
 
+## Platforms
+
+Release wheels cover Linux x86_64/aarch64, macOS arm64/x86_64, and Windows
+x86_64. Windows uses buffered file responses instead of `sendfile(2)`, Ctrl+C
+for shutdown, and ACL-based file access. Everything else, including the
+embedded UI, WebDAV, uploads, LDAP, audit, and trash, works the same way.
+
 ## Install the wheel
 
 Every release publishes one platform-specific wheel per target. The wheel
 carries the binary and the embedded frontend, has no Python runtime
-dependencies, and puts `xwing` on `PATH`:
+dependencies, and puts `xwing` on `PATH` (or `xwing.exe` on Windows):
 
 ```bash
 pip install xwing
