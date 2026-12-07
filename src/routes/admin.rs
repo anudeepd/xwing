@@ -119,27 +119,17 @@ pub async fn upsert_user(
     };
     #[cfg(not(feature = "ldap"))]
     let revoked_sessions = 0;
-    semantic_audit(
+    let _ = actor;
+    Ok(user_mutation_response(
         &state,
         &meta,
-        "admin_user_upsert",
-        "/api/admin/users",
-        Some(json!({
-            "username": username,
-            "ldap_synced": ldap_synced,
-            "revoked_sessions": revoked_sessions,
-        })),
-        200,
+        &document.entries,
+        ("admin_user_upsert", "/api/admin/users"),
+        &username,
+        ldap_synced,
+        revoked_sessions,
     )
-    .await;
-    let mut response = users_payload(&document.entries);
-    let map = response.as_object_mut().expect("object");
-    map.insert("ok".to_string(), json!(true));
-    map.insert("restart_required".to_string(), json!(false));
-    map.insert("ldap_synced".to_string(), json!(ldap_synced));
-    map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
-    let _ = actor;
-    Ok(Json(response).into_response())
+    .await)
 }
 
 pub async fn delete_user(
@@ -173,11 +163,34 @@ pub async fn delete_user(
         .map_or(0, |auth| auth.sessions().revoke_user(&username));
     #[cfg(not(feature = "ldap"))]
     let revoked_sessions = 0;
-    semantic_audit(
+    let audit_path = format!("/api/admin/users/{username}");
+    Ok(user_mutation_response(
         &state,
         &meta,
-        "admin_user_delete",
-        &format!("/api/admin/users/{username}"),
+        &document.entries,
+        ("admin_user_delete", audit_path.as_str()),
+        &username,
+        ldap_synced,
+        revoked_sessions,
+    )
+    .await)
+}
+
+async fn user_mutation_response(
+    state: &AppState,
+    meta: &RequestMeta,
+    entries: &Mapping,
+    audit: (&str, &str),
+    username: &str,
+    ldap_synced: bool,
+    revoked_sessions: usize,
+) -> Response {
+    let (action, audit_path) = audit;
+    semantic_audit(
+        state,
+        meta,
+        action,
+        audit_path,
         Some(json!({
             "username": username,
             "ldap_synced": ldap_synced,
@@ -186,13 +199,13 @@ pub async fn delete_user(
         200,
     )
     .await;
-    let mut response = users_payload(&document.entries);
+    let mut response = users_payload(entries);
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
     map.insert("restart_required".to_string(), json!(false));
     map.insert("ldap_synced".to_string(), json!(ldap_synced));
     map.insert("revoked_sessions".to_string(), json!(revoked_sessions));
-    Ok(Json(response).into_response())
+    Json(response).into_response()
 }
 
 pub async fn trash(
