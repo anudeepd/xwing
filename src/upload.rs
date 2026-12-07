@@ -1431,7 +1431,8 @@ mod coverage_tests {
     #[test]
     fn load_complete_manifest_applies_defaults() {
         let (_dir, settings) = settings();
-        let updated_at = unix_now() - 10.0;
+        // Keep the timestamp integral so JSON round-trips it exactly.
+        let updated_at = (unix_now() - 10.0).floor();
         let id = session_id(102);
         let path = write_manifest(
             &settings,

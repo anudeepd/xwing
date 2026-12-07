@@ -2,7 +2,9 @@
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+#[cfg(unix)]
+use std::process::ExitStatus;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use xwing::audit::{AuditEvent, AuditStore, init_db};
