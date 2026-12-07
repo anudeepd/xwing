@@ -43,18 +43,22 @@ export function evaluateSonarMetrics(measures) {
 }
 
 /**
- * @param {{host: string, project: string, token?: string, fetcher?: typeof fetch}} options
+ * @param {{host: string, project: string, token?: string, pullRequest?: string, fetcher?: typeof fetch}} options
  * @returns {Promise<Record<string, string>>}
  */
 export async function fetchSonarMetrics({
   host,
   project,
   token,
+  pullRequest,
   fetcher = fetch,
 }) {
   const url = new URL("/api/measures/component", host);
   url.searchParams.set("component", project);
   url.searchParams.set("metricKeys", METRICS.join(","));
+  if (pullRequest) {
+    url.searchParams.set("pullRequest", pullRequest);
+  }
   const headers = { Accept: "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -75,10 +79,12 @@ export async function fetchSonarMetrics({
 }
 
 export async function main() {
+  const pullRequest = process.env.SONAR_PULL_REQUEST?.trim();
   const measures = await fetchSonarMetrics({
     host: process.env.SONAR_HOST_URL || DEFAULT_HOST,
     project: process.env.SONAR_PROJECT_KEY || DEFAULT_PROJECT,
     token: process.env.SONAR_TOKEN,
+    pullRequest: pullRequest || undefined,
   });
   const failures = evaluateSonarMetrics(measures);
   if (failures.length) {
