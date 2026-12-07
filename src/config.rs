@@ -1026,6 +1026,7 @@ proxy:
         let replacement = path.with_file_name("replacement.yaml");
         std::fs::write(&replacement, "users:\n  bob: rwd\n").unwrap();
         manager.replace(&replacement).unwrap();
+        manager.last_check.store(0, Ordering::Relaxed);
         assert!(manager.perms_for("bob").delete);
     }
 
