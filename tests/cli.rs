@@ -184,6 +184,7 @@ fn audit_resolves_database_paths_from_environment_and_home() {
         .arg("audit")
         .env_remove("XWING_AUDIT_DB")
         .env_remove("XDG_DATA_HOME")
+        .env_remove("LOCALAPPDATA")
         .env("HOME", &home)
         .output()
         .unwrap();
