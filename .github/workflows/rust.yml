@@ -24,6 +24,29 @@ jobs:
       - run: cargo test --release --features ldap
       - run: cargo build --release --locked --features ldap
 
+  wheel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+      - uses: Swatinem/rust-cache@v2
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          working-directory: packaging/rust
+          args: --release --out ../../dist-rust
+          manylinux: auto
+      - name: Smoke-test the Rust wheel
+        run: python3 scripts/smoke_rust_wheel.py dist-rust
+      - name: Smoke-test the LDAP Rust wheel
+        run: python3 scripts/smoke_rust_wheel.py dist-rust --ldap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xwing-rust-wheel
+          path: dist-rust/*.whl
+
   coverage:
     runs-on: ubuntu-latest
     steps:

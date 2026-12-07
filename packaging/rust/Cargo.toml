@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "xwing-wheel"
+version = "0.5.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "xwing"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", features = ["full"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+xwing = { path = "../..", features = ["ldap"] }

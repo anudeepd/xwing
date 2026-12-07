@@ -51,6 +51,24 @@ Open `http://127.0.0.1:8989`.
 The local listener is HTTP/1.1 and has no TLS. Put TLS and HTTP/2 at the reverse
 proxy, as the Python deployment does. See [`docs/operations.md`](docs/operations.md).
 
+### Rust wheel
+
+The Rust core also builds as a platform-specific pip wheel that carries the
+binary and the embedded frontend. It is separate from the legacy Python package
+wheel:
+
+```bash
+cd packaging/rust
+maturin build --release -o ../../dist-rust
+pip install ../../dist-rust/xwing-*.whl
+xwing serve --root /data
+```
+
+The wheel includes the `ldap` feature. `scripts/smoke_rust_wheel.py dist-rust
+[--ldap]` installs it into a throwaway venv and checks the CLI, health endpoint,
+and login redirect. The root `pyproject.toml` still builds the Python package;
+the Rust wheel uses the Cargo version.
+
 ### LDAP authentication
 
 `--ldap-config` reads the same YAML shape as LDAPGate and runs authentication in

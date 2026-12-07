@@ -44,6 +44,8 @@ scripts/e2e/xwing.spec.ts-snapshots/*-darwin.png
 
 # Rust
 /target/
+packaging/rust/target/
+dist-rust/
 
 # Benchmark scratch
 benchmark/*.log
