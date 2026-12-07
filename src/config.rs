@@ -368,6 +368,9 @@ impl PermissionManager {
         if !self.check_due() {
             return;
         }
+        // The baseline and table move under one lock, so a reload and a
+        // replace cannot interleave halfway through each other.
+        let mut state = self.state.write();
         let Ok(metadata) = config_metadata(path) else {
             let display_path = path.display();
             warn!(path = %display_path, "could not stat users config; keeping cached permissions");
@@ -376,9 +379,6 @@ impl PermissionManager {
         let Ok(mtime) = config_modified(&metadata) else {
             return;
         };
-        // The baseline and table move under one lock, so a reload and a
-        // replace cannot interleave halfway through each other.
-        let mut state = self.state.write();
         if state.last_mtime.as_ref() == Some(&mtime) {
             return;
         }
