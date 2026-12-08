@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { nearestSurvivor, selectionRange } from "../../xwing/frontend/src/selection";
+import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 
 describe("file selection transitions", () => {
   it("keeps the Shift anchor attached to its file after sorting", () => {

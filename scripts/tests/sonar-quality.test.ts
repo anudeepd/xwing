@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { evaluateSonarMetrics } from "../check-sonar-quality.mjs";
+import {
+  evaluateSonarMetrics,
+  fetchSonarMetrics,
+} from "../check-sonar-quality.mjs";
 
 const passing = {
   coverage: "100.0",
@@ -39,5 +42,46 @@ describe("Sonar quality guard", () => {
 
   it("rejects missing measures", () => {
     expect(evaluateSonarMetrics({})).toHaveLength(5);
+  });
+});
+
+describe("Sonar metrics request", () => {
+  it("scopes the query to a pull request when supplied", async () => {
+    let requested: URL | undefined;
+    const fetcher = (async (url: URL) => {
+      requested = url;
+      return {
+        ok: true,
+        json: async () => ({ component: { measures: [] } }),
+      };
+    }) as unknown as typeof fetch;
+
+    await fetchSonarMetrics({
+      host: "https://sonarcloud.io",
+      project: "anudeepd_xwing",
+      pullRequest: "14",
+      fetcher,
+    });
+
+    expect(requested?.searchParams.get("pullRequest")).toBe("14");
+  });
+
+  it("queries the main branch without a pull request", async () => {
+    let requested: URL | undefined;
+    const fetcher = (async (url: URL) => {
+      requested = url;
+      return {
+        ok: true,
+        json: async () => ({ component: { measures: [] } }),
+      };
+    }) as unknown as typeof fetch;
+
+    await fetchSonarMetrics({
+      host: "https://sonarcloud.io",
+      project: "anudeepd_xwing",
+      fetcher,
+    });
+
+    expect(requested?.searchParams.has("pullRequest")).toBe(false);
   });
 });

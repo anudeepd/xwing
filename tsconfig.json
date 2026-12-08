@@ -11,20 +11,20 @@
     "baseUrl": ".",
     "paths": {
       "react": [
-        "xwing/frontend/node_modules/@types/react/index.d.ts"
+        "frontend/node_modules/@types/react/index.d.ts"
       ],
       "react/jsx-runtime": [
-        "xwing/frontend/node_modules/@types/react/jsx-runtime.d.ts"
+        "frontend/node_modules/@types/react/jsx-runtime.d.ts"
       ],
       "react/jsx-dev-runtime": [
-        "xwing/frontend/node_modules/@types/react/jsx-dev-runtime.d.ts"
+        "frontend/node_modules/@types/react/jsx-dev-runtime.d.ts"
       ],
       "react-dom/*": [
-        "xwing/frontend/node_modules/@types/react-dom/*"
+        "frontend/node_modules/@types/react-dom/*"
       ]
     },
     "typeRoots": [
-      "xwing/frontend/node_modules/@types",
+      "frontend/node_modules/@types",
       "scripts/node_modules/@types"
     ],
     "jsx": "react-jsx",
@@ -37,7 +37,7 @@
     "checkJs": false
   },
   "include": [
-    "xwing/frontend/src/**/*.ts",
-    "xwing/frontend/src/**/*.tsx"
+    "frontend/src/**/*.ts",
+    "frontend/src/**/*.tsx"
   ]
 }

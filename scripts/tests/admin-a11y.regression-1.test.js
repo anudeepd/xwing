@@ -51,7 +51,7 @@ describe("admin console announcements and confirm focus", () => {
   });
 
   async function mount() {
-    await import("../../xwing/frontend/src/admin.tsx?admin-a11y-regression");
+    await import("../../frontend/src/admin.tsx?admin-a11y-regression");
     await vi.waitFor(() => expect(document.querySelector("#audit-purge-form")).not.toBeNull());
   }
 

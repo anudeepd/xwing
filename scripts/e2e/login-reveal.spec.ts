@@ -2,27 +2,17 @@ import { execFileSync } from "node:child_process";
 import { chromium, expect, firefox, test } from "@playwright/test";
 
 /**
- * ldapgate renders the login page in production, so this renders the same
- * template with Jinja and runs its real markup, CSS and script in each browser.
- * The specs launch their own browsers (Firefox needs a profile pref), so they
- * run once, under the chromium project.
+ * The Rust server renders the login page in production, so this renders the
+ * same embedded minijinja template and runs its real markup, CSS and script in
+ * each browser. The specs launch their own browsers (Firefox needs a profile
+ * pref), so they run once, under the chromium project.
  */
 test.skip(({ browserName }) => browserName !== "chromium", "launches its own browsers");
 
-const loginHtml = execFileSync(
-  "uv",
-  [
-    "run",
-    "python",
-    "-c",
-    [
-      "from jinja2 import Environment, FileSystemLoader",
-      "env = Environment(loader=FileSystemLoader('xwing/templates'), autoescape=True)",
-      "print(env.get_template('login.html').render(csrf_nonce='n', csrf_token='t', login_path='/login', redirect='', error=None))",
-    ].join("\n"),
-  ],
-  { cwd: "..", encoding: "utf8" },
-);
+const loginHtml = execFileSync("cargo", ["run", "--quiet", "--example", "render_login"], {
+  cwd: "..",
+  encoding: "utf8",
+});
 
 const NATIVE_REVEAL_BUTTON = "layout.forms.reveal-password-button.enabled";
 

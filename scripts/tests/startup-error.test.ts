@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { renderStartupError } from "../../xwing/frontend/src/startup-error";
+import { renderStartupError } from "../../frontend/src/startup-error";
 
 describe("startup error fallback", () => {
   it("renders the message as text and reloads from a listener", () => {

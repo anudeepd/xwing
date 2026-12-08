@@ -68,7 +68,7 @@ describe("admin bulk activity details", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await import("../../xwing/frontend/src/admin.tsx?admin-activity-details-regression");
+    await import("../../frontend/src/admin.tsx?admin-activity-details-regression");
     await vi.waitFor(() => expect(document.querySelectorAll(".activity-action")).toHaveLength(2));
 
     expect([...document.querySelectorAll(".activity-action")].map(element => element.textContent)).toEqual([

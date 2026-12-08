@@ -1,6 +1,6 @@
 // Build a self-contained CodeMirror 6 bundle for X-wing's in-browser editor.
 // Run with: node bundle-editor.mjs
-// Output:   ../xwing/static/codemirror-bundle.js
+// Output:   ../assets/static/codemirror-bundle.js
 
 import { build } from "esbuild";
 
@@ -47,8 +47,8 @@ await build({
   minify: true,
   format: "iife",
   target: ["es2020"],
-  outfile: "../xwing/static/codemirror-bundle.js",
+  outfile: "../assets/static/codemirror-bundle.js",
   logLevel: "info",
 });
 
-console.log("Done -> xwing/static/codemirror-bundle.js");
+console.log("Done -> assets/static/codemirror-bundle.js");

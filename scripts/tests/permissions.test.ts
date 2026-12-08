@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { permissionNotice } from "../../xwing/frontend/src/permissions";
+import { permissionNotice } from "../../frontend/src/permissions";
 
 // `write` and `delete` are independent in users.yaml, so all four combinations
 // are reachable. Rename is a move and therefore needs both.

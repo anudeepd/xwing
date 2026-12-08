@@ -12,8 +12,9 @@ on:
         description: Version increment to apply when publishing
         type: choice
         required: true
-        default: patch
+        default: current
         options:
+          - current
           - patch
           - minor
           - major
@@ -26,27 +27,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  backend:
-    name: backend (python ${{ matrix.python }})
+  rust:
+    name: Rust tests
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: ${{ matrix.python }}
-      - name: Install project and test dependencies
-        run: uv sync --frozen --extra dev --extra ldap
-      - name: Check lockfile
-        run: uv lock --check
-      - name: Tests
-        run: uv run --frozen pytest -q
+          toolchain: "1.99.0"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo check --all-targets
+      - run: cargo check --all-targets --features ldap
+      - run: cargo clippy --all-targets --features ldap -- -D warnings
+      - run: cargo test --release --features ldap
 
   frontend:
-    name: frontend tests, typecheck, build, and bundle freshness
+    name: Frontend tests, typecheck, build, and bundle freshness
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -56,11 +54,11 @@ jobs:
           cache: npm
           cache-dependency-path: |
             scripts/package-lock.json
-            xwing/frontend/package-lock.json
+            frontend/package-lock.json
       - name: Install test and build tooling
         run: npm ci --prefix scripts
       - name: Install frontend dependencies
-        run: npm ci --prefix xwing/frontend
+        run: npm ci --prefix frontend
       - name: Lint
         run: npm --prefix scripts run lint
       - name: Unit tests
@@ -71,22 +69,23 @@ jobs:
         run: npm --prefix scripts run build
       - name: The committed bundle matches the source
         run: |
-          if ! git diff --quiet -- xwing/static/assets; then
-            echo "::error::xwing/static/assets is stale; run 'npm --prefix scripts run build' and commit the result"
-            git --no-pager diff --stat -- xwing/static/assets
+          if ! git diff --quiet -- assets/static/assets; then
+            echo "::error::assets/static/assets is stale; run 'npm --prefix scripts run build' and commit the result"
+            git --no-pager diff --stat -- assets/static/assets
             exit 1
           fi
 
   e2e:
-    name: browser end-to-end tests
+    name: Browser end-to-end tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: "3.12"
-      - name: Install X-wing for the Playwright web servers
-        run: uv sync --frozen --extra dev --extra ldap
+          toolchain: "1.99.0"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server used by the Playwright web servers
+        run: cargo build --release --features ldap
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -102,7 +101,7 @@ jobs:
 
   release-version:
     name: Calculate and validate release version
-    needs: [backend, frontend, e2e]
+    needs: [rust, frontend, e2e]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -111,9 +110,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
+          node-version: "22"
       - name: Choose release version
         id: version
         env:
@@ -125,10 +124,10 @@ jobs:
             echo "::error::Publishing must be dispatched from the main branch."
             exit 1
           fi
-          if [[ "$PUBLISH" == "true" ]]; then
-            version="$(python3 scripts/release_version.py next --bump "$BUMP")"
+          if [[ "$PUBLISH" == "true" && "$BUMP" != "current" ]]; then
+            version="$(node scripts/release_version.mjs next --bump "$BUMP")"
           else
-            version="$(python3 scripts/release_version.py current)"
+            version="$(node scripts/release_version.mjs current)"
           fi
           tag="v$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -147,91 +146,59 @@ jobs:
           fi
           echo "Selected X-wing $version ($tag)."
 
-  build-dist:
-    name: Build, validate, and smoke-test distributions
-    needs: [backend, frontend, e2e, release-version]
-    runs-on: ubuntu-latest
+  wheel:
+    name: Wheel (${{ matrix.target }})
+    needs: [rust, frontend, e2e, release-version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wheel-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-      - name: Apply selected release version
-        if: ${{ inputs.publish }}
+      - name: Apply the selected release version
         env:
           RELEASE_VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          python3 scripts/release_version.py set "$RELEASE_VERSION"
-          uv lock
-      - name: Verify release manifests and lockfile
-        run: |
-          uv lock --check
-          python3 scripts/release_version.py current
-      - name: Build wheel and source distribution
-        run: uv build
-      - name: Validate distribution names and versions
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          python3 - <<'PY'
-          import os
-          import tarfile
-          import tomllib
-          import zipfile
-          from email import message_from_bytes
-          from pathlib import Path
-
-          version = os.environ["VERSION"]
-          wheels = list(Path("dist").glob("*.whl"))
-          sdists = list(Path("dist").glob("*.tar.gz"))
-          assert len(wheels) == 1, wheels
-          assert len(sdists) == 1, sdists
-          assert wheels[0].name == f"xwing-{version}-py3-none-any.whl", wheels[0].name
-          assert sdists[0].name == f"xwing-{version}.tar.gz", sdists[0].name
-          with zipfile.ZipFile(wheels[0]) as archive:
-              metadata_name = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
-              metadata = message_from_bytes(archive.read(metadata_name))
-          assert metadata["Name"] == "xwing" and metadata["Version"] == version
-          with tarfile.open(sdists[0], "r:gz") as archive:
-              pyproject = next(name for name in archive.getnames() if name.endswith("/pyproject.toml"))
-              stream = archive.extractfile(pyproject)
-              assert stream is not None
-              project = tomllib.loads(stream.read().decode())["project"]
-          assert project["name"] == "xwing" and project["version"] == version
-          print(f"Validated {wheels[0].name} and {sdists[0].name}")
-          PY
-      - name: Install the wheel into a clean environment and smoke-test it
-        env:
-          VERSION: ${{ needs.release-version.outputs.version }}
-        run: |
-          uv venv --python 3.12 /tmp/xwing-smoke
-          uv pip install --python /tmp/xwing-smoke/bin/python dist/*.whl
-          /tmp/xwing-smoke/bin/xwing --help
-          /tmp/xwing-smoke/bin/python - <<'PY'
-          import os
-          from importlib.resources import files
-
-          import xwing
-
-          assert xwing.__version__ == os.environ["VERSION"]
-          assert (files("xwing") / "templates" / "index.html").is_file()
-          assert (files("xwing") / "static" / "assets").is_dir()
-          print("Installed wheel smoke test passed")
-          PY
+        run: node scripts/release_version.mjs set "$RELEASE_VERSION"
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: auto
+          command: build
+          args: --release --out dist
+      - name: Smoke-test the wheel without LDAP
+        run: node scripts/smoke-wheel.mjs dist
+      - name: Smoke-test the wheel with LDAP configured
+        run: node scripts/smoke-wheel.mjs dist --ldap
       - uses: actions/upload-artifact@v7
         with:
-          name: xwing-dist
-          path: dist/*
+          name: xwing-wheel-${{ matrix.target }}
+          path: dist/*.whl
           if-no-files-found: error
-          retention-days: 30
 
   prepare-release:
     name: Commit synchronized release versions to main
     if: ${{ inputs.publish }}
-    needs: [build-dist, release-version]
+    needs: [wheel, release-version]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -242,12 +209,10 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - uses: actions/setup-python@v6
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
+          node-version: "22"
       - name: Synchronize version files and commit to main
         id: commit
         env:
@@ -258,13 +223,11 @@ jobs:
             echo "::error::Refusing to commit release versions outside main."
             exit 1
           fi
-          python3 scripts/release_version.py set "$RELEASE_VERSION"
-          uv lock
-          python3 scripts/release_version.py current
-          uv lock --check
+          node scripts/release_version.mjs set "$RELEASE_VERSION"
+          node scripts/release_version.mjs current
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pyproject.toml uv.lock xwing/__init__.py scripts/package.json scripts/package-lock.json
+          git add Cargo.toml Cargo.lock scripts/package.json scripts/package-lock.json
           git commit \
             -m "chore(release): xwing $RELEASE_VERSION" \
             -m "Co-authored-by: DeepSeek V4.1 Flash <deepseek-v4.1-flash@deepseek.ai>"
@@ -274,31 +237,32 @@ jobs:
   github-release:
     name: Create GitHub Release
     if: ${{ inputs.publish }}
-    needs: [build-dist, prepare-release, release-version, pypi-publish]
+    needs: [wheel, prepare-release, release-version, pypi-publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: xwing-dist
+          pattern: xwing-wheel-*
+          merge-multiple: true
           path: dist
-      - name: Create release and attach the tested distributions
+      - name: Create release and attach the tested wheels
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.release-version.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.prepare-release.outputs.commit }}
         run: >-
-          gh release create "$RELEASE_TAG" dist/*
+          gh release create "$RELEASE_TAG" dist/*.whl
           --repo "$GITHUB_REPOSITORY"
           --target "$RELEASE_COMMIT"
           --title "X-wing $RELEASE_TAG"
           --generate-notes
 
   pypi-publish:
-    name: Publish to PyPI with trusted publishing
+    name: Publish platform wheels to PyPI with trusted publishing
     if: ${{ inputs.publish }}
-    needs: [build-dist, prepare-release, release-version]
+    needs: [wheel, prepare-release, release-version]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -308,6 +272,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: xwing-dist
+          pattern: xwing-wheel-*
+          merge-multiple: true
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { bytesToHex, sha256Blob, sha256Bytes } from "../../xwing/frontend/src/sha256.js";
+import { bytesToHex, sha256Blob, sha256Bytes } from "../../frontend/src/sha256.js";
 
 function expected(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");

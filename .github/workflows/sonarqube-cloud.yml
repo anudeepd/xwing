@@ -20,28 +20,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: uv sync --frozen --extra dev --extra ldap
-
-      - name: Run Python tests with coverage
-        run: |
-          mkdir -p coverage
-          uv run --frozen pytest --cov=xwing --cov-report=xml:coverage/python-coverage.xml --cov-fail-under=100 -q
+          toolchain: "1.99.0"
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: scripts/package-lock.json
+          cache-dependency-path: |
+            scripts/package-lock.json
+            frontend/package-lock.json
+
+      - name: Run Rust tests with line and branch coverage
+        run: ./scripts/coverage.sh
 
       - name: Install frontend test dependencies
         run: |
           npm ci --prefix scripts
-          npm install --prefix xwing/frontend
+          npm ci --prefix frontend
 
       - name: Run frontend tests with coverage
         run: npm --prefix scripts run test:coverage
@@ -54,6 +54,9 @@ jobs:
         env:
           XWING_COVERAGE: "1"
 
+      - name: Build the server with the coverage bundle embedded
+        run: cargo build --release --features ldap
+
       - name: Install Chromium for browser coverage
         working-directory: scripts
         run: npx playwright install --with-deps chromium
@@ -65,6 +68,20 @@ jobs:
 
       - name: Convert browser coverage for SonarQube Cloud
         run: node scripts/e2e/coverage-to-lcov.mjs
+
+      - name: Verify all Sonar coverage reports
+        run: |
+          set -euo pipefail
+          test -s coverage/rust-lcov.info
+          test -s scripts/coverage/lcov.info
+          test -s scripts/coverage-e2e/lcov.info
+          grep -q '^SF:src/' coverage/rust-lcov.info
+          grep -q '^DA:' coverage/rust-lcov.info
+          grep -q '^BRDA:' coverage/rust-lcov.info
+          if grep -q '^SF:/' coverage/rust-lcov.info; then
+            echo "::error::Rust coverage contains absolute source paths"
+            exit 1
+          fi
 
       - name: Authenticate to SonarQube Cloud
         id: sonar-auth
@@ -86,3 +103,4 @@ jobs:
         run: node scripts/check-sonar-quality.mjs
         env:
           SONAR_PROJECT_KEY: ${{ steps.sonar-auth.outputs.project-key }}
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}

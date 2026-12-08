@@ -10,7 +10,7 @@ import {
   newUploadKey,
   planWindows,
   uploadFile,
-} from "../../xwing/frontend/src/upload-engine";
+} from "../../frontend/src/upload-engine";
 
 interface ProgressLike {
   loaded: number;

@@ -100,15 +100,15 @@ The current implementation is not naive. It already has byte-range accounting, r
 
 The remaining weak points are specific:
 
-1. The browser sends raw `PUT` requests. `xwing/frontend/src/upload-engine.js:334` builds a `PUT`, and `xwing/frontend/src/upload-engine.js:626` sends `file.slice(...)`.
+1. The browser sends raw `PUT` requests. `frontend/src/upload-engine.js:334` builds a `PUT`, and `frontend/src/upload-engine.js:626` sends `file.slice(...)`.
 2. The slice has no explicit content type. A `Blob.slice` without a type has an empty type, so the browser does not set a useful `Content-Type` on the upload request. Corporate DLP products commonly classify, scan, or block by content type and filename. A raw, untyped `PUT` is a poor input for them.
-3. The server advertises 64 MiB windows and the browser runs 4 of them. `xwing/upload_engine.py:45-48` sets the defaults, and `xwing/frontend/src/upload-manager.ts:201-229` applies the concurrency. That is up to 256 MiB in flight through a proxy that may scan each body.
-4. The acknowledgement wait is long. `xwing/frontend/src/upload-engine.js:41-42` waits 120 seconds without byte movement and 300 seconds after the body is sent. A DLP hold therefore looks like a five-minute hang, then a retry that may trigger the same scan again.
-5. `initWithRetry` does not retry. `xwing/frontend/src/upload-engine.js:254` makes one `POST /init` and throws on any failure. A transient proxy failure before the first byte fails the whole file.
+3. The server advertises 64 MiB windows and the browser runs 4 of them. `xwing/upload_engine.py:45-48` sets the defaults, and `frontend/src/upload-manager.ts:201-229` applies the concurrency. That is up to 256 MiB in flight through a proxy that may scan each body.
+4. The acknowledgement wait is long. `frontend/src/upload-engine.js:41-42` waits 120 seconds without byte movement and 300 seconds after the body is sent. A DLP hold therefore looks like a five-minute hang, then a retry that may trigger the same scan again.
+5. `initWithRetry` does not retry. `frontend/src/upload-engine.js:254` makes one `POST /init` and throws on any failure. A transient proxy failure before the first byte fails the whole file.
 6. Session state is memory only. `xwing/upload_engine.py:209-233` keeps sessions in a dictionary. A process restart, a second worker, or a load-balanced replica loses the session and forces a full restart.
 7. The server credits byte counts, not content. `xwing/upload_engine.py:490-533` records a range after a successful stream, but no checksum proves the bytes survived the proxy. A same-length corruption is not detected.
-8. A worker failure rejects the whole pass while peer workers may still be running. `xwing/frontend/src/upload-engine.js:750-766` uses `Promise.all`, so one failed window can fail the file while other requests continue.
-9. The browser client does not persist a resumable session across a reload. `xwing/frontend/src/upload-manager.ts:41-56` keeps the session only in memory.
+8. A worker failure rejects the whole pass while peer workers may still be running. `frontend/src/upload-engine.js:750-766` uses `Promise.all`, so one failed window can fail the file while other requests continue.
+9. The browser client does not persist a resumable session across a reload. `frontend/src/upload-manager.ts:41-56` keeps the session only in memory.
 
 ## What Copyparty Does Differently
 
@@ -440,7 +440,7 @@ PR-02 can land independently of v2. PR-06 can start once the PR-03 contract is f
 
 **Change.** Add a feature-flagged upload transport that uses `POST` with an explicit `application/octet-stream` content type and a filename-bearing header or multipart fallback. Retry init with jitter. Add configurable initial chunk size and concurrency. Do not change the v1 default until the lab proves the patch.
 
-**Files.** `xwing/upload_engine.py`, `xwing/upload.py`, `xwing/frontend/src/upload-engine.js`, `xwing/frontend/src/upload-manager.ts`, `xwing/config.py`, tests and fixtures.
+**Files.** `xwing/upload_engine.py`, `xwing/upload.py`, `frontend/src/upload-engine.js`, `frontend/src/upload-manager.ts`, `xwing/config.py`, tests and fixtures.
 
 **Verification.**
 
@@ -472,7 +472,7 @@ PR-02 can land independently of v2. PR-06 can start once the PR-03 contract is f
 
 **Change.** Add the v2 client with transport canary, explicit content type, per-chunk SHA-256, adaptive chunk and concurrency, short acknowledgement deadlines, jittered retries, and a supervisor that does not cancel peer requests on one failure. Keep v1 selectable.
 
-**Files.** `xwing/frontend/src/upload-engine-v2.js`, `xwing/frontend/src/upload-manager.ts`, `xwing/frontend/src/upload-engine.js`, `scripts/tests/upload-engine-v2.test.ts`, `scripts/e2e/upload-fault.spec.ts`.
+**Files.** `frontend/src/upload-engine-v2.js`, `frontend/src/upload-manager.ts`, `frontend/src/upload-engine.js`, `scripts/tests/upload-engine-v2.test.ts`, `scripts/e2e/upload-fault.spec.ts`.
 
 **Verification.**
 
@@ -490,7 +490,7 @@ PR-02 can land independently of v2. PR-06 can start once the PR-03 contract is f
 
 **Change.** Persist upload sessions in IndexedDB, resume after reload, add the diagnostics page and export, make v2 the default, document the proxy settings, and delete v1 after one release of clean evidence.
 
-**Files.** `xwing/frontend/src/upload-manager.ts`, `xwing/frontend/src/upload-diagnostics.ts`, `xwing/app.py`, `xwing/templates/admin.html`, `xwing/frontend/src/admin.tsx`, `README.md`, tests.
+**Files.** `frontend/src/upload-manager.ts`, `frontend/src/upload-diagnostics.ts`, `xwing/app.py`, `assets/templates/admin.html`, `frontend/src/admin.tsx`, `README.md`, tests.
 
 **Verification.**
 
@@ -604,7 +604,7 @@ Decide in PR-06 with a measured prototype, not by preference. The acceptance cri
 These are safe to test in the fault lab and then on the corporate network:
 
 1. Set parallel uploads to 2 in the UI.
-2. Run with `--max-chunk-mb 8` and set the LDAPGate `proxy.max_body_size` to the same value.
+2. Run with `--max-chunk-mb 8` and keep the TLS proxy body cap at or above the same value. Embedded LDAP adds no body cap.
 3. Capture one Chrome HAR and one Safari HAR for the same file.
 4. Test an HTTP/1.1-only reverse proxy path for the upload host.
 

@@ -7,11 +7,11 @@ const reactHooks = require("eslint-plugin-react-hooks");
 const tseslint = require("typescript-eslint");
 const { defineConfig, globalIgnores } = require("eslint/config");
 
-const browserSource = ["xwing/frontend/src/**/*.{js,ts,tsx}"];
+const browserSource = ["frontend/src/**/*.{js,ts,tsx}"];
 const testSource = ["scripts/tests/**/*.{js,ts}", "scripts/e2e/**/*.ts"];
 const nodeSource = ["eslint.config.mjs", "scripts/*.mjs", "scripts/*.ts"];
 const typescriptSource = [
-  "xwing/frontend/src/**/*.{ts,tsx}",
+  "frontend/src/**/*.{ts,tsx}",
   "scripts/tests/**/*.ts",
   "scripts/e2e/**/*.ts",
   "scripts/*.ts",
@@ -22,7 +22,7 @@ export default defineConfig([
     "scripts/node_modules",
     "scripts/playwright-report",
     "scripts/test-results",
-    "xwing/static",
+    "assets/static",
   ]),
   {
     files: [...browserSource, ...testSource, ...nodeSource],
@@ -47,7 +47,7 @@ export default defineConfig([
     },
   },
   {
-    files: ["xwing/frontend/src/**/*.tsx"],
+    files: ["frontend/src/**/*.tsx"],
     plugins: {
       "react-hooks": reactHooks,
     },

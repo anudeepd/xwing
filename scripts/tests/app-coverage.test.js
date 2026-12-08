@@ -184,7 +184,7 @@ async function mount({
   };
   globalThis.cancelAnimationFrame = handle => clearTimeout(handle);
   const calls = installFetch(overrides);
-  await import("../../xwing/frontend/src/app.tsx?app-coverage");
+  await import("../../frontend/src/app.tsx?app-coverage");
   await waitFor(() => expect(document.querySelector(".xw-app")).not.toBeNull());
   return calls;
 }
@@ -882,7 +882,7 @@ describe("file browser coverage edges", () => {
     window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
     globalThis.ResizeObserver = class { observe() {} disconnect() {} };
     vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
-    await import("../../xwing/frontend/src/app.tsx?app-startup-error");
+    await import("../../frontend/src/app.tsx?app-startup-error");
     await waitFor(() => expect(document.querySelector(".boot-error")).not.toBeNull());
     expect(document.querySelector(".boot-error")?.textContent).toContain("X-wing couldn’t start");
   });
@@ -895,12 +895,12 @@ describe("file browser coverage edges", () => {
     window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
     globalThis.ResizeObserver = class { observe() {} disconnect() {} };
     vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
-    await import("../../xwing/frontend/src/app.tsx?app-missing-bootstrap");
+    await import("../../frontend/src/app.tsx?app-missing-bootstrap");
     await waitFor(() => expect(document.querySelector(".boot-error")).not.toBeNull());
 
     vi.resetModules();
     document.body.innerHTML = `<script id="xwing-bootstrap" type="application/json">${JSON.stringify(bootstrap)}</script>`;
-    await import("../../xwing/frontend/src/app.tsx?app-missing-root");
+    await import("../../frontend/src/app.tsx?app-missing-root");
     await waitFor(() => expect(document.querySelector(".boot-error")).not.toBeNull());
   });
 

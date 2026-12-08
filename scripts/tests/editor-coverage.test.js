@@ -96,7 +96,7 @@ async function mount(boot = {}, options = {}) {
   `;
   window.matchMedia = () => ({ matches: options.reduced ?? true, addEventListener() {}, removeEventListener() {} });
   const cm = installCodeMirror(options);
-  await import("../../xwing/frontend/src/editor.tsx?editor-coverage");
+  await import("../../frontend/src/editor.tsx?editor-coverage");
   await vi.waitFor(() => expect(document.querySelector(".editor-app")).not.toBeNull());
   await vi.waitFor(() => expect(view).not.toBeNull());
   return cm;
@@ -464,10 +464,10 @@ describe("editor coverage edges", () => {
     window.__xwingEditorRoot?.unmount();
     window.__xwingEditorRoot = undefined;
     document.body.innerHTML = '<div id="xwing-editor-root"></div>';
-    await import("../../xwing/frontend/src/editor.tsx?editor-missing-bootstrap");
+    await import("../../frontend/src/editor.tsx?editor-missing-bootstrap");
     expect(document.querySelector(".editor-app")).toBeNull();
     document.body.innerHTML = `<script id="xwing-editor-bootstrap" type="application/json">${JSON.stringify(baseBoot)}</script>`;
-    await import("../../xwing/frontend/src/editor.tsx?editor-missing-root");
+    await import("../../frontend/src/editor.tsx?editor-missing-root");
     expect(document.querySelector(".editor-app")).toBeNull();
   });
 

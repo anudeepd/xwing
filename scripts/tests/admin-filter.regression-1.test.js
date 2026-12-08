@@ -47,7 +47,7 @@ describe("admin activity filters", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await import("../../xwing/frontend/src/admin.tsx?admin-filter-regression");
+    await import("../../frontend/src/admin.tsx?admin-filter-regression");
     await vi.waitFor(() => expect(document.getElementById("activity-filter")).not.toBeNull());
 
     const username = document.getElementById("activity-user");

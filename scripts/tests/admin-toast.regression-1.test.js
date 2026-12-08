@@ -54,7 +54,7 @@ describe("admin toast shape", () => {
   /** Drives the purge form, which is the shortest path to a real admin toast. */
   async function purge(handler) {
     vi.stubGlobal("fetch", fetchMock(handler));
-    await import("../../xwing/frontend/src/admin.tsx?admin-toast-regression");
+    await import("../../frontend/src/admin.tsx?admin-toast-regression");
     await vi.waitFor(() => expect(document.querySelector("#audit-purge-form")).not.toBeNull());
 
     const form = document.querySelector("#audit-purge-form");

@@ -55,7 +55,7 @@ describe("admin trash selection labels", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await import("../../xwing/frontend/src/admin.tsx?admin-trash-labels-regression");
+    await import("../../frontend/src/admin.tsx?admin-trash-labels-regression");
     await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(3));
 
     expect([...document.querySelectorAll("[data-select-trash]")].map(input => input.getAttribute("aria-label"))).toEqual([

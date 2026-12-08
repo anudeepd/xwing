@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nextSort, normalizeSortPreference, sortFiles } from "../../xwing/frontend/src/sort";
-import type { XwingFile } from "../../xwing/frontend/src/types";
+import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src/sort";
+import type { XwingFile } from "../../frontend/src/types";
 
 const file = (name: string, modified: string, size = 1): XwingFile => ({
   name, path: `/${name}`, kind: "file", size, modified, editable: false,
