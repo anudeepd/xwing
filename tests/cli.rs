@@ -129,7 +129,23 @@ async fn audit_cli_reads_and_purges_the_shared_schema() {
             })
             .await;
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    for _ in 0..100 {
+        let page = xwing::audit::list_events(
+            db.clone(),
+            xwing::audit::ActivityQuery {
+                username: None,
+                since: None,
+                scope: "all",
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+        if page.as_array().is_some_and(|rows| rows.len() >= 2) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     drop(store);
     let output = Command::new(bin())
         .args(["audit", "--audit-db"])

@@ -268,35 +268,14 @@ impl TrashStore {
 
         let root = self.root.clone();
         let items = transaction.items.clone();
-        let (restored, moved) = match blocking_io(move || {
-            let mut restored = Vec::new();
-            let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-            for item in &items {
-                if std::fs::symlink_metadata(&item.trash).is_err() {
-                    continue;
+        let (restored, moved) =
+            match blocking_io(move || restore_items_blocking(&root, &items)).await? {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    self.restore_failed(transaction);
+                    return Err(err);
                 }
-                let target = restore_candidate(&item.original, item.kind);
-                if let Err(err) = ensure_parent(&target) {
-                    rollback_moves(&moved);
-                    return Err(AppError::from_io(&err, "Could not restore that item"));
-                }
-                if let Err(err) = move_path(&item.trash, &target) {
-                    rollback_moves(&moved);
-                    return Err(AppError::from_io(&err, "Could not restore that item"));
-                }
-                moved.push((target.clone(), item.trash.clone()));
-                restored.push(rel_path(&root, &target));
-            }
-            Ok((restored, moved))
-        })
-        .await?
-        {
-            Ok(outcome) => outcome,
-            Err(err) => {
-                self.restore_failed(transaction);
-                return Err(err);
-            }
-        };
+            };
         if let Err(err) = self.persist_async().await {
             blocking_io(move || rollback_moves(&moved)).await?;
             self.restore_failed(transaction);
@@ -319,21 +298,7 @@ impl TrashStore {
             .remove(transaction_id)
             .ok_or_else(|| AppError::not_found("Trash transaction not found"))?;
         let items = transaction.items.clone();
-        let deleted = match blocking_io(move || {
-            let mut deleted = 0;
-            for item in &items {
-                if std::fs::symlink_metadata(&item.trash).is_err() {
-                    continue;
-                }
-                if let Err(err) = remove_path(&item.trash) {
-                    return Err(AppError::from_io(&err, "Could not delete from the trash"));
-                }
-                deleted += 1;
-            }
-            Ok(deleted)
-        })
-        .await?
-        {
+        let deleted = match blocking_io(move || purge_items_blocking(&items)).await? {
             Ok(deleted) => deleted,
             Err(err) => {
                 self.transactions
@@ -350,23 +315,7 @@ impl TrashStore {
         let _guard = self.mutation.lock().await;
         let transactions = self.transactions.read().len();
         let dir = self.dir.clone();
-        let deleted = blocking_io(move || {
-            let mut deleted = 0;
-            if dir.exists() {
-                let entries = std::fs::read_dir(&dir)
-                    .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-                for entry in entries.flatten() {
-                    if entry.file_name() == INDEX_NAME {
-                        continue;
-                    }
-                    remove_path(&entry.path())
-                        .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-                    deleted += 1;
-                }
-            }
-            Ok::<usize, AppError>(deleted)
-        })
-        .await??;
+        let deleted = blocking_io(move || empty_trash_dir_blocking(&dir)).await??;
         self.transactions.write().clear();
         self.persist_async().await?;
         Ok((deleted, transactions))
@@ -440,6 +389,64 @@ fn rollback_moves(moved: &[(PathBuf, PathBuf)]) {
             error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback failed");
         }
     }
+}
+
+type MovedPairs = Vec<(PathBuf, PathBuf)>;
+
+fn restore_items_blocking(
+    root: &Path,
+    items: &[TrashItem],
+) -> AppResult<(Vec<String>, MovedPairs)> {
+    let mut restored = Vec::new();
+    let mut moved: MovedPairs = Vec::new();
+    for item in items {
+        if std::fs::symlink_metadata(&item.trash).is_err() {
+            continue;
+        }
+        let target = restore_candidate(&item.original, item.kind);
+        if let Err(err) = ensure_parent(&target) {
+            rollback_moves(&moved);
+            return Err(AppError::from_io(&err, "Could not restore that item"));
+        }
+        if let Err(err) = move_path(&item.trash, &target) {
+            rollback_moves(&moved);
+            return Err(AppError::from_io(&err, "Could not restore that item"));
+        }
+        moved.push((target.clone(), item.trash.clone()));
+        restored.push(rel_path(root, &target));
+    }
+    Ok((restored, moved))
+}
+
+fn purge_items_blocking(items: &[TrashItem]) -> AppResult<usize> {
+    let mut deleted = 0;
+    for item in items {
+        if std::fs::symlink_metadata(&item.trash).is_err() {
+            continue;
+        }
+        if let Err(err) = remove_path(&item.trash) {
+            return Err(AppError::from_io(&err, "Could not delete from the trash"));
+        }
+        deleted += 1;
+    }
+    Ok(deleted)
+}
+
+fn empty_trash_dir_blocking(dir: &Path) -> AppResult<usize> {
+    let mut deleted = 0;
+    if dir.exists() {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+        for entry in entries.flatten() {
+            if entry.file_name() == INDEX_NAME {
+                continue;
+            }
+            remove_path(&entry.path())
+                .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
 }
 
 fn build_payload(root: &Path, snapshot: &[Transaction]) -> Value {
