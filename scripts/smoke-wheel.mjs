@@ -8,7 +8,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -145,6 +145,9 @@ try {
     }
   } finally {
     await stop(child);
+  }
+  if (!existsSync(join(work, "audit.db"))) {
+    throw new Error("XWING_AUDIT_DB was not created by xwing serve");
   }
   console.log(`Wheel smoke passed: ${wheels[0]}`);
 } finally {

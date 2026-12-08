@@ -8,11 +8,11 @@ const tseslint = require("typescript-eslint");
 const { defineConfig, globalIgnores } = require("eslint/config");
 
 const browserSource = ["frontend/src/**/*.{js,ts,tsx}"];
-const testSource = ["scripts/tests/**/*.{js,ts}", "scripts/e2e/**/*.ts"];
+const testSource = ["scripts/tests/**/*.{js,ts,tsx}", "scripts/e2e/**/*.ts"];
 const nodeSource = ["eslint.config.mjs", "scripts/*.mjs", "scripts/*.ts"];
 const typescriptSource = [
   "frontend/src/**/*.{ts,tsx}",
-  "scripts/tests/**/*.ts",
+  "scripts/tests/**/*.{ts,tsx}",
   "scripts/e2e/**/*.ts",
   "scripts/*.ts",
 ];

@@ -12,6 +12,7 @@ and there are no Python runtime dependencies.
    bundle freshness check, and the Playwright suite. It then sets the version
    in `Cargo.toml`, `Cargo.lock`, `scripts/package.json`, and
    `scripts/package-lock.json`, builds and smoke-tests a wheel on each target,
+   validates the exact 6-wheel set with `scripts/verify_release_wheels.py`,
    publishes the wheels to PyPI through trusted publishing, and creates the
    `v<version>` tag and GitHub Release.
 3. To preview, run with `publish` off. The wheels are kept as
@@ -23,6 +24,7 @@ and there are no Python runtime dependencies.
 | --- | --- |
 | `x86_64-unknown-linux-gnu` | `ubuntu-24.04` |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` |
+| `x86_64-unknown-linux-musl` | `ubuntu-24.04` (`musllinux_1_2`, smoke-tested in `python:3.12-alpine`) |
 | `aarch64-apple-darwin` | `macos-15` |
 | `x86_64-apple-darwin` | `macos-15-intel` |
 | `x86_64-pc-windows-msvc` | `windows-2025` |

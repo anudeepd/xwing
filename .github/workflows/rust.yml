@@ -12,23 +12,27 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.99.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo check --all-targets
-      - run: cargo check --all-targets --features ldap
-      - run: cargo clippy --all-targets --features ldap -- -D warnings
-      - run: cargo test --release --features ldap
-      - run: cargo build --release --locked --features ldap
+      - name: Run Rust checks and tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo check --all-targets
+          cargo check --all-targets --features ldap
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --features ldap -- -D warnings
+          cargo test --release --features ldap
+          cargo build --release --locked --features ldap
 
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -56,10 +60,8 @@ jobs:
   e2e:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@v2
       - name: Build the server used by the Playwright web servers
         run: cargo build --release --features ldap
@@ -80,26 +82,29 @@ jobs:
     name: Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.99.0"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo check --all-targets --features ldap
-      - run: cargo clippy --all-targets --features ldap -- -D warnings
-      - run: cargo test --release --features ldap
-      - run: cargo build --release --locked --features ldap
+      - name: Run Rust checks and tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo check --all-targets
+          cargo check --all-targets --features ldap
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --features ldap -- -D warnings
+          cargo test --release --features ldap
+          cargo build --release --locked --features ldap
 
   wheel-windows:
     name: Windows wheel
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-python@v6
         with:
@@ -112,7 +117,7 @@ jobs:
         run: node scripts/smoke-wheel.mjs dist
       - name: Smoke-test the wheel with LDAP configured
         run: node scripts/smoke-wheel.mjs dist --ldap
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xwing-wheel-windows
           path: dist/*.whl
@@ -121,10 +126,8 @@ jobs:
     name: Wheel
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.99.0"
       - uses: Swatinem/rust-cache@v2
       - uses: PyO3/maturin-action@v1
         with:
@@ -135,7 +138,7 @@ jobs:
         run: node scripts/smoke-wheel.mjs dist
       - name: Smoke-test the wheel with LDAP configured
         run: node scripts/smoke-wheel.mjs dist --ldap
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: xwing-wheel
           path: dist/*.whl
@@ -143,10 +146,9 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.99.0"
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: actions/setup-node@v4

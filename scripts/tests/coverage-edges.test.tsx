@@ -8,7 +8,6 @@ import { useModalFocus } from "../../frontend/src/keyboard";
 import { formatBytes, formatDate, prefersReducedMotion } from "../../frontend/src/format";
 import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 import {
-  AUTH_ACTIVITY_EVENT,
   beginAuthRedirect,
   consumeHandover,
   createAuthSession,

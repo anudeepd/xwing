@@ -2,7 +2,10 @@
 SHELL := /bin/bash
 WHEEL_VENV ?= .venv-wheel
 
-.PHONY: build frontend test lint wheel install-smoke clean
+.PHONY: fmt build frontend test lint wheel install-smoke clean
+
+fmt:
+	cargo fmt --all
 
 # The server embeds the committed frontend bundle at compile time.
 build:
@@ -17,12 +20,17 @@ scripts/node_modules: scripts/package-lock.json
 frontend/node_modules: frontend/package-lock.json
 	npm ci --prefix frontend
 
-test:
+test: scripts/node_modules frontend/node_modules
 	cargo test --release --features ldap
+	npm --prefix scripts test
+	python3 -m unittest scripts/test_verify_release_wheels.py
 
-lint:
-	cargo fmt --check
-	cargo clippy --all-targets --features ldap -- -D warnings
+lint: scripts/node_modules frontend/node_modules
+	cargo fmt --all -- --check
+	RUSTFLAGS="-D warnings" cargo clippy --all-targets -- -D warnings
+	RUSTFLAGS="-D warnings" cargo clippy --all-targets --features ldap -- -D warnings
+	npm --prefix scripts run lint
+	npm --prefix scripts run typecheck
 
 # Build the deployable platform wheel. LDAP is compiled in through pyproject.
 wheel: frontend $(WHEEL_VENV)/bin/maturin
