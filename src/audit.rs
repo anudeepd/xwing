@@ -34,14 +34,18 @@ impl AuditStore {
     }
 
     pub fn start(path: PathBuf) -> Self {
+        Self::start_with_handle(path).0
+    }
+
+    fn start_with_handle(path: PathBuf) -> (Self, Option<std::thread::JoinHandle<()>>) {
         if let Err(err) = init_db(&path) {
             let display_path = path.display().to_string();
             error!(path = %display_path, error = %err, "could not initialize audit database");
-            return Self::disabled();
+            return (Self::disabled(), None);
         }
         let (tx, mut rx) = mpsc::channel::<AuditEvent>(4096);
         let writer_path = path.clone();
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("xwing-audit".to_string())
             .spawn(move || {
                 let mut connection: Option<Connection> = None;
@@ -64,10 +68,13 @@ impl AuditStore {
                 }
             })
             .expect("spawn audit writer thread");
-        Self {
-            path: Some(path),
-            tx: Some(tx),
-        }
+        (
+            Self {
+                path: Some(path),
+                tx: Some(tx),
+            },
+            Some(handle),
+        )
     }
 
     pub fn enabled(&self) -> bool {
@@ -405,11 +412,14 @@ mod more_tests {
         init_tracing();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("audit.db");
-        let store = AuditStore::start(path.clone());
+        let (store, handle) = AuditStore::start_with_handle(path.clone());
         assert!(store.enabled());
         store.record(event("upload", "alice")).await;
         store.record(event("delete", "bob")).await;
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        drop(store);
+        tokio::task::spawn_blocking(move || handle.unwrap().join().unwrap())
+            .await
+            .unwrap();
         let events = list_events(
             path.clone(),
             ActivityQuery {
@@ -437,8 +447,6 @@ mod more_tests {
         assert_eq!(summary["event_count"], 0);
         let purged = purge(path, 1).await.unwrap();
         assert_eq!(purged, 0);
-        drop(store);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 
     #[tokio::test]
@@ -506,13 +514,14 @@ mod more_tests {
         store.record(event("upload", "alice")).await;
 
         let path = dir.path().join("audit.db");
-        let store = AuditStore::start(path.clone());
+        let (store, handle) = AuditStore::start_with_handle(path.clone());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         store.record(event("upload", "alice")).await;
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         drop(store);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::task::spawn_blocking(move || handle.unwrap().join().unwrap())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
