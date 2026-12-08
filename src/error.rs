@@ -73,10 +73,6 @@ impl AppError {
         Self::message(StatusCode::CONFLICT, message)
     }
 
-    pub fn internal(message: &str) -> Self {
-        Self::message(StatusCode::INTERNAL_SERVER_ERROR, message)
-    }
-
     pub fn from_io(err: &std::io::Error, fallback: &str) -> Self {
         let (status, message) = filesystem_failure(err, fallback);
         Self::message(status, message)

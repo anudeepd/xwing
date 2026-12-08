@@ -47,18 +47,17 @@ impl AuditStore {
                 let mut connection: Option<Connection> = None;
                 while let Some(first) = rx.blocking_recv() {
                     let batch = collect_batch(&mut rx, first);
-                    if connection.is_none() {
-                        match Connection::open(&writer_path) {
-                            Ok(opened) => connection = Some(opened),
+                    let conn = match connection.as_mut() {
+                        Some(conn) => conn,
+                        None => match Connection::open(&writer_path) {
+                            Ok(opened) => connection.insert(opened),
                             Err(err) => {
                                 error!(error = %err, "audit batch write failed");
                                 continue;
                             }
-                        }
-                    }
-                    if let Some(conn) = connection.as_ref()
-                        && let Err(err) = write_batch_with(conn, &batch)
-                    {
+                        },
+                    };
+                    if let Err(err) = write_batch_with(conn, &batch) {
                         error!(error = %err, "audit batch write failed");
                         connection = None;
                     }
@@ -93,6 +92,7 @@ pub fn init_db(path: &Path) -> rusqlite::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
+        #[cfg(unix)]
         let existed = parent.exists();
         let _ = std::fs::create_dir_all(parent);
         #[cfg(unix)]
@@ -681,6 +681,7 @@ mod more_tests {
 
     #[tokio::test]
     async fn blocking_join_errors_are_reported() {
+        assert!(init_db(Path::new(".")).is_err());
         let result: Result<Value, String> = blocking(|| panic!("audit task panicked")).await;
         assert!(result.is_err());
     }

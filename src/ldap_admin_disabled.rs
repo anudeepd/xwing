@@ -60,5 +60,25 @@ mod tests {
         let error = commit(&state, &users, "users: [", None).unwrap_err();
         assert_eq!(error.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(std::fs::read(&users).unwrap(), original);
+
+        let missing = dir.path().join("missing.yaml");
+        let error = commit(&state, &missing, "users:\n  bob: r\n", None).unwrap_err();
+        assert_eq!(error.status, axum::http::StatusCode::NOT_FOUND);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro_dir = dir.path().join("ro");
+            std::fs::create_dir(&ro_dir).unwrap();
+            let ro_users = ro_dir.join("users.yaml");
+            std::fs::write(&ro_users, "users:\n  alice: r\n").unwrap();
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let result = commit(&state, &ro_users, "users:\n  bob: r\n", None);
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                result.unwrap_err().status,
+                axum::http::StatusCode::FORBIDDEN
+            );
+        }
     }
 }

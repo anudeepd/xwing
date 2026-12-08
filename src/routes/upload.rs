@@ -380,8 +380,7 @@ where
         // manifest that says this range is committed.
         let file_for_sync = file.clone();
         tokio::task::spawn_blocking(move || file_for_sync.sync_data())
-            .await
-            .map_err(|err| AppError::internal(&err.to_string()))?
+            .await?
             .map_err(upload_io_error)?;
         {
             let mut session_state = session.state.lock();
@@ -393,9 +392,7 @@ where
         }
         let uploads = state.uploads.clone();
         let session_for_persist = session.clone();
-        tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist))
-            .await
-            .map_err(|err| AppError::internal(&err.to_string()))??;
+        tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist)).await??;
         return Ok(chunk_response(
             state, session, written, offset, request_id, transport,
         ));
@@ -429,8 +426,7 @@ where
             .map_err(upload_io_error)?;
         Ok(())
     })
-    .await
-    .map_err(|err| AppError::internal(&err.to_string()))??;
+    .await??;
     {
         let mut session_state = session.state.lock();
         if session_state.closing {
@@ -441,9 +437,7 @@ where
     }
     let uploads = state.uploads.clone();
     let session_for_persist = session.clone();
-    tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist))
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))??;
+    tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist)).await??;
     let _ = meta;
     Ok(chunk_response(
         state, session, written, offset, request_id, transport,

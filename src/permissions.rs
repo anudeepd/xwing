@@ -156,11 +156,13 @@ fn process_identity(_root: &Path) -> Value {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|group_id| {
-                    Group::from_gid(group_id)
-                        .ok()
-                        .flatten()
-                        .map(|entry| entry.name)
-                        .unwrap_or_else(|| group_id.as_raw().to_string())
+                    account_name(
+                        Group::from_gid(group_id)
+                            .ok()
+                            .flatten()
+                            .map(|entry| entry.name),
+                        group_id.as_raw(),
+                    )
                 })
                 .collect::<Vec<_>>()
         };

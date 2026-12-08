@@ -1526,10 +1526,13 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn file_serves_full_and_range_content() {
-        let _ = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(std::io::sink)
-            .try_init();
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
         let fx = fixture();
         std::fs::write(fx.root.join("data.txt"), b"abcdefghij").unwrap();
         std::fs::write(fx.root.join("empty.txt"), b"").unwrap();

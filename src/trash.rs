@@ -66,24 +66,13 @@ where
             let (persist_q, move_q) = take_test_queues();
             (output, persist_q, move_q)
         })
-        .await
-        .map_err(|err| {
-            AppError::message(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                &err.to_string(),
-            )
-        })?;
+        .await?;
         restore_test_queues(persist_q, move_q);
         Ok(result)
     }
     #[cfg(not(test))]
     {
-        tokio::task::spawn_blocking(work).await.map_err(|err| {
-            AppError::message(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                &err.to_string(),
-            )
-        })
+        Ok(tokio::task::spawn_blocking(work).await?)
     }
 }
 
@@ -366,9 +355,7 @@ impl TrashStore {
             if dir.exists() {
                 let entries = std::fs::read_dir(&dir)
                     .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-                for entry in entries {
-                    let entry = entry
-                        .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+                for entry in entries.flatten() {
                     if entry.file_name() == INDEX_NAME {
                         continue;
                     }
@@ -388,9 +375,9 @@ impl TrashStore {
     pub async fn payload_async(&self) -> Value {
         let root = self.root.clone();
         let snapshot: Vec<Transaction> = self.transactions.read().values().cloned().collect();
-        blocking_io(move || build_payload(&root, &snapshot))
+        tokio::task::spawn_blocking(move || build_payload(&root, &snapshot))
             .await
-            .unwrap_or_else(|_| json!({"transactions": [], "count": 0, "size": 0}))
+            .expect("trash payload task")
     }
 
     pub fn payload(&self) -> Value {

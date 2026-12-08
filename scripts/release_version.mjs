@@ -31,11 +31,9 @@ function replaceSectionValue(contents, section, key, value) {
   const next = /^\[/m.exec(rest);
   const end = start + (next ? next.index : rest.length);
   const body = contents.slice(start, end);
-  const updated = body.replace(
-    new RegExp(`^(${key}\\s*=\\s*)"[^"]+"\\s*$`, "m"),
-    `$1"${value}"`,
-  );
-  if (updated === body) throw new Error(`Missing quoted ${key} in [${section}]`);
+  const pattern = new RegExp(`^(${key}\\s*=\\s*)"[^"]+"\\s*$`, "m");
+  if (!pattern.test(body)) throw new Error(`Missing quoted ${key} in [${section}]`);
+  const updated = body.replace(pattern, `$1"${value}"`);
   return contents.slice(0, start) + updated + contents.slice(end);
 }
 
@@ -99,11 +97,9 @@ function set(version) {
   const previous = current();
   const { manifest, lock, packageJson, packageLock } = read();
   const updatedManifest = replaceSectionValue(manifest, "package", "version", version);
-  const updatedLock = lock.replace(
-    /^(\[\[package\]\]\r?\nname = "xwing"\r?\nversion = ")[^"]+("\s*$)/m,
-    `$1${version}$2`,
-  );
-  if (updatedLock === lock) throw new Error("Could not update the xwing version in Cargo.lock");
+  const lockPattern = /^(\[\[package\]\]\r?\nname = "xwing"\r?\nversion = ")[^"]+("\s*$)/m;
+  if (!lockPattern.test(lock)) throw new Error("Could not update the xwing version in Cargo.lock");
+  const updatedLock = lock.replace(lockPattern, `$1${version}$2`);
   packageJson.version = version;
   packageLock.version = version;
   packageLock.packages ??= {};

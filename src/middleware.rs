@@ -660,6 +660,19 @@ mod tests {
         assert_eq!(response.headers().get("x-request-id").unwrap().len(), 32);
 
         let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header("x-request-id", "")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.headers().get("x-request-id").unwrap().len(), 32);
+
+        let response = app
             .oneshot(
                 Request::builder()
                     .uri("/")
@@ -1091,6 +1104,7 @@ mod tests {
             .with_writer(std::io::sink)
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
+        tracing::callsite::rebuild_interest_cache();
         let response = app
             .oneshot(request(Method::GET, "/files", Body::empty()))
             .await

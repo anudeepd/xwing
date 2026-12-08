@@ -218,8 +218,7 @@ pub async fn handle_delete(
         if tokio::fs::symlink_metadata(&resolved.path).await.is_ok() {
             let target = resolved.path.clone();
             tokio::task::spawn_blocking(move || remove_path(&target))
-                .await
-                .map_err(|err| AppError::internal(&err.to_string()))?
+                .await?
                 .map_err(|err| AppError::from_io(&err, "Delete failed"))?;
         }
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -428,8 +427,7 @@ async fn copy_path_atomic(
         let install_res = tokio::task::spawn_blocking(move || {
             install_with_backup(&temp_for_install, &dest_for_install)
         })
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))?;
+        .await?;
         match install_res {
             Ok(backup) => Some(backup),
             Err(err) => {
@@ -477,8 +475,7 @@ async fn move_path_atomic(
         let install_res = tokio::task::spawn_blocking(move || {
             install_with_backup(&src_for_install, &dest_for_install)
         })
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))?;
+        .await?;
         match install_res {
             Ok(backup) => dispose_backup(state, meta, &backup, &dest.path).await,
             Err(err) => {
@@ -668,7 +665,7 @@ pub async fn propfind_response(
         }
         children.sort();
         for child in children {
-            if state.settings.is_internal_path(&child)
+            if state.settings.is_internal_entry(&child)
                 || is_ignored_path(&state.settings.root_dir, &child)
                 || is_sensitive_path(&state.settings.root_dir, &child)
                 || tokio::fs::symlink_metadata(&child).await.is_err()
@@ -2411,6 +2408,13 @@ mod tests {
 
     #[tokio::test]
     async fn semantic_audit_covers_disabled_enabled_and_anonymous_events() {
+        let _guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(std::io::sink)
+                .finish(),
+        );
+        tracing::callsite::rebuild_interest_cache();
         let disabled = fixture();
         semantic_audit(
             &disabled.state,
@@ -2450,7 +2454,12 @@ mod tests {
         let fx = fixture();
         std::fs::write(fx.root.join("note.txt"), b"hello").unwrap();
         std::fs::create_dir_all(fx.root.join(".xwing-trash")).unwrap();
+        std::fs::write(fx.root.join(".xwing-trash/item"), b"x").unwrap();
         let resolved = resolve_path(&fx.state, "/note.txt");
+        let internal_src = ResolvedPath {
+            path: fx.root.join(".xwing-trash/item"),
+            rel: "/.xwing-trash/item".to_string(),
+        };
         for method in [
             Method::from_bytes(b"COPY").unwrap(),
             Method::from_bytes(b"MOVE").unwrap(),
@@ -2465,6 +2474,17 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(err.status, StatusCode::FORBIDDEN);
+
+            let err = handle_copy_or_move(
+                &fx.state,
+                &admin(),
+                &internal_src,
+                &headers(&[("destination", "/copy.txt")]),
+                &method,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.status, StatusCode::FORBIDDEN);
         }
     }
 
@@ -2474,13 +2494,24 @@ mod tests {
         use std::os::unix::fs::symlink;
         let fx = fixture();
         std::fs::write(fx.root.join(".env"), b"SECRET=1").unwrap();
+        std::fs::create_dir_all(fx.root.join(".xwing-trash")).unwrap();
+        std::fs::write(fx.root.join(".xwing-trash/item"), b"x").unwrap();
+        std::fs::write(fx.root.join(".DS_Store"), b"x").unwrap();
         symlink(fx.root.join(".env"), fx.root.join("env-alias.txt")).unwrap();
+        symlink(
+            fx.root.join(".xwing-trash/item"),
+            fx.root.join("trash-alias.txt"),
+        )
+        .unwrap();
+        symlink(fx.root.join(".DS_Store"), fx.root.join("ds-alias.txt")).unwrap();
         let listed = resolve_path(&fx.state, "/");
         let response = propfind_response(&fx.state, &listed, &headers(&[("depth", "1")]))
             .await
             .unwrap();
         let xml = text_body(response).await;
         assert!(!xml.contains("env-alias.txt"));
+        assert!(!xml.contains("trash-alias.txt"));
+        assert!(!xml.contains("ds-alias.txt"));
         assert!(!xml.contains(".env"));
     }
 }

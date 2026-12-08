@@ -38,9 +38,8 @@ pub async fn users(
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
     let state_for_read = state.clone();
-    let document = tokio::task::spawn_blocking(move || read_users_document(&state_for_read))
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))??;
+    let document =
+        tokio::task::spawn_blocking(move || read_users_document(&state_for_read)).await??;
     Ok(Json(users_payload(&document.entries)).into_response())
 }
 
@@ -126,8 +125,7 @@ pub async fn upsert_user(
             )?;
             Ok((document.entries, ldap.is_some()))
         })
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))??;
+        .await??;
     #[cfg(feature = "ldap")]
     let revoked_sessions = {
         if let Some(auth) = &state.auth {
@@ -192,8 +190,7 @@ pub async fn delete_user(
             )?;
             Ok((document.entries, ldap.is_some()))
         })
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))??;
+        .await??;
     #[cfg(feature = "ldap")]
     let revoked_sessions = state
         .auth
@@ -364,9 +361,8 @@ pub async fn metrics(
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
     let state_for_read = state.clone();
-    let document = tokio::task::spawn_blocking(move || read_users_document(&state_for_read))
-        .await
-        .map_err(|err| AppError::internal(&err.to_string()))??;
+    let document =
+        tokio::task::spawn_blocking(move || read_users_document(&state_for_read)).await??;
     let configured_users = document
         .entries
         .keys()
