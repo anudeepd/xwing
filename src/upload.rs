@@ -1048,7 +1048,7 @@ mod coverage_tests {
         static INIT: Once = Once::new();
         INIT.call_once(|| {
             let subscriber = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::INFO)
+                .with_max_level(tracing::Level::TRACE)
                 .with_test_writer()
                 .finish();
             let _ = tracing::subscriber::set_global_default(subscriber);

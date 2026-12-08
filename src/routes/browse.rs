@@ -430,13 +430,8 @@ pub async fn serve_file(
     if method == Method::GET {
         let rooted = rel_path(&state.settings.root_dir, &resolved.path);
         let status_code = status.as_u16();
-        info!(
-            user = %meta.identity.user,
-            operation = "download",
-            path = %rooted,
-            status = status_code,
-            "file operation"
-        );
+        let user = &meta.identity.user;
+        info!(%user, operation = "download", path = %rooted, status = status_code, "file operation");
     }
 
     if method == Method::HEAD {

@@ -782,13 +782,8 @@ pub async fn semantic_audit(
     status: u16,
 ) {
     let details_text = details.map(|value| value.to_string());
-    info!(
-        user = %meta.identity.user,
-        operation,
-        path,
-        status,
-        "file operation"
-    );
+    let user = &meta.identity.user;
+    info!(%user, operation, path, status, "file operation");
     if state.audit.enabled() && meta.identity.user != "anonymous" {
         state
             .audit

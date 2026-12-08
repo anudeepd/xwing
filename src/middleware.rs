@@ -134,14 +134,8 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
     }
     let status = response.status().as_u16();
     let total_ms = started.elapsed().as_secs_f64() * 1000.0;
-    tracing::debug!(
-        method = %method,
-        path = %path,
-        status = status,
-        duration_ms = total_ms,
-        user = %identity.user,
-        "request"
-    );
+    let user = &identity.user;
+    tracing::debug!(%method, %path, status, duration_ms = total_ms, %user, "request");
     response
 }
 
