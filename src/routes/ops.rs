@@ -323,6 +323,11 @@ pub async fn handle_copy_or_move(
             StatusCode::CREATED.into_response()
         });
     }
+    if state.settings.is_internal_path(&resolved.path)
+        || state.settings.is_internal_path(&dest.path)
+    {
+        return Err(AppError::forbidden("Forbidden: internal file"));
+    }
     if is_sensitive_path(&state.settings.root_dir, &resolved.path)
         || is_sensitive_path(&state.settings.root_dir, &dest.path)
     {
@@ -653,7 +658,12 @@ pub async fn propfind_response(
                 .unwrap_or(false)
                 && tokio::fs::canonicalize(&child)
                     .await
-                    .map(|target| !crate::paths::is_within(&state.settings.root_dir, &target))
+                    .map(|target| {
+                        !crate::paths::is_within(&state.settings.root_dir, &target)
+                            || state.settings.is_internal_path(&target)
+                            || is_ignored_path(&state.settings.root_dir, &target)
+                            || is_sensitive_path(&state.settings.root_dir, &target)
+                    })
                     .unwrap_or(true)
             {
                 continue;
@@ -2406,5 +2416,44 @@ mod tests {
         )
         .await;
         assert!(audited.state.audit.enabled());
+    }
+
+    #[tokio::test]
+    async fn copy_and_move_reject_internal_paths() {
+        let fx = fixture();
+        std::fs::write(fx.root.join("note.txt"), b"hello").unwrap();
+        std::fs::create_dir_all(fx.root.join(".xwing-trash")).unwrap();
+        let resolved = resolve_path(&fx.state, "/note.txt");
+        for method in [
+            Method::from_bytes(b"COPY").unwrap(),
+            Method::from_bytes(b"MOVE").unwrap(),
+        ] {
+            let err = handle_copy_or_move(
+                &fx.state,
+                &admin(),
+                &resolved,
+                &headers(&[("destination", "/.xwing-trash/.index.json")]),
+                &method,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.status, StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn propfind_hides_symlinks_to_sensitive_files() {
+        use std::os::unix::fs::symlink;
+        let fx = fixture();
+        std::fs::write(fx.root.join(".env"), b"SECRET=1").unwrap();
+        symlink(fx.root.join(".env"), fx.root.join("env-alias.txt")).unwrap();
+        let listed = resolve_path(&fx.state, "/");
+        let response = propfind_response(&fx.state, &listed, &headers(&[("depth", "1")]))
+            .await
+            .unwrap();
+        let xml = text_body(response).await;
+        assert!(!xml.contains("env-alias.txt"));
+        assert!(!xml.contains(".env"));
     }
 }

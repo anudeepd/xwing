@@ -252,7 +252,7 @@ Build X-wing with `--features ldap`. The published wheel already includes it. Se
 xwing serve --root /data --users-config users.yaml --ldap-config ldapgate.yaml
 ```
 
-[`ldapgate.yaml`](ldapgate.yaml) is a starting template. The key settings:
+[`deploy/ldapgate.yaml.example`](deploy/ldapgate.yaml.example) is a starting template. The key settings:
 
 ```yaml
 ldap:

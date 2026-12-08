@@ -66,6 +66,11 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         .headers()
         .get("x-request-id")
         .and_then(|value| value.to_str().ok())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+        })
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     let mut meta = RequestMeta::new(identity.clone(), peer, nonce, request_id.clone());
@@ -744,8 +749,23 @@ mod tests {
             None,
         );
         let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let oversized_id = "x".repeat(200);
+        let request = with_peer_addr(
+            Request::builder()
+                .uri("/files")
+                .header("x-forwarded-user", "Bob")
+                .header("x-request-id", &oversized_id)
+                .body(Body::empty())
+                .unwrap(),
+            Some([127, 0, 0, 1]),
+        );
+        let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        assert!(body_text(response).await.contains("user=carol"));
+        let echoed = response.headers()["x-request-id"].to_str().unwrap();
+        assert_ne!(echoed, oversized_id);
+        assert!(echoed.len() <= 128);
 
         let request = with_connect_peer(
             Request::builder()

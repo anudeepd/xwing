@@ -109,13 +109,18 @@ pub async fn upsert_user(
     crate::ldap_admin::commit(&state, &document.path, &document.render(), ldap.as_ref())?;
     let ldap_synced = ldap.is_some();
     #[cfg(feature = "ldap")]
-    let revoked_sessions = if original != username {
-        state
-            .auth
-            .as_ref()
-            .map_or(0, |auth| auth.sessions().revoke_user(&original))
-    } else {
-        0
+    let revoked_sessions = {
+        if let Some(auth) = &state.auth {
+            auth.sessions().clear_user_revocation(&username);
+        }
+        if original != username {
+            state
+                .auth
+                .as_ref()
+                .map_or(0, |auth| auth.sessions().revoke_user(&original))
+        } else {
+            0
+        }
     };
     #[cfg(not(feature = "ldap"))]
     let revoked_sessions = 0;
@@ -1008,6 +1013,40 @@ proxy:
             .await
             .unwrap_err();
         assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[cfg(feature = "ldap")]
+    #[tokio::test]
+    async fn upsert_clears_prior_user_revocation_for_readded_ldap_user() {
+        let fx = ldap_fixture();
+        let auth = fx.state.auth.clone().unwrap();
+        let grant = auth.sessions().issue("bob", "").unwrap();
+        let delete_resp = delete_user(
+            State(fx.state.clone()),
+            axum::Extension(admin()),
+            AxumPath("bob".to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(delete_resp.status(), StatusCode::OK);
+        assert!(auth.sessions().verify(&grant.token, "").is_err());
+
+        let upsert_resp = upsert_user(
+            State(fx.state.clone()),
+            axum::Extension(admin()),
+            Body::from(
+                json!({
+                    "username": "bob",
+                    "permissions": { "read": true, "write": false, "delete": false }
+                })
+                .to_string(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(upsert_resp.status(), StatusCode::OK);
+        let new_grant = auth.sessions().issue("bob", "").unwrap();
+        auth.sessions().verify(&new_grant.token, "").unwrap();
     }
 
     #[cfg(unix)]

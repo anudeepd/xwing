@@ -150,7 +150,9 @@ fn write_archive(
                     let Ok(target) = std::fs::canonicalize(path) else {
                         continue;
                     };
-                    if !crate::paths::is_within(&settings.root_dir, &target) {
+                    if !crate::paths::is_within(&settings.root_dir, &target)
+                        || excluded(settings, &target)
+                    {
                         continue;
                     }
                     let target_meta = std::fs::metadata(&target).ok();
@@ -188,7 +190,8 @@ fn write_archive(
             } else {
                 root.clone()
             };
-            if !crate::paths::is_within(&settings.root_dir, &target) {
+            if !crate::paths::is_within(&settings.root_dir, &target) || excluded(settings, &target)
+            {
                 continue;
             }
             add_file(&mut zip, &name, &target, &followed.ok(), &mut written)?;
@@ -712,6 +715,37 @@ mod tests {
         let result = build_dir_zip(&settings, root, &limits_for(&settings));
         std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(names(result.unwrap()), vec!["blocked/"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zip_excludes_symlinks_targeting_sensitive_or_internal_files() {
+        use std::os::unix::fs::symlink;
+
+        let (_dir, settings) = settings();
+        let root = &settings.root_dir;
+        let walk = root.join("walk");
+        std::fs::create_dir(&walk).unwrap();
+        std::fs::write(root.join(".env"), b"SECRET=1").unwrap();
+        std::fs::write(walk.join("ok.txt"), b"ok").unwrap();
+        symlink(root.join(".env"), walk.join("leak.txt")).unwrap();
+
+        let dir_zip = build_dir_zip(&settings, &walk, &limits_for(&settings)).unwrap();
+        let dir_names = names(dir_zip);
+        assert!(dir_names.contains(&"ok.txt".to_string()));
+        assert!(!dir_names.contains(&"leak.txt".to_string()));
+
+        let sel_zip = build_selection_zip(
+            &settings,
+            &walk,
+            &[walk.join("ok.txt"), walk.join("leak.txt")],
+            false,
+            &limits_for(&settings),
+        )
+        .unwrap();
+        let sel_names = names(sel_zip);
+        assert!(sel_names.contains(&"ok.txt".to_string()));
+        assert!(!sel_names.contains(&"leak.txt".to_string()));
     }
 
     #[test]

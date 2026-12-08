@@ -1,6 +1,6 @@
 //! Identity from the trusted authentication proxy and permission checks.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use axum::http::{HeaderMap, StatusCode};
 
@@ -69,12 +69,7 @@ pub fn identity(
         }
         return Ok(Identity::anonymous());
     };
-    let ip = peer.map(|addr| addr.ip()).or_else(|| {
-        headers
-            .get("x-xwing-peer-ip")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<IpAddr>().ok())
-    });
+    let ip = peer.map(|addr| addr.ip());
     if !settings.is_trusted_auth_proxy(ip) {
         if settings.require_auth {
             return Err(AppError::message(
@@ -310,12 +305,12 @@ mod tests {
     }
 
     #[test]
-    fn the_peer_can_come_from_a_test_header() {
-        let settings = settings();
+    fn x_xwing_peer_ip_header_is_ignored() {
+        let mut settings = settings();
+        settings.require_auth = true;
         let mut headers = headers("alice");
         headers.insert("x-xwing-peer-ip", HeaderValue::from_static("127.0.0.1"));
-        let identity = identity(&headers, &settings, None, None).unwrap();
-        assert_eq!(identity.user, "alice");
+        assert!(identity(&headers, &settings, None, None).is_err());
     }
 
     #[test]
