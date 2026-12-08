@@ -97,11 +97,13 @@ jobs:
         run: npm ci --prefix scripts
       - name: Run the Playwright suite
         run: |
+          cargo run --release --features ldap --quiet --example render_login > target/e2e-login.html
           PW_VERSION="$(node -p 'require("./scripts/package-lock.json").packages["node_modules/@playwright/test"].version')"
           docker run --rm --ipc=host \
             --user "$(id -u):$(id -g)" \
             --env HOME=/tmp \
             --env CI=true \
+            --env XWING_LOGIN_HTML_FILE="$GITHUB_WORKSPACE/target/e2e-login.html" \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
             --workdir "$GITHUB_WORKSPACE" \
             "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" \

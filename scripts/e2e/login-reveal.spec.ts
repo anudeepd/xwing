@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chromium, expect, firefox, test } from "@playwright/test";
 
 /**
@@ -9,10 +10,12 @@ import { chromium, expect, firefox, test } from "@playwright/test";
  */
 test.skip(({ browserName }) => browserName !== "chromium", "launches its own browsers");
 
-const loginHtml = execFileSync("cargo", ["run", "--quiet", "--example", "render_login"], {
-  cwd: "..",
-  encoding: "utf8",
-});
+const loginHtml = process.env.XWING_LOGIN_HTML_FILE
+  ? readFileSync(process.env.XWING_LOGIN_HTML_FILE, "utf8")
+  : execFileSync("cargo", ["run", "--quiet", "--example", "render_login"], {
+      cwd: "..",
+      encoding: "utf8",
+    });
 
 const NATIVE_REVEAL_BUTTON = "layout.forms.reveal-password-button.enabled";
 
