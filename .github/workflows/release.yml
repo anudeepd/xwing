@@ -95,11 +95,17 @@ jobs:
           cache-dependency-path: scripts/package-lock.json
       - name: Install Playwright dependencies
         run: npm ci --prefix scripts
-      - name: Install Chromium, Firefox and WebKit
-        working-directory: scripts
-        run: npx playwright install --with-deps chromium firefox webkit
       - name: Run the Playwright suite
-        run: npm --prefix scripts run test:e2e
+        run: |
+          PW_VERSION="$(node -p 'require("./scripts/package-lock.json").packages["node_modules/@playwright/test"].version')"
+          docker run --rm --ipc=host \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --env CI=true \
+            --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            --workdir "$GITHUB_WORKSPACE" \
+            "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" \
+            npm --prefix scripts run test:e2e
 
   release-version:
     name: Calculate and validate release version

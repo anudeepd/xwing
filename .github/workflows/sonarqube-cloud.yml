@@ -56,14 +56,18 @@ jobs:
       - name: Build the server with the coverage bundle embedded
         run: cargo build --release --features ldap
 
-      - name: Install Chromium for browser coverage
-        working-directory: scripts
-        run: npx playwright install --with-deps chromium
-
       - name: Run browser tests with coverage
-        run: npm --prefix scripts run test:e2e:coverage
-        env:
-          XWING_E2E_COVERAGE: "1"
+        run: |
+          PW_VERSION="$(node -p 'require("./scripts/package-lock.json").packages["node_modules/@playwright/test"].version')"
+          docker run --rm --ipc=host \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --env CI=true \
+            --env XWING_E2E_COVERAGE=1 \
+            --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            --workdir "$GITHUB_WORKSPACE" \
+            "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" \
+            npm --prefix scripts run test:e2e:coverage
 
       - name: Convert browser coverage for SonarQube Cloud
         run: node scripts/e2e/coverage-to-lcov.mjs
