@@ -378,15 +378,24 @@ where
         // rejects zero against that positive declaration.
         // Credit is a durable claim: flush the staged bytes before writing the
         // manifest that says this range is committed.
-        file.sync_data().map_err(upload_io_error)?;
-        let mut session_state = session.state.lock();
-        if session_state.closing {
-            return Err(AppError::conflict("Upload session is closing"));
+        let file_for_sync = file.clone();
+        tokio::task::spawn_blocking(move || file_for_sync.sync_data())
+            .await
+            .map_err(|err| AppError::internal(&err.to_string()))?
+            .map_err(upload_io_error)?;
+        {
+            let mut session_state = session.state.lock();
+            if session_state.closing {
+                return Err(AppError::conflict("Upload session is closing"));
+            }
+            session_state.ranges.add(offset, offset + written);
+            session_state.updated_at = crate::upload::unix_now();
         }
-        session_state.ranges.add(offset, offset + written);
-        session_state.updated_at = crate::upload::unix_now();
-        drop(session_state);
-        state.uploads.persist(session)?;
+        let uploads = state.uploads.clone();
+        let session_for_persist = session.clone();
+        tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist))
+            .await
+            .map_err(|err| AppError::internal(&err.to_string()))??;
         return Ok(chunk_response(
             state, session, written, offset, request_id, transport,
         ));
@@ -408,13 +417,20 @@ where
     if written == 0 {
         return Err(AppError::bad_request("Empty chunk"));
     }
-    let temp_path: PathBuf = temp.path().to_path_buf();
-    temp.as_file_mut().sync_all().map_err(upload_io_error)?;
-    verify_overlap(session, offset, offset + written, &temp_path)?;
-    copy_range_to_staging(session, &temp_path, offset, offset + written)?;
-    staging_file(session)?
-        .sync_data()
-        .map_err(upload_io_error)?;
+    let session_for_stage = session.clone();
+    let end = offset + written;
+    tokio::task::spawn_blocking(move || -> AppResult<()> {
+        let temp_path: PathBuf = temp.path().to_path_buf();
+        temp.as_file_mut().sync_all().map_err(upload_io_error)?;
+        verify_overlap(&session_for_stage, offset, end, &temp_path)?;
+        copy_range_to_staging(&session_for_stage, &temp_path, offset, end)?;
+        staging_file(&session_for_stage)?
+            .sync_data()
+            .map_err(upload_io_error)?;
+        Ok(())
+    })
+    .await
+    .map_err(|err| AppError::internal(&err.to_string()))??;
     {
         let mut session_state = session.state.lock();
         if session_state.closing {
@@ -423,7 +439,11 @@ where
         session_state.ranges.add(offset, offset + written);
         session_state.updated_at = crate::upload::unix_now();
     }
-    state.uploads.persist(session)?;
+    let uploads = state.uploads.clone();
+    let session_for_persist = session.clone();
+    tokio::task::spawn_blocking(move || uploads.persist(&session_for_persist))
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))??;
     let _ = meta;
     Ok(chunk_response(
         state, session, written, offset, request_id, transport,
@@ -574,6 +594,16 @@ pub async fn complete(
         .metrics
         .uploads_completed
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let audit_path = format!("/{}", session.filename.trim_start_matches('/'));
+    crate::routes::ops::semantic_audit(
+        &state,
+        &meta,
+        "upload",
+        &audit_path,
+        Some(json!({ "bytes": session.size, "resumable": true })),
+        200,
+    )
+    .await;
     info!(user = %meta.identity.user, session = session.id, path = %session.filename, "upload complete");
     Ok(Json(json!({
         "path": session.filename,

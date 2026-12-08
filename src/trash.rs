@@ -32,6 +32,61 @@ fn take_move_failure() -> bool {
     MOVE_FAILURES.with(|failures| failures.borrow_mut().pop_front().unwrap_or(false))
 }
 
+#[cfg(test)]
+fn take_test_queues() -> (
+    std::collections::VecDeque<bool>,
+    std::collections::VecDeque<bool>,
+) {
+    (
+        PERSIST_FAILURES.with(|failures| std::mem::take(&mut *failures.borrow_mut())),
+        MOVE_FAILURES.with(|failures| std::mem::take(&mut *failures.borrow_mut())),
+    )
+}
+
+#[cfg(test)]
+fn restore_test_queues(
+    persist: std::collections::VecDeque<bool>,
+    moves: std::collections::VecDeque<bool>,
+) {
+    PERSIST_FAILURES.with(|failures| *failures.borrow_mut() = persist);
+    MOVE_FAILURES.with(|failures| *failures.borrow_mut() = moves);
+}
+
+async fn blocking_io<T, F>(work: F) -> AppResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    #[cfg(test)]
+    {
+        let (persist_q, move_q) = take_test_queues();
+        let (result, persist_q, move_q) = tokio::task::spawn_blocking(move || {
+            restore_test_queues(persist_q, move_q);
+            let output = work();
+            let (persist_q, move_q) = take_test_queues();
+            (output, persist_q, move_q)
+        })
+        .await
+        .map_err(|err| {
+            AppError::message(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                &err.to_string(),
+            )
+        })?;
+        restore_test_queues(persist_q, move_q);
+        Ok(result)
+    }
+    #[cfg(not(test))]
+    {
+        tokio::task::spawn_blocking(work).await.map_err(|err| {
+            AppError::message(
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                &err.to_string(),
+            )
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TrashItem {
     pub original: PathBuf,
@@ -110,7 +165,8 @@ impl TrashStore {
                 return Err(AppError::not_found("Selected path not found"));
             }
         }
-        create_trash_dir(&self.dir)?;
+        let dir_for_create = self.dir.clone();
+        blocking_io(move || create_trash_dir(&dir_for_create)).await??;
 
         let id = uuid::Uuid::new_v4().simple().to_string();
         let created = unix_now();
@@ -158,43 +214,46 @@ impl TrashStore {
             pending: true,
         };
         self.transactions.write().insert(id.clone(), transaction);
-        if let Err(err) = self.persist() {
+        if let Err(err) = self.persist_async().await {
             self.transactions.write().remove(&id);
             return Err(err);
         }
 
-        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (source, item) in &planned {
-            if let Err(err) = move_path(source, &item.trash) {
-                for (from, to) in moved.iter().rev() {
-                    if let Err(rollback) = move_path(from, to) {
-                        error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback failed");
-                    }
+        let moved = match blocking_io(move || {
+            let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for (source, item) in &planned {
+                if let Err(err) = move_path(source, &item.trash) {
+                    rollback_moves(&moved);
+                    return Err(AppError::from_io(&err, "Delete failed"));
                 }
-                self.transactions.write().remove(&id);
-                let _ = self.persist();
-                return Err(AppError::from_io(&err, "Delete failed"));
+                moved.push((item.trash.clone(), source.clone()));
             }
-            moved.push((item.trash.clone(), source.clone()));
-        }
+            Ok(moved)
+        })
+        .await?
+        {
+            Ok(moved) => moved,
+            Err(err) => {
+                self.transactions.write().remove(&id);
+                let _ = self.persist_async().await;
+                return Err(err);
+            }
+        };
 
         self.transactions
             .write()
             .entry(id.clone())
             .and_modify(|transaction| transaction.pending = false);
-        if let Err(err) = self.persist() {
-            for (from, to) in moved.iter().rev() {
-                if let Err(rollback) = move_path(from, to) {
-                    error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback after index failure failed");
-                }
-            }
+        if let Err(err) = self.persist_async().await {
+            blocking_io(move || rollback_moves(&moved)).await?;
             self.transactions.write().remove(&id);
-            let _ = self.persist();
+            let _ = self.persist_async().await;
             return Err(err);
         }
+        let count = moved_count(&self.transactions.read(), &id);
         Ok(DeleteOutcome {
             transaction_id: id,
-            count: moved.len(),
+            count,
         })
     }
 
@@ -218,23 +277,39 @@ impl TrashStore {
             transaction
         };
 
-        let mut restored = Vec::new();
-        for item in &transaction.items {
-            if tokio::fs::symlink_metadata(&item.trash).await.is_err() {
-                continue;
+        let root = self.root.clone();
+        let items = transaction.items.clone();
+        let (restored, moved) = match blocking_io(move || {
+            let mut restored = Vec::new();
+            let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for item in &items {
+                if std::fs::symlink_metadata(&item.trash).is_err() {
+                    continue;
+                }
+                let target = restore_candidate(&item.original, item.kind);
+                if let Err(err) = ensure_parent(&target) {
+                    rollback_moves(&moved);
+                    return Err(AppError::from_io(&err, "Could not restore that item"));
+                }
+                if let Err(err) = move_path(&item.trash, &target) {
+                    rollback_moves(&moved);
+                    return Err(AppError::from_io(&err, "Could not restore that item"));
+                }
+                moved.push((target.clone(), item.trash.clone()));
+                restored.push(rel_path(&root, &target));
             }
-            let target = restore_candidate(&item.original, item.kind);
-            if let Err(err) = ensure_parent(&target) {
+            Ok((restored, moved))
+        })
+        .await?
+        {
+            Ok(outcome) => outcome,
+            Err(err) => {
                 self.restore_failed(transaction);
-                return Err(AppError::from_io(&err, "Could not restore that item"));
+                return Err(err);
             }
-            if let Err(err) = move_path(&item.trash, &target) {
-                self.restore_failed(transaction);
-                return Err(AppError::from_io(&err, "Could not restore that item"));
-            }
-            restored.push(rel_path(&self.root, &target));
-        }
-        if let Err(err) = self.persist() {
+        };
+        if let Err(err) = self.persist_async().await {
+            blocking_io(move || rollback_moves(&moved)).await?;
             self.restore_failed(transaction);
             return Err(err);
         }
@@ -254,166 +329,212 @@ impl TrashStore {
             .write()
             .remove(transaction_id)
             .ok_or_else(|| AppError::not_found("Trash transaction not found"))?;
-        let mut deleted = 0;
-        for item in &transaction.items {
-            if tokio::fs::symlink_metadata(&item.trash).await.is_err() {
-                continue;
+        let items = transaction.items.clone();
+        let deleted = match blocking_io(move || {
+            let mut deleted = 0;
+            for item in &items {
+                if std::fs::symlink_metadata(&item.trash).is_err() {
+                    continue;
+                }
+                if let Err(err) = remove_path(&item.trash) {
+                    return Err(AppError::from_io(&err, "Could not delete from the trash"));
+                }
+                deleted += 1;
             }
-            if let Err(err) = remove_path(&item.trash) {
+            Ok(deleted)
+        })
+        .await?
+        {
+            Ok(deleted) => deleted,
+            Err(err) => {
                 self.transactions
                     .write()
                     .insert(transaction.id.clone(), transaction);
-                return Err(AppError::from_io(&err, "Could not delete from the trash"));
+                return Err(err);
             }
-            deleted += 1;
-        }
-        self.persist()?;
+        };
+        self.persist_async().await?;
         Ok(deleted)
     }
 
     pub async fn empty(&self) -> AppResult<(usize, usize)> {
         let _guard = self.mutation.lock().await;
         let transactions = self.transactions.read().len();
-        let mut deleted = 0;
-        if self.dir.exists() {
-            let mut entries = tokio::fs::read_dir(&self.dir)
-                .await
-                .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-            while let Some(entry) = entries
-                .next_entry()
-                .await
-                .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?
-            {
-                if entry.file_name() == INDEX_NAME {
-                    continue;
-                }
-                remove_path(&entry.path())
+        let dir = self.dir.clone();
+        let deleted = blocking_io(move || {
+            let mut deleted = 0;
+            if dir.exists() {
+                let entries = std::fs::read_dir(&dir)
                     .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
-                deleted += 1;
+                for entry in entries {
+                    let entry = entry
+                        .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+                    if entry.file_name() == INDEX_NAME {
+                        continue;
+                    }
+                    remove_path(&entry.path())
+                        .map_err(|err| AppError::from_io(&err, "Could not empty the trash"))?;
+                    deleted += 1;
+                }
             }
-        }
+            Ok::<usize, AppError>(deleted)
+        })
+        .await??;
         self.transactions.write().clear();
-        self.persist()?;
+        self.persist_async().await?;
         Ok((deleted, transactions))
     }
 
-    pub fn payload(&self) -> Value {
-        let mut transactions = Vec::new();
-        for transaction in self.transactions.read().values() {
-            let mut items = Vec::new();
-            for item in &transaction.items {
-                if std::fs::symlink_metadata(&item.trash).is_err() {
-                    continue;
-                }
-                items.push(json!({
-                    "path": rel_path(&self.root, &item.original),
-                    "kind": item.kind.as_str(),
-                    "size": path_size(&item.trash),
-                }));
-            }
-            if items.is_empty() {
-                continue;
-            }
-            let size = items
-                .iter()
-                .filter_map(|item| item.get("size").and_then(Value::as_u64))
-                .sum::<u64>();
-            transactions.push(json!({
-                "transaction_id": transaction.id,
-                "user": transaction.user,
-                "created": iso_time(transaction.created),
-                "items": items,
-                "size": size,
-            }));
-        }
-        transactions.sort_by(|left, right| {
-            let left = left.get("created").and_then(Value::as_str).unwrap_or("");
-            let right = right.get("created").and_then(Value::as_str).unwrap_or("");
-            right.cmp(left)
-        });
-        let count = transactions
-            .iter()
-            .map(|transaction| {
-                transaction
-                    .get("items")
-                    .and_then(Value::as_array)
-                    .map(Vec::len)
-                    .unwrap_or(0)
-            })
-            .sum::<usize>();
-        let size = transactions
-            .iter()
-            .filter_map(|transaction| transaction.get("size").and_then(Value::as_u64))
-            .sum::<u64>();
-        json!({
-            "transactions": transactions,
-            "count": count,
-            "size": size,
-        })
+    pub async fn payload_async(&self) -> Value {
+        let root = self.root.clone();
+        let snapshot: Vec<Transaction> = self.transactions.read().values().cloned().collect();
+        blocking_io(move || build_payload(&root, &snapshot))
+            .await
+            .unwrap_or_else(|_| json!({"transactions": [], "count": 0, "size": 0}))
     }
 
-    fn persist(&self) -> AppResult<()> {
-        #[cfg(test)]
-        if take_persist_failure() {
-            return Err(AppError::message(
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                "injected trash index failure",
-            ));
-        }
-        let records = {
-            let transactions = self.transactions.read();
-            let mut records: Vec<Value> = transactions
-                .values()
-                .filter_map(|transaction| {
-                    let items: Vec<Value> = transaction
-                        .items
-                        .iter()
-                        .filter_map(|item| {
-                            let rel = item.original.strip_prefix(&self.root).ok()?;
-                            Some(json!({
-                                "original": format!("/{}", rel.to_string_lossy().replace('\\', "/")),
-                                "trash_name": item.trash.file_name()?.to_string_lossy(),
-                                "kind": item.kind.as_str(),
-                            }))
-                        })
-                        .collect();
-                    if items.is_empty() {
-                        return None;
-                    }
-                    Some(json!({
-                        "transaction_id": transaction.id,
-                        "user": transaction.user,
-                        "created": transaction.created,
-                        "state": if transaction.pending { "pending" } else { "committed" },
-                        "items": items,
-                    }))
-                })
-                .collect();
-            records.sort_by(|left, right| {
-                let left = left.get("created").and_then(Value::as_f64).unwrap_or(0.0);
-                let right = right.get("created").and_then(Value::as_f64).unwrap_or(0.0);
-                right.total_cmp(&left)
-            });
-            records
-        };
-        create_trash_dir(&self.dir)?;
-        let mut temp = tempfile::NamedTempFile::new_in(&self.dir).map_err(trash_state_error)?;
-        write_records(&mut temp, &records)?;
-        use std::io::Write;
-        temp.write_all(b"\n").map_err(trash_state_error)?;
-        temp.as_file_mut().sync_all().map_err(trash_state_error)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = temp
-                .as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o600));
-        }
-        temp.persist(&self.index)
-            .map_err(|err| AppError::from_io(&err.error, "Could not save the trash state"))?;
-        crate::fsutil::fsync_dir(&self.dir);
-        Ok(())
+    pub fn payload(&self) -> Value {
+        let snapshot: Vec<Transaction> = self.transactions.read().values().cloned().collect();
+        build_payload(&self.root, &snapshot)
     }
+
+    async fn persist_async(&self) -> AppResult<()> {
+        let records = self.build_records();
+        let dir = self.dir.clone();
+        let index = self.index.clone();
+        blocking_io(move || write_index_records(&dir, &index, &records)).await?
+    }
+
+    fn build_records(&self) -> Vec<Value> {
+        let transactions = self.transactions.read();
+        let mut records: Vec<Value> = transactions
+            .values()
+            .filter_map(|transaction| {
+                let items: Vec<Value> = transaction
+                    .items
+                    .iter()
+                    .filter_map(|item| {
+                        let rel = item.original.strip_prefix(&self.root).ok()?;
+                        Some(json!({
+                            "original": format!("/{}", rel.to_string_lossy().replace('\\', "/")),
+                            "trash_name": item.trash.file_name()?.to_string_lossy(),
+                            "kind": item.kind.as_str(),
+                        }))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    return None;
+                }
+                Some(json!({
+                    "transaction_id": transaction.id,
+                    "user": transaction.user,
+                    "created": transaction.created,
+                    "state": if transaction.pending { "pending" } else { "committed" },
+                    "items": items,
+                }))
+            })
+            .collect();
+        records.sort_by(|left, right| {
+            let left = left.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+            let right = right.get("created").and_then(Value::as_f64).unwrap_or(0.0);
+            right.total_cmp(&left)
+        });
+        records
+    }
+}
+
+fn moved_count(transactions: &HashMap<String, Transaction>, id: &str) -> usize {
+    transactions.get(id).map_or(0, |t| t.items.len())
+}
+
+fn rollback_moves(moved: &[(PathBuf, PathBuf)]) {
+    for (from, to) in moved.iter().rev() {
+        if let Err(rollback) = move_path(from, to) {
+            error!(from = %from.display(), to = %to.display(), error = %rollback, "trash rollback failed");
+        }
+    }
+}
+
+fn build_payload(root: &Path, snapshot: &[Transaction]) -> Value {
+    let mut transactions = Vec::new();
+    for transaction in snapshot {
+        let mut items = Vec::new();
+        for item in &transaction.items {
+            if std::fs::symlink_metadata(&item.trash).is_err() {
+                continue;
+            }
+            items.push(json!({
+                "path": rel_path(root, &item.original),
+                "kind": item.kind.as_str(),
+                "size": path_size(&item.trash),
+            }));
+        }
+        if items.is_empty() {
+            continue;
+        }
+        let size = items
+            .iter()
+            .filter_map(|item| item.get("size").and_then(Value::as_u64))
+            .sum::<u64>();
+        transactions.push(json!({
+            "transaction_id": transaction.id,
+            "user": transaction.user,
+            "created": iso_time(transaction.created),
+            "items": items,
+            "size": size,
+        }));
+    }
+    transactions.sort_by(|left, right| {
+        let left = left.get("created").and_then(Value::as_str).unwrap_or("");
+        let right = right.get("created").and_then(Value::as_str).unwrap_or("");
+        right.cmp(left)
+    });
+    let count = transactions
+        .iter()
+        .map(|transaction| {
+            transaction
+                .get("items")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0)
+        })
+        .sum::<usize>();
+    let size = transactions
+        .iter()
+        .filter_map(|transaction| transaction.get("size").and_then(Value::as_u64))
+        .sum::<u64>();
+    json!({
+        "transactions": transactions,
+        "count": count,
+        "size": size,
+    })
+}
+
+fn write_index_records(dir: &Path, index: &Path, records: &[Value]) -> AppResult<()> {
+    #[cfg(test)]
+    if take_persist_failure() {
+        return Err(AppError::message(
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "injected trash index failure",
+        ));
+    }
+    create_trash_dir(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(trash_state_error)?;
+    write_records(&mut temp, records)?;
+    use std::io::Write;
+    temp.write_all(b"\n").map_err(trash_state_error)?;
+    temp.as_file_mut().sync_all().map_err(trash_state_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = temp
+            .as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    temp.persist(index)
+        .map_err(|err| AppError::from_io(&err.error, "Could not save the trash state"))?;
+    crate::fsutil::fsync_dir(dir);
+    Ok(())
 }
 
 fn trash_state_error(err: std::io::Error) -> AppError {
@@ -1354,7 +1475,11 @@ mod coverage_tests {
             .unwrap_err();
         assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
         assert_eq!(store.transaction_count(), 1);
+        assert!(!root.join("a.txt").exists());
+        std::fs::remove_dir(index_path(&root)).unwrap();
+        store.restore(&outcome.transaction_id, None).await.unwrap();
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+        assert_eq!(store.transaction_count(), 0);
     }
 
     #[tokio::test]
@@ -1456,7 +1581,10 @@ mod coverage_tests {
     #[cfg(unix)]
     #[test]
     fn path_size_handles_missing_unreadable_and_nested_entries() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix("xw-")
+            .tempdir_in("/tmp")
+            .unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         assert_eq!(path_size(&root.join("missing")), 0);
         std::fs::create_dir_all(root.join("tree/nested")).unwrap();
@@ -1741,5 +1869,51 @@ mod injected_failure_tests {
         assert_eq!(store.transaction_count(), 0);
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a");
         assert!(!root.join("b.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn multi_item_restore_rolls_back_on_partial_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::write(root.join("b.txt"), b"b").unwrap();
+        let store = TrashStore::new(root.clone(), root.join(".xwing-trash"));
+        let outcome = store
+            .soft_delete(
+                vec![resolved(&root, "a.txt"), resolved(&root, "b.txt")],
+                "alice",
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(!root.join("a.txt").exists());
+        assert!(!root.join("b.txt").exists());
+
+        set_move_failures(&[false, true]);
+        let err = store
+            .restore(&outcome.transaction_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!root.join("a.txt").exists());
+        assert!(!root.join("b.txt").exists());
+        assert_eq!(store.transaction_count(), 1);
+
+        // Now allow moves to succeed, but fail persist() after both moves succeed.
+        set_persist_failures(&[true]);
+        let err = store
+            .restore(&outcome.transaction_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!root.join("a.txt").exists());
+        assert!(!root.join("b.txt").exists());
+        assert_eq!(store.transaction_count(), 1);
+
+        // Clean restore now succeeds for both items.
+        let restored = store.restore(&outcome.transaction_id, None).await.unwrap();
+        assert_eq!(restored.len(), 2);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b");
     }
 }

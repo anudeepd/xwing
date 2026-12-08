@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
@@ -37,7 +37,10 @@ pub async fn users(
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
-    let document = read_users_document(&state)?;
+    let state_for_read = state.clone();
+    let document = tokio::task::spawn_blocking(move || read_users_document(&state_for_read))
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))??;
     Ok(Json(users_payload(&document.entries)).into_response())
 }
 
@@ -87,27 +90,44 @@ pub async fn upsert_user(
         .map(normalize_username)
         .transpose()?
         .unwrap_or_else(|| username.clone());
-    let mut document = read_users_document(&state)?;
-    let keys: Vec<serde_yaml::Value> = document
-        .entries
-        .keys()
-        .filter(|key| {
-            key.as_str()
-                .map(|value| value.to_lowercase() == username || value.to_lowercase() == original)
-                .unwrap_or(false)
+    let perms: UserPerms = payload.permissions.into();
+    let state_for_write = state.clone();
+    let username_for_write = username.clone();
+    let original_for_write = original.clone();
+    let (entries, ldap_synced) =
+        tokio::task::spawn_blocking(move || -> AppResult<(Mapping, bool)> {
+            let mut document = read_users_document(&state_for_write)?;
+            let keys: Vec<serde_yaml::Value> = document
+                .entries
+                .keys()
+                .filter(|key| {
+                    key.as_str()
+                        .map(|value| {
+                            value.to_lowercase() == username_for_write
+                                || value.to_lowercase() == original_for_write
+                        })
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect();
+            for key in keys {
+                document.entries.remove(&key);
+            }
+            document.entries.insert(
+                serde_yaml::Value::String(username_for_write),
+                perms_value(perms),
+            );
+            let ldap = crate::ldap_admin::prepare(&state_for_write, &document.entries)?;
+            crate::ldap_admin::commit(
+                &state_for_write,
+                &document.path,
+                &document.render(),
+                ldap.as_ref(),
+            )?;
+            Ok((document.entries, ldap.is_some()))
         })
-        .cloned()
-        .collect();
-    for key in keys {
-        document.entries.remove(&key);
-    }
-    document.entries.insert(
-        serde_yaml::Value::String(username.clone()),
-        perms_value(payload.permissions.into()),
-    );
-    let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
-    crate::ldap_admin::commit(&state, &document.path, &document.render(), ldap.as_ref())?;
-    let ldap_synced = ldap.is_some();
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))??;
     #[cfg(feature = "ldap")]
     let revoked_sessions = {
         if let Some(auth) = &state.auth {
@@ -128,9 +148,10 @@ pub async fn upsert_user(
     Ok(user_mutation_response(
         &state,
         &meta,
-        &document.entries,
+        &entries,
         ("admin_user_upsert", "/api/admin/users"),
         &username,
+        Some(perms),
         ldap_synced,
         revoked_sessions,
     )
@@ -144,23 +165,35 @@ pub async fn delete_user(
 ) -> Result<Response, AppError> {
     let _actor = admin_identity(&state, &meta)?;
     let username = normalize_username(&username)?;
-    let mut document = read_users_document(&state)?;
-    let Some(key) = document
-        .entries
-        .keys()
-        .find(|key| {
-            key.as_str()
-                .map(|value| value.to_lowercase() == username)
-                .unwrap_or(false)
+    let state_for_write = state.clone();
+    let username_for_write = username.clone();
+    let (entries, ldap_synced) =
+        tokio::task::spawn_blocking(move || -> AppResult<(Mapping, bool)> {
+            let mut document = read_users_document(&state_for_write)?;
+            let Some(key) = document
+                .entries
+                .keys()
+                .find(|key| {
+                    key.as_str()
+                        .map(|value| value.to_lowercase() == username_for_write)
+                        .unwrap_or(false)
+                })
+                .cloned()
+            else {
+                return Err(AppError::not_found("User not found"));
+            };
+            document.entries.remove(&key);
+            let ldap = crate::ldap_admin::prepare(&state_for_write, &document.entries)?;
+            crate::ldap_admin::commit(
+                &state_for_write,
+                &document.path,
+                &document.render(),
+                ldap.as_ref(),
+            )?;
+            Ok((document.entries, ldap.is_some()))
         })
-        .cloned()
-    else {
-        return Err(AppError::not_found("User not found"));
-    };
-    document.entries.remove(&key);
-    let ldap = crate::ldap_admin::prepare(&state, &document.entries)?;
-    crate::ldap_admin::commit(&state, &document.path, &document.render(), ldap.as_ref())?;
-    let ldap_synced = ldap.is_some();
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))??;
     #[cfg(feature = "ldap")]
     let revoked_sessions = state
         .auth
@@ -172,38 +205,41 @@ pub async fn delete_user(
     Ok(user_mutation_response(
         &state,
         &meta,
-        &document.entries,
+        &entries,
         ("admin_user_delete", audit_path.as_str()),
         &username,
+        None,
         ldap_synced,
         revoked_sessions,
     )
     .await)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn user_mutation_response(
     state: &AppState,
     meta: &RequestMeta,
     entries: &Mapping,
     audit: (&str, &str),
     username: &str,
+    permissions: Option<UserPerms>,
     ldap_synced: bool,
     revoked_sessions: usize,
 ) -> Response {
     let (action, audit_path) = audit;
-    semantic_audit(
-        state,
-        meta,
-        action,
-        audit_path,
-        Some(json!({
-            "username": username,
-            "ldap_synced": ldap_synced,
-            "revoked_sessions": revoked_sessions,
-        })),
-        200,
-    )
-    .await;
+    let mut details = json!({
+        "username": username,
+        "ldap_synced": ldap_synced,
+        "revoked_sessions": revoked_sessions,
+    });
+    if let Some(perms) = permissions {
+        details["permissions"] = json!({
+            "read": perms.read,
+            "write": perms.write,
+            "delete": perms.delete,
+        });
+    }
+    semantic_audit(state, meta, action, audit_path, Some(details), 200).await;
     let mut response = users_payload(entries);
     let map = response.as_object_mut().expect("object");
     map.insert("ok".to_string(), json!(true));
@@ -218,7 +254,7 @@ pub async fn trash(
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
-    Ok(Json(state.trash.payload()).into_response())
+    Ok(Json(state.trash.payload_async().await).into_response())
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,7 +363,10 @@ pub async fn metrics(
     axum::Extension(meta): axum::Extension<RequestMeta>,
 ) -> Result<Response, AppError> {
     auth::admin_identity(&meta.identity, &state.settings)?;
-    let document = read_users_document(&state)?;
+    let state_for_read = state.clone();
+    let document = tokio::task::spawn_blocking(move || read_users_document(&state_for_read))
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))??;
     let configured_users = document
         .entries
         .keys()
@@ -344,7 +383,7 @@ pub async fn metrics(
         _ => json!({"event_count": 0, "active_users": 0, "by_user": []}),
     };
     let storage = storage_metrics(&state).await?;
-    let trash = state.trash.payload();
+    let trash = state.trash.payload_async().await;
     Ok(Json(json!({
         "configured_users": configured_users,
         "active_users": summary["active_users"],
@@ -642,9 +681,10 @@ fn scan_storage(settings: &crate::config::Settings) -> Value {
     json!({"files": files, "bytes": bytes})
 }
 
+#[cfg(test)]
 pub fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
 }

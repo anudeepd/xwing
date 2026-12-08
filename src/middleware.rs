@@ -74,7 +74,7 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     let mut meta = RequestMeta::new(identity.clone(), peer, nonce, request_id.clone());
-    if state.audit.enabled() && !skip_generic_audit(&path) {
+    if state.audit.enabled() && !skip_generic_audit(request.method(), &path) {
         let (parts, body) = request.into_parts();
         let (details, body) = match capture_audit_details(&parts.headers, body).await {
             Ok(result) => result,
@@ -118,7 +118,7 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         HeaderValue::from_str(&request_id).expect("ascii id"),
     );
 
-    if state.audit.enabled() && !skip_generic_audit(&path) && identity.authenticated {
+    if state.audit.enabled() && !skip_generic_audit(&method, &path) && identity.authenticated {
         let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
         state
             .audit
@@ -273,8 +273,11 @@ fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-fn skip_generic_audit(path: &str) -> bool {
-    path.starts_with("/_auth/")
+fn skip_generic_audit(method: &axum::http::Method, path: &str) -> bool {
+    matches!(
+        method.as_str(),
+        "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "PUT" | "DELETE" | "MKCOL" | "COPY" | "MOVE"
+    ) || path.starts_with("/_auth/")
         || path.starts_with("/_upload/")
         || path.starts_with("/static/")
         || path == "/favicon.svg"
@@ -286,6 +289,7 @@ fn skip_generic_audit(path: &str) -> bool {
         || path.starts_with("/_xwing/")
 }
 
+#[cfg(test)]
 pub fn error_response(error: AppError) -> Response {
     error.into_response()
 }
@@ -1098,5 +1102,23 @@ mod tests {
     fn error_response_keeps_the_error_status() {
         let response = error_response(AppError::forbidden("no"));
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn skip_generic_audit_skips_read_and_semantic_methods() {
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::OPTIONS,
+            Method::PUT,
+            Method::DELETE,
+            Method::from_bytes(b"PROPFIND").unwrap(),
+            Method::from_bytes(b"MKCOL").unwrap(),
+            Method::from_bytes(b"COPY").unwrap(),
+            Method::from_bytes(b"MOVE").unwrap(),
+        ] {
+            assert!(skip_generic_audit(&method, "/files"), "{method}");
+        }
+        assert!(!skip_generic_audit(&Method::POST, "/files"));
     }
 }

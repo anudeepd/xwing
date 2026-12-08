@@ -2152,13 +2152,20 @@ async fn bulk_admin_and_trash_restart() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let response = auth(client.put(format!("{}/secret.json", server.base)), "alice")
+    let response = auth(client.post(format!("{}/audit-note", server.base)), "alice")
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .body("hello audit")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    let response = auth(client.post(format!("{}/secret.json", server.base)), "alice")
         .header("Content-Type", "application/json")
         .body(r#"{"password":"hunter2","token":"abc","keep":true}"#)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     let deadline = Instant::now() + Duration::from_secs(5);
     let events = loop {
         let response = auth(
@@ -2173,31 +2180,50 @@ async fn bulk_admin_and_trash_restart() {
         .unwrap();
         let events = json(response).await;
         let found = events["events"].as_array().is_some_and(|events| {
-            let has = |path: &str| {
+            let has = |method: &str, path: &str| {
                 events
                     .iter()
-                    .any(|event| event["method"] == "PUT" && event["path"] == path)
+                    .any(|event| event["method"] == method && event["path"] == path)
             };
-            has("/audit.txt") && has("/secret.json")
+            has("upload", "/audit.txt") && has("POST", "/audit-note") && has("POST", "/secret.json")
         });
         if found || Instant::now() >= deadline {
             break events;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    assert!(
+        !events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["method"] == "PUT" && event["path"] == "/audit.txt")
+    );
+    let upload_event = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["method"] == "upload" && event["path"] == "/audit.txt")
+        .expect("semantic upload audit event");
+    assert!(
+        !upload_event["details"]
+            .as_str()
+            .unwrap_or("")
+            .contains("hello audit")
+    );
     let text_event = events["events"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["method"] == "PUT" && event["path"] == "/audit.txt")
-        .expect("text PUT audit event");
+        .find(|event| event["method"] == "POST" && event["path"] == "/audit-note")
+        .expect("text POST audit event");
     assert_eq!(text_event["details"], "hello audit");
     let secret_event = events["events"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|event| event["method"] == "PUT" && event["path"] == "/secret.json")
-        .expect("json PUT audit event");
+        .find(|event| event["method"] == "POST" && event["path"] == "/secret.json")
+        .expect("json POST audit event");
     let details = secret_event["details"].as_str().unwrap();
     assert!(details.contains("[redacted]"), "{details}");
     assert!(!details.contains("hunter2"), "{details}");

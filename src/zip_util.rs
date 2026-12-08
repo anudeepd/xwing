@@ -657,7 +657,14 @@ mod tests {
         use std::os::unix::fs::symlink;
         use std::os::unix::net::UnixListener;
 
-        let (dir, settings) = settings();
+        let dir = tempfile::Builder::new()
+            .prefix("xw-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let root_buf = dir.path().join("r");
+        std::fs::create_dir(&root_buf).unwrap();
+        let mut settings = Settings::new(root_buf);
+        settings.validate().unwrap();
         let root = &settings.root_dir;
         let walk = root.join("walk");
         std::fs::create_dir_all(walk.join("dir")).unwrap();

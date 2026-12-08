@@ -44,7 +44,7 @@ The reference is `xwing` 0.4.5 on the archived `python` branch. Status values:
 | Path traversal / symlink escape | Yes | Canonical parent check; symlink semantics tested |
 | Directory traversal race (openat2) | No | Local-attacker race remains, as documented |
 | Styled error page | Yes | Same template, with node, process, mode, and access details |
-| Generic audit request bodies | Yes | Bounded JSON/text capture, 16 KiB cap, password/token redaction |
+| Generic audit request bodies | Yes | Bounded JSON/text capture on non-file-mutation requests (16 KiB cap, secret redaction); uploads remain metadata-only |
 | Embedded LDAP authentication | Yes | `--ldap-config`: login, logout, sessions, Basic auth, allowlist/group checks, rate limiting, idle timeout, header stripping |
 | LDAP admin allowlist sync | Yes | Atomic `users.yaml` plus `ldap.allowed_users` write, live apply, rollback, and session revocation |
 | LDAP referrals | Yes | Host allowlist, unsafe scheme rejection, TLS check, service bind |

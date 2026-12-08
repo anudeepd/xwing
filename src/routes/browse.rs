@@ -191,7 +191,7 @@ pub async fn serve_directory(
         files: files_payload,
         upload: UploadPayload {
             chunk_size: state.settings.max_chunk_bytes,
-            parallel_default: 2,
+            parallel_default: state.settings.upload_concurrency as u8,
         },
     };
 
@@ -834,6 +834,7 @@ fn is_active_content(content_type: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 pub fn sandbox_content() -> &'static str {
     crate::routes::ops::USER_FILE_SANDBOX_CSP
 }
@@ -842,6 +843,7 @@ pub fn is_editor_path(resolved: &ResolvedPath) -> bool {
     files::is_editable(&resolved.path)
 }
 
+#[cfg(test)]
 pub fn parent_url(state: &AppState, resolved: &ResolvedPath) -> String {
     url_path(
         &state.settings.root_dir,

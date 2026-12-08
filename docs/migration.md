@@ -100,8 +100,9 @@ node-local and should be allowed to finish or expire before a switch.
 
 - In-flight upload sessions owned by a different process. Let them finish, or
   let the TTL sweep remove the staged bytes.
-- Admin LDAP allowlist edits. The Rust admin API does not rewrite
-  `ldap.allowed_users`.
+- Admin LDAP allowlist edits synchronize `ldap.allowed_users` unless
+  `manage_ldap_allowlist: false` is configured; directory connection, filter,
+  and group settings remain managed in `ldapgate.yaml`.
 - Any deployment-specific `--reload` development workflow. Use a process
   supervisor instead.
 

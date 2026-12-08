@@ -451,7 +451,6 @@ pub struct Settings {
     #[cfg(feature = "ldap")]
     pub(crate) embedded_ldap: Option<ldapgate::Config>,
     pub default_file_mode: u32,
-    pub trust_forwarded_headers: bool,
     internal_dirs: Vec<PathBuf>,
     internal_files: Vec<PathBuf>,
 }
@@ -489,7 +488,6 @@ impl Settings {
             #[cfg(feature = "ldap")]
             embedded_ldap: None,
             default_file_mode: 0o644,
-            trust_forwarded_headers: false,
             internal_dirs: Vec::new(),
             internal_files: Vec::new(),
         }

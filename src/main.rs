@@ -90,10 +90,10 @@ struct ServeArgs {
     #[arg(long)]
     auth_idle_timeout: Option<u64>,
     /// SQLite audit database path.
-    #[arg(long)]
+    #[arg(long, env = "XWING_AUDIT_DB")]
     audit_db: Option<PathBuf>,
     /// Append application logs to this file.
-    #[arg(long)]
+    #[arg(long, env = "XWING_LOG_FILE")]
     log_file: Option<PathBuf>,
     /// Accepted for CLI compatibility; the Rust server reloads users.yaml live.
     #[arg(long, hide = true)]
@@ -152,7 +152,11 @@ async fn serve_with(
     browser_delay: Duration,
     browser: BrowserCommand,
 ) -> Result<()> {
-    init_logging(args.log_file.as_deref());
+    let log_file = args
+        .log_file
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty());
+    init_logging(log_file);
     if args.reload {
         warn!("--reload is a development flag; users.yaml already reloads without a restart");
     }
@@ -170,9 +174,15 @@ async fn serve_with(
         .filter(|user| !user.is_empty())
         .collect();
     settings.ldap_config = args.ldap_config.clone();
-    settings.audit_db = args.audit_db.clone();
+    settings.audit_db = args
+        .audit_db
+        .clone()
+        .filter(|path| !path.as_os_str().is_empty());
     if let Some(gb) = args.max_upload_gb {
-        settings.max_upload_bytes = (gb * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
+        if !gb.is_finite() || gb <= 0.0 {
+            anyhow::bail!("--max-upload-gb must be a positive number");
+        }
+        settings.max_upload_bytes = (gb * 1024.0 * 1024.0 * 1024.0) as u64;
     }
     if let Some(mb) = args.max_chunk_mb {
         settings.max_chunk_bytes = mb.saturating_mul(1024 * 1024);
@@ -680,6 +690,12 @@ mod tests {
         args.log_file = Some(log.clone());
         run_serve(args).await.unwrap();
         assert!(log.exists());
+
+        for bad_gb in [0.0, -1.5, f64::NAN, f64::INFINITY] {
+            let mut bad_args = serve_args(&dir.path().join("root"));
+            bad_args.max_upload_gb = Some(bad_gb);
+            assert!(run_serve(bad_args).await.is_err());
+        }
 
         let dir = root_dir();
         let mut args = serve_args(&dir.path().join("root"));

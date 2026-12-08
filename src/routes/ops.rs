@@ -66,12 +66,12 @@ async fn sync_file(file: &mut tokio::fs::File) -> std::io::Result<()> {
     file.sync_all().await
 }
 
-fn rename_staged(staged: &Path, dest: &Path) -> std::io::Result<()> {
+async fn rename_staged_async(staged: &Path, dest: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     if let Some(err) = test_hooks::take(test_hooks::RENAME) {
         return Err(err);
     }
-    std::fs::rename(staged, dest)
+    tokio::fs::rename(staged, dest).await
 }
 
 pub async fn handle_put(
@@ -176,9 +176,12 @@ pub async fn handle_put(
             let _ =
                 tokio::fs::set_permissions(&staged, std::fs::Permissions::from_mode(mode)).await;
         }
-        rename_staged(&staged, &resolved.path)
+        rename_staged_async(&staged, &resolved.path)
+            .await
             .map_err(|err| AppError::from_io(&err, "Write failed").with_fs_hint(write_hint))?;
-        crate::fsutil::fsync_dir(&parent);
+        let parent_for_sync = parent.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || crate::fsutil::fsync_dir(&parent_for_sync)).await;
         Ok(written)
     }
     .await;
@@ -213,7 +216,11 @@ pub async fn handle_delete(
     }
     if is_ignored_path(&state.settings.root_dir, &resolved.path) {
         if tokio::fs::symlink_metadata(&resolved.path).await.is_ok() {
-            remove_path(&resolved.path).map_err(|err| AppError::from_io(&err, "Delete failed"))?;
+            let target = resolved.path.clone();
+            tokio::task::spawn_blocking(move || remove_path(&target))
+                .await
+                .map_err(|err| AppError::internal(&err.to_string()))?
+                .map_err(|err| AppError::from_io(&err, "Delete failed"))?;
         }
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
@@ -416,10 +423,18 @@ async fn copy_path_atomic(
         }));
     }
     let backup = if dest_exists {
-        match install_with_backup(&temp, &dest.path) {
+        let temp_for_install = temp.clone();
+        let dest_for_install = dest.path.clone();
+        let install_res = tokio::task::spawn_blocking(move || {
+            install_with_backup(&temp_for_install, &dest_for_install)
+        })
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))?;
+        match install_res {
             Ok(backup) => Some(backup),
             Err(err) => {
-                let _ = remove_path(&temp);
+                let temp_for_rm = temp.clone();
+                let _ = tokio::task::spawn_blocking(move || remove_path(&temp_for_rm)).await;
                 let hint = crate::permissions::transfer_context(
                     &state.settings.root_dir,
                     "Copy",
@@ -431,7 +446,8 @@ async fn copy_path_atomic(
         }
     } else {
         if let Err(err) = tokio::fs::rename(&temp, &dest.path).await {
-            let _ = remove_path(&temp);
+            let temp_for_rm = temp.clone();
+            let _ = tokio::task::spawn_blocking(move || remove_path(&temp_for_rm)).await;
             let hint = crate::permissions::transfer_context(
                 &state.settings.root_dir,
                 "Copy",
@@ -456,7 +472,14 @@ async fn move_path_atomic(
     dest_exists: bool,
 ) -> AppResult<()> {
     if dest_exists {
-        match install_with_backup(&source.path, &dest.path) {
+        let src_for_install = source.path.clone();
+        let dest_for_install = dest.path.clone();
+        let install_res = tokio::task::spawn_blocking(move || {
+            install_with_backup(&src_for_install, &dest_for_install)
+        })
+        .await
+        .map_err(|err| AppError::internal(&err.to_string()))?;
+        match install_res {
             Ok(backup) => dispose_backup(state, meta, &backup, &dest.path).await,
             Err(err) => {
                 let hint = crate::permissions::transfer_context(
@@ -629,7 +652,7 @@ pub async fn propfind_response(
 
     let mut xml =
         String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-    append_prop_response(&mut xml, state, resolved)?;
+    append_prop_response(&mut xml, state, resolved).await?;
     if depth != "0" && resolved.path.is_dir() {
         let list_error = |err: std::io::Error| {
             AppError::from_io(&err, "Could not list that folder").with_fs_hint(|| {
@@ -673,7 +696,7 @@ pub async fn propfind_response(
             };
             let rel = format!("/{}", rel.to_string_lossy().replace('\\', "/"));
             let child = ResolvedPath { path: child, rel };
-            append_prop_response(&mut xml, state, &child)?;
+            append_prop_response(&mut xml, state, &child).await?;
         }
     }
     xml.push_str("</D:multistatus>");
@@ -685,14 +708,17 @@ pub async fn propfind_response(
         .expect("valid response"))
 }
 
-fn append_prop_response(
+async fn append_prop_response(
     xml: &mut String,
     state: &AppState,
     resolved: &ResolvedPath,
 ) -> AppResult<()> {
-    let metadata = std::fs::metadata(&resolved.path)
-        .or_else(|_| std::fs::symlink_metadata(&resolved.path))
-        .map_err(|err| AppError::from_io(&err, "Could not describe that path"))?;
+    let metadata = match tokio::fs::metadata(&resolved.path).await {
+        Ok(meta) => meta,
+        Err(_) => tokio::fs::symlink_metadata(&resolved.path)
+            .await
+            .map_err(|err| AppError::from_io(&err, "Could not describe that path"))?,
+    };
     let is_dir = metadata.is_dir();
     let href = url_path(&state.settings.root_dir, &resolved.path, is_dir);
     let href = quick_xml::escape::escape(&href);
@@ -2351,6 +2377,7 @@ mod tests {
                 rel: "/missing-prop".to_string(),
             },
         )
+        .await
         .unwrap_err();
         assert_eq!(error.status, StatusCode::NOT_FOUND);
     }

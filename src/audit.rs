@@ -41,14 +41,30 @@ impl AuditStore {
         }
         let (tx, mut rx) = mpsc::channel::<AuditEvent>(4096);
         let writer_path = path.clone();
-        tokio::spawn(async move {
-            while let Some(first) = rx.recv().await {
-                let batch = collect_batch(&mut rx, first);
-                if let Err(err) = write_batch(&writer_path, &batch) {
-                    error!(error = %err, "audit batch write failed");
+        std::thread::Builder::new()
+            .name("xwing-audit".to_string())
+            .spawn(move || {
+                let mut connection: Option<Connection> = None;
+                while let Some(first) = rx.blocking_recv() {
+                    let batch = collect_batch(&mut rx, first);
+                    if connection.is_none() {
+                        match Connection::open(&writer_path) {
+                            Ok(opened) => connection = Some(opened),
+                            Err(err) => {
+                                error!(error = %err, "audit batch write failed");
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(conn) = connection.as_ref()
+                        && let Err(err) = write_batch_with(conn, &batch)
+                    {
+                        error!(error = %err, "audit batch write failed");
+                        connection = None;
+                    }
                 }
-            }
-        });
+            })
+            .expect("spawn audit writer thread");
         Self {
             path: Some(path),
             tx: Some(tx),
@@ -74,10 +90,13 @@ impl AuditStore {
 }
 
 pub fn init_db(path: &Path) -> rusqlite::Result<()> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let existed = parent.exists();
         let _ = std::fs::create_dir_all(parent);
         #[cfg(unix)]
-        {
+        if !existed {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
@@ -118,8 +137,13 @@ fn collect_batch(rx: &mut mpsc::Receiver<AuditEvent>, first: AuditEvent) -> Vec<
     batch
 }
 
+#[cfg(test)]
 fn write_batch(path: &Path, events: &[AuditEvent]) -> rusqlite::Result<()> {
     let connection = Connection::open(path)?;
+    write_batch_with(&connection, events)
+}
+
+fn write_batch_with(connection: &Connection, events: &[AuditEvent]) -> rusqlite::Result<()> {
     let placeholders = vec!["(?, ?, ?, ?, ?, ?, ?)"; events.len()].join(", ");
     let sql = format!(
         "INSERT INTO audit_events (occurred_at, username, method, path, details, status_code, duration_ms)
@@ -180,7 +204,7 @@ fn event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
 fn user_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(json!({
         "username": row.get::<_, String>(0)?,
-        "event_count": row.get_unwrap::<_, i64>(1),
+        "event_count": row.get::<_, i64>(1)?,
     }))
 }
 
