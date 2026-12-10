@@ -14,7 +14,6 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
-use tracing::info;
 
 use crate::auth::RequestMeta;
 use crate::error::{AppError, AppResult};
@@ -429,9 +428,8 @@ pub async fn serve_file(
 
     if method == Method::GET {
         let rooted = rel_path(&state.settings.root_dir, &resolved.path);
-        let status_code = status.as_u16();
-        let user = &meta.identity.user;
-        info!(%user, operation = "download", path = %rooted, status = status_code, "file operation");
+        crate::routes::ops::semantic_audit(state, meta, "download", &rooted, None, status.as_u16())
+            .await;
     }
 
     if method == Method::HEAD {
@@ -2543,5 +2541,49 @@ mod tests {
             ),
             RangeResult::Full
         );
+    }
+
+    #[tokio::test]
+    async fn download_writes_audit_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("report.txt"), b"hello").unwrap();
+        let audit_db = dir.path().join("audit.db");
+        let mut settings = Settings::new(root.clone());
+        settings.audit_db = Some(audit_db.clone());
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        let mut meta = meta();
+        meta.identity.user = "alice".to_string();
+        let resolved = crate::paths::resolve(&state.settings, "/report.txt", true).unwrap();
+        let response = serve_file(
+            &state,
+            &meta,
+            &resolved,
+            &HeaderMap::new(),
+            &Method::GET,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        drop(state);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let events = crate::audit::list_events(
+            audit_db,
+            crate::audit::ActivityQuery {
+                username: Some("alice"),
+                since: None,
+                scope: "all",
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+        let items = events.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["method"], "download");
+        assert_eq!(items[0]["path"], "/report.txt");
     }
 }

@@ -1246,8 +1246,8 @@ dependencies = [
 
 [[package]]
 name = "ldapgate"
-version = "0.1.1"
-source = "git+https://github.com/anudeepd/ldapgate?tag=rust-v0.1.1#4977c9b5403f58df268afd56a83a8a2330d0e694"
+version = "0.1.2"
+source = "git+https://github.com/anudeepd/ldapgate?tag=rust-v0.1.2#a83d552c69928e9a39bfc6138b060c63687cc34a"
 dependencies = [
  "async-trait",
  "axum",

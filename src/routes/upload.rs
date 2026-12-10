@@ -74,7 +74,10 @@ pub async fn init(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let fingerprint = body.get("fingerprint").cloned().unwrap_or(Value::Null);
+    let fingerprint = match body.get("fingerprint") {
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        _ => json!({}),
+    };
     let session_id = session_id_for(
         &meta.identity.user,
         &upload_key,
@@ -588,7 +591,10 @@ pub async fn complete(
         .metrics
         .uploads_completed
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let audit_path = format!("/{}", session.filename.trim_start_matches('/'));
+    let audit_path = crate::paths::rel_path(
+        &state.settings.root_dir,
+        &session.directory.join(&session.filename),
+    );
     crate::routes::ops::semantic_audit(
         &state,
         &meta,
@@ -2830,5 +2836,84 @@ mod http_tests {
         let handle = tokio::spawn(cleanup_loop(store.clone()));
         tokio::task::yield_now().await;
         handle.abort();
+    }
+
+    #[tokio::test]
+    async fn init_normalizes_fingerprint_and_complete_audits_full_subpath() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let audit_db = dir.path().join("audit.db");
+        let mut settings = Settings::new(root.clone());
+        settings.audit_db = Some(audit_db.clone());
+        settings.validate().unwrap();
+        let state = AppState::new(settings).unwrap();
+        let mut actor = meta("alice");
+        actor.identity.user = "alice".to_string();
+
+        let body = json!({
+            "filename": "hello.txt",
+            "dir": "/nested",
+            "size": 5,
+            "upload_key": "subpath-key-1234",
+            "fingerprint": "not-an-object",
+        })
+        .to_string();
+        let init_response = init(
+            State(state.clone()),
+            Extension(actor.clone()),
+            Body::from(body),
+        )
+        .await
+        .unwrap();
+        let init_json = json_body(init_response).await;
+        let id = init_json["upload_id"].as_str().unwrap().to_string();
+        assert_eq!(state.uploads.get(&id).unwrap().fingerprint, json!({}));
+
+        let sum = sha2::Sha256::digest(b"hello");
+        let sha = format!("{sum:x}");
+        let mut chunk_headers = HeaderMap::new();
+        chunk_headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
+        let chunk_uri: Uri = format!("/_upload/{id}/chunk?offset=0&sha256={sha}&length=5")
+            .parse()
+            .unwrap();
+        chunk(
+            State(state.clone()),
+            Extension(actor.clone()),
+            Path(id.clone()),
+            chunk_headers,
+            chunk_uri,
+            Body::from("hello"),
+        )
+        .await
+        .unwrap();
+
+        let complete_res = complete(State(state.clone()), Extension(actor), Path(id))
+            .await
+            .unwrap();
+        assert_eq!(complete_res.status(), StatusCode::OK);
+        drop(state);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let events = crate::audit::list_events(
+            audit_db,
+            crate::audit::ActivityQuery {
+                username: Some("alice"),
+                since: None,
+                scope: "all",
+                limit: 10,
+            },
+        )
+        .await
+        .unwrap();
+        let items = events.as_array().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|item| item["method"] == "upload" && item["path"] == "/nested/hello.txt"),
+            "{items:?}"
+        );
     }
 }

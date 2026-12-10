@@ -127,10 +127,14 @@ pub fn router(state: AppState) -> Router {
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible));
     #[cfg(feature = "ldap")]
     let router = if let Some(auth) = state.auth.clone() {
-        router.layer(axum::middleware::from_fn_with_state(
-            auth,
-            ldapgate::middleware,
-        ))
+        router
+            .layer(axum::middleware::from_fn_with_state(
+                auth,
+                ldapgate::middleware,
+            ))
+            .layer(axum::middleware::from_fn(
+                crate::middleware::normalize_permissions_policy,
+            ))
     } else {
         router
     };

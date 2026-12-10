@@ -155,8 +155,9 @@ async fn serve_with(
     let log_file = args
         .log_file
         .as_deref()
-        .filter(|path| !path.as_os_str().is_empty());
-    init_logging(log_file);
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(xwing::config::expand_home);
+    init_logging(log_file.as_deref());
     if args.reload {
         warn!("--reload is a development flag; users.yaml already reloads without a restart");
     }
@@ -258,8 +259,10 @@ async fn serve_with(
     shutdown.await;
     let _ = shutdown_tx.send(true);
     let _ = server.await;
-    info!("shutting down; closing upload sessions");
-    shutdown_state.uploads.close().await;
+    info!("shutting down; sweeping expired upload sessions");
+    let _ = shutdown_state.uploads.sweep().await;
+    drop(shutdown_state);
+    drop(state);
     tokio::time::sleep(Duration::from_millis(50)).await;
     Ok(())
 }
@@ -366,18 +369,21 @@ fn log_target(path: &Path) -> (PathBuf, String) {
 }
 
 async fn audit(args: AuditArgs) -> Result<()> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let db = audit_db_path(
         args.audit_db.clone(),
         std::env::var_os("XWING_AUDIT_DB"),
         std::env::var_os("XDG_DATA_HOME").or_else(|| std::env::var_os("LOCALAPPDATA")),
-        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
+        home.clone(),
     );
     match args.command {
         Some(AuditCommand::Purge {
             older_than,
             audit_db,
         }) => {
-            let db = audit_db.unwrap_or(db);
+            let db = audit_db
+                .map(|path| expand_tilde(path, home.as_deref()))
+                .unwrap_or(db);
             xwing::audit::init_db(&db)?;
             let deleted = xwing::audit::purge(db, older_than)
                 .await
@@ -403,6 +409,20 @@ async fn audit(args: AuditArgs) -> Result<()> {
     Ok(())
 }
 
+fn expand_tilde(path: PathBuf, home: Option<&std::ffi::OsStr>) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let home_dir = home
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if raw == "~" {
+        return home_dir;
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home_dir.join(rest);
+    }
+    path
+}
+
 fn audit_db_path(
     explicit: Option<PathBuf>,
     env_db: Option<std::ffi::OsString>,
@@ -411,6 +431,7 @@ fn audit_db_path(
 ) -> PathBuf {
     explicit
         .or_else(|| env_db.map(PathBuf::from))
+        .map(|path| expand_tilde(path, home.as_deref()))
         .unwrap_or_else(|| {
             xdg_data_home
                 .map(PathBuf::from)
@@ -504,6 +525,14 @@ mod tests {
         assert_eq!(
             audit_db_path(None, None, None, None),
             PathBuf::from("./.local/share/xwing/audit.db")
+        );
+        assert_eq!(
+            audit_db_path(Some(PathBuf::from("~")), None, None, Some("/home".into())),
+            PathBuf::from("/home")
+        );
+        assert_eq!(
+            audit_db_path(None, Some("~/env.db".into()), None, Some("/home".into())),
+            PathBuf::from("/home/env.db")
         );
     }
 

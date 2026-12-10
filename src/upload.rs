@@ -544,6 +544,10 @@ pub fn session_id_for(
     dir: &str,
     fingerprint: &Value,
 ) -> String {
+    let fingerprint = match fingerprint {
+        Value::Object(map) => Value::Object(map.clone()),
+        _ => json!({}),
+    };
     let material = json!({
         "user": user,
         "key": upload_key,
@@ -552,9 +556,24 @@ pub fn session_id_for(
         "dir": dir,
         "fingerprint": fingerprint,
     });
-    let text = serde_json::to_string(&material).unwrap_or_default();
+    let text = escape_non_ascii_json(&serde_json::to_string(&material).unwrap_or_default());
     let digest = Sha256::digest(text.as_bytes());
     hex::encode(&digest[..16])
+}
+
+fn escape_non_ascii_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in ch.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
 }
 
 pub fn unix_now() -> f64 {
@@ -934,6 +953,30 @@ mod store_tests {
         assert_eq!(first, second);
         assert_ne!(first, other);
         assert_eq!(first.len(), 32);
+        // Matches Python json.dumps(sort_keys=True, separators=(",", ":")) with
+        // ensure_ascii=True and null/missing fingerprint normalized to {}.
+        assert_eq!(
+            session_id_for(
+                "alice",
+                "key-12345678",
+                "café😀.txt",
+                3,
+                "/résumé",
+                &Value::Null
+            ),
+            "ca88de271e875727b7795d52110f27a5"
+        );
+        assert_eq!(
+            session_id_for(
+                "alice",
+                "key-12345678",
+                "café😀.txt",
+                3,
+                "/résumé",
+                &json!({})
+            ),
+            "ca88de271e875727b7795d52110f27a5"
+        );
     }
 
     #[tokio::test]

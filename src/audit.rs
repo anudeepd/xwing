@@ -66,6 +66,14 @@ impl AuditStore {
                         connection = None;
                     }
                 }
+                if connection.is_none() && writer_path.is_file() {
+                    connection = Connection::open(&writer_path).ok();
+                }
+                if let Some(conn) = connection {
+                    let _ = conn.execute_batch(
+                        "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;",
+                    );
+                }
             })
             .expect("spawn audit writer thread");
         (
@@ -514,6 +522,25 @@ mod more_tests {
         store.record(event("upload", "alice")).await;
 
         let path = dir.path().join("audit.db");
+        let (store, handle) = AuditStore::start_with_handle(path.clone());
+        store.record(event("upload", "alice")).await;
+        drop(store);
+        tokio::task::spawn_blocking(move || handle.unwrap().join().unwrap())
+            .await
+            .unwrap();
+        assert!(!path.with_file_name("audit.db-wal").exists());
+        assert!(!path.with_file_name("audit.db-shm").exists());
+
+        let idle_path = dir.path().join("idle.db");
+        let (idle_store, idle_handle) = AuditStore::start_with_handle(idle_path.clone());
+        drop(idle_store);
+        tokio::task::spawn_blocking(move || idle_handle.unwrap().join().unwrap())
+            .await
+            .unwrap();
+        assert!(!idle_path.with_file_name("idle.db-wal").exists());
+        assert!(!idle_path.with_file_name("idle.db-shm").exists());
+
+        let path = dir.path().join("broken.db");
         let (store, handle) = AuditStore::start_with_handle(path.clone());
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();

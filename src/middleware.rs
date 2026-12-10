@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -16,6 +16,18 @@ use crate::state::AppState;
 /// Tests and in-process calls can supply a peer without ConnectInfo.
 #[derive(Clone, Copy, Debug)]
 pub struct PeerAddr(pub Option<SocketAddr>);
+
+pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=()";
+
+#[cfg(feature = "ldap")]
+pub async fn normalize_permissions_policy(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
+    response
+}
 
 pub async fn context(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
@@ -158,6 +170,10 @@ fn apply_security_headers(
             .entry(header::CONTENT_SECURITY_POLICY)
             .or_insert(HeaderValue::from_str(&csp).expect("valid CSP"));
     }
+    response
+        .headers_mut()
+        .entry(HeaderName::from_static("permissions-policy"))
+        .or_insert(HeaderValue::from_static(PERMISSIONS_POLICY));
 
     let hashed_asset = path.starts_with("/static/assets/") && is_hashed_asset(path);
     let cache = if hashed_asset {
@@ -1128,5 +1144,47 @@ mod tests {
             assert!(skip_generic_audit(&method, "/files"), "{method}");
         }
         assert!(!skip_generic_audit(&Method::POST, "/files"));
+    }
+
+    #[tokio::test]
+    async fn permissions_policy_is_applied_without_interest_cohort() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let app = app(state(settings(&root)));
+        let response = app
+            .oneshot(request(Method::GET, "/files", Body::empty()))
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["permissions-policy"], PERMISSIONS_POLICY);
+    }
+
+    #[cfg(feature = "ldap")]
+    #[tokio::test]
+    async fn ldap_normalize_permissions_policy_strips_interest_cohort() {
+        let app = axum::Router::new()
+            .route(
+                "/_auth/login",
+                axum::routing::get(|| async {
+                    (
+                        [(
+                            "permissions-policy",
+                            "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+                        )],
+                        "login",
+                    )
+                }),
+            )
+            .layer(axum::middleware::from_fn(normalize_permissions_policy));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/_auth/login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["permissions-policy"], PERMISSIONS_POLICY);
     }
 }

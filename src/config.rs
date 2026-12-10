@@ -75,6 +75,17 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+pub fn expand_home(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if raw == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return home_dir().join(rest);
+    }
+    path.to_path_buf()
+}
+
 fn data_dir() -> PathBuf {
     if let Some(path) = config_env("XDG_DATA_HOME") {
         return PathBuf::from(path);
@@ -513,6 +524,10 @@ impl Settings {
         }
         create_private_dir(&self.tmp_dir)?;
         create_private_dir(&self.upload_state_dir())?;
+
+        self.users_config = self.users_config.as_deref().map(expand_home);
+        self.ldap_config = self.ldap_config.as_deref().map(expand_home);
+        self.audit_db = self.audit_db.as_deref().map(expand_home);
 
         if self.users_config.is_some() {
             self.users_config = Some(canonical_file(
@@ -1217,13 +1232,34 @@ proxy:
         let root = dir.path().join("root");
         std::fs::create_dir(&root).unwrap();
         let audit = dir.path().join("audit.db");
-        let mut settings = Settings::new(root);
+        let mut settings = Settings::new(root.clone());
         settings.audit_db = Some(audit.clone());
         settings.validate().unwrap();
         assert_eq!(settings.audit_db, Some(audit));
         assert_eq!(
             absolute_parent(Path::new("/audit.db")).unwrap(),
             PathBuf::from("/audit.db")
+        );
+
+        set_env_override("HOME", Some(dir.path().as_os_str().to_os_string()));
+        assert_eq!(expand_home(Path::new("~")), dir.path());
+        set_env_override("HOME", Some(dir.path().as_os_str().to_os_string()));
+        assert_eq!(
+            expand_home(Path::new("~/audit.db")),
+            dir.path().join("audit.db")
+        );
+        assert_eq!(
+            expand_home(Path::new("/abs/audit.db")),
+            PathBuf::from("/abs/audit.db")
+        );
+
+        set_env_override("HOME", Some(dir.path().as_os_str().to_os_string()));
+        let mut tilde_settings = Settings::new(root);
+        tilde_settings.audit_db = Some(PathBuf::from("~/tilde-audit.db"));
+        tilde_settings.validate().unwrap();
+        assert_eq!(
+            tilde_settings.audit_db,
+            Some(dir.path().join("tilde-audit.db"))
         );
 
         fail_next_current_dir();
