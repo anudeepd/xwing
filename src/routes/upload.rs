@@ -2909,11 +2909,8 @@ mod http_tests {
         .await
         .unwrap();
         let items = events.as_array().unwrap();
-        assert!(
-            items
-                .iter()
-                .any(|item| item["method"] == "upload" && item["path"] == "/nested/hello.txt"),
-            "{items:?}"
-        );
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["method"], "upload");
+        assert_eq!(items[0]["path"], "/nested/hello.txt");
     }
 }
