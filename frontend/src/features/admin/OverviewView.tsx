@@ -1,4 +1,4 @@
-import { Group, Paper, SimpleGrid, Skeleton, Stack, Text, ThemeIcon } from "@mantine/core";
+import { Group, Paper, Skeleton, Stack, Text, ThemeIcon } from "@mantine/core";
 import {
   IconActivity,
   IconDatabase,
@@ -81,8 +81,10 @@ export function OverviewView({ metrics }: { metrics: Metrics }): React.JSX.Eleme
     },
   ];
 
+  // A plain CSS grid, not Mantine's SimpleGrid: its responsive cols inject
+  // a runtime <style> tag, which the strict CSP refuses (see admin.css).
   return (
-    <SimpleGrid className="metric-grid" cols={{ base: 2, sm: 3, lg: 5 }} spacing="md">
+    <div className="metric-grid">
       {cards.map(({ label, value, hint, Icon: MetricIcon, color }) => (
         <Paper key={label} className="metric-card" withBorder p="md" radius="md">
           <Stack gap="xs" h="100%">
@@ -103,7 +105,7 @@ export function OverviewView({ metrics }: { metrics: Metrics }): React.JSX.Eleme
           </Stack>
         </Paper>
       ))}
-    </SimpleGrid>
+    </div>
   );
 }
 

@@ -174,7 +174,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
 .app-header{height:56px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--xw-line);background:var(--xw-header-bg);position:relative;z-index:var(--z-sticky)}
 .app-header-left{display:flex;align-items:center;gap:8px;min-width:0;justify-self:start}
 .app-header-center{display:flex;align-items:center;justify-content:center;min-width:0}
-.app-header-right{display:flex;align-items:center;gap:8px;min-width:0;justify-self:end}
+.app-header-right{display:flex;align-items:center;gap:8px;min-width:0;justify-self:end;grid-column:3}
 .app-header form{margin:0}
 .brand{display:flex;align-items:center;gap:8px;min-height:44px;color:inherit;text-decoration:none;border-radius:8px}
 .brand-name{font:600 13px/1 Inter,system-ui,sans-serif;color:var(--xw-text)}

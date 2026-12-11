@@ -239,7 +239,8 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
 
   const saveMutation = useMutation({
     mutationFn: async (): Promise<string> => {
-      const text = view.current?.state.doc.toString() ?? "";
+      // `save` only runs the mutation while an editor view is mounted.
+      const text = view.current!.state.doc.toString();
       const content = eol.current === "\n" ? text : text.replace(/\n/g, eol.current);
       // Blob slices are lazy views: chunking never copies the whole document,
       // unlike one giant request body that must fully buffer before sending.
@@ -303,8 +304,9 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
   }
 
   function leave(): void {
-    const target = confirmLeave;
-    if (!target) return;
+    // Only the discard form submits here, and it renders only for a pending
+    // leave target (retained through the exit transition), so it is set.
+    const target = confirmLeave!;
     allowLeave.current = true;
     if (target === "__logout__") {
       setAuthOverlay("logout");
@@ -386,7 +388,7 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
     dismissBootCard(document, window, handover);
     return () => {
       editor.destroy();
-      if (view.current === editor) view.current = null;
+      view.current = null;
       themeCompartment.current = null;
     };
     // The editor is created once from the bootstrap; colour-scheme changes
@@ -427,7 +429,18 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
         event.preventDefault();
         void save();
       }
-      if (event.key === "Escape" && !event.defaultPrevented && !window.CM.searchPanelOpen(view.current?.state)) {
+      if (
+        event.key === "Escape"
+        && !event.defaultPrevented
+        && !window.CM.searchPanelOpen(view.current?.state)
+        // An open header menu owns this Escape and closes itself; this
+        // handler registered first, so without the check it would also
+        // treat the press as "leave the editor" underneath the menu. The
+        // target check covers the press landing inside the menu even if
+        // the menu has already unmounted by the time this handler runs.
+        && (confirmLeave || (!document.querySelector('[role="menu"], #account-menu')
+          && !(event.target instanceof Element && event.target.closest('[role="menu"], #account-menu'))))
+      ) {
         // One Escape owner: with the discard dialog open, Escape cancels it
         // (Keep editing) and nothing else. The Modal's own closeOnEscape is
         // disabled below so this handler cannot race Mantine's capture
@@ -443,8 +456,9 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
     };
     const onKeydownCapture = (event: KeyboardEvent) => {
       const cm = window.CM;
-      const editor = view.current;
-      if (!editor) return;
+      // Registered in the same commit that creates the editor and removed
+      // in its cleanup, so a live view is guaranteed while this runs.
+      const editor = view.current!;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && cm.searchPanelOpen(editor.state)) {
         const field = mount.current?.querySelector<HTMLInputElement>(".cm-panel.cm-search [main-field]");
         if (field) {

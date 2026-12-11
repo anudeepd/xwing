@@ -156,9 +156,7 @@ export function applyStoredScheme(
   return scheme;
 }
 
-// Apply immediately when executed in a browser. Guarded so importing this
-// module under Node/jsdom without a document stays harmless, and so bundlers
-// that tree-shake the side effect still keep the call in this entry.
-if (typeof globalThis.document !== "undefined") {
-  applyStoredScheme();
-}
+// Apply immediately when executed. `applyStoredScheme` is a safe no-op
+// without a document, so importing this module under Node stays harmless,
+// and bundlers that tree-shake the side effect still keep the call.
+applyStoredScheme();

@@ -137,7 +137,7 @@ const activityEvents = [
 
 function mount(tab = "overview", { ldapConfigured = false, overrides = {}, idle = 0, reduced = true } = {}) {
   vi.resetModules();
-  window.history.replaceState(null, "", `?tab=${tab}`);
+  window.history.replaceState(null, "", tab === null ? "/" : `?tab=${tab}`);
   if (idle === null) delete document.body.dataset.authIdleTimeout;
   else document.body.dataset.authIdleTimeout = String(idle);
   window.matchMedia = () => ({ matches: reduced, addEventListener() {}, removeEventListener() {} });
@@ -162,6 +162,11 @@ function mount(tab = "overview", { ldapConfigured = false, overrides = {}, idle 
 
 function submit(form) {
   form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+}
+
+function setInputValue(input, value) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function click(element) {
@@ -761,5 +766,363 @@ describe("admin coverage edges", () => {
     document.body.innerHTML = '<div id="admin-root"></div>';
     await import("../../frontend/src/admin.tsx?admin-missing-bootstrap");
     expect(document.querySelector("#admin-view")).toBeNull();
+  });
+
+  it("defaults to the overview when the tab query is absent", async () => {
+    await mount(null);
+    await vi.waitFor(() => expect(document.querySelector(".metric-card")).not.toBeNull());
+  });
+
+  it("reports zero when a trash mutation result carries no count", async () => {
+    await mount("trash", {
+      overrides: {
+        "POST /api/admin/trash/tx-one/restore": {},
+        "DELETE /api/admin/trash/tx-one": {},
+        "POST /api/admin/trash/restore": {},
+        "DELETE /api/admin/trash": {},
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(2));
+
+    click(document.querySelector('[aria-label^="Restore deleted items by "]'));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("0 items restored."));
+
+    click(document.querySelector('[aria-label^="Permanently delete items by "]'));
+    submit(await confirmDialog("countless delete"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".toast")?.textContent).toContain("0 trash items permanently deleted."),
+    );
+
+    click(document.querySelector('[data-select-trash="tx-one"]'));
+    click(document.querySelector("#restore-selected-trash"));
+    submit(await confirmDialog("countless bulk restore"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("0 items restored."));
+
+    click(document.querySelector("#empty-trash"));
+    submit(await confirmDialog("countless empty"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".toast")?.textContent).toContain("0 trash items permanently deleted."),
+    );
+  });
+
+  it("reports zero when a purge result carries no count", async () => {
+    await mount("activity", { overrides: { "DELETE /api/admin/activity": {} } });
+    await vi.waitFor(() => expect(document.querySelector("#audit-purge-form")).not.toBeNull());
+    submit(document.querySelector("#audit-purge-form"));
+    submit(await confirmDialog("countless purge"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Purged 0 audit events."));
+  });
+
+  it("rejects out-of-range purge days and clears the error while typing", async () => {
+    await mount("activity");
+    await vi.waitFor(() => expect(document.querySelector("#audit-purge-form")).not.toBeNull());
+    const form = document.querySelector("#audit-purge-form");
+    expect(form.noValidate).toBe(true);
+    const retention = document.querySelector("#audit-retention");
+    const error = document.querySelector("#audit-retention-error");
+
+    setInputValue(retention, "0");
+    submit(form);
+    await vi.waitFor(() =>
+      expect(error.textContent).toContain("Enter a whole number of days between 1 and 36,500."),
+    );
+    expect(document.activeElement).toBe(retention);
+    expect(retention.getAttribute("aria-invalid")).toBe("true");
+    expect(retention.getAttribute("aria-describedby")).toContain("audit-retention-error");
+
+    setInputValue(retention, "36501");
+    await vi.waitFor(() => expect(error.hidden).toBe(true));
+    submit(form);
+    await vi.waitFor(() => expect(error.hidden).toBe(false));
+
+    setInputValue(retention, "1.5");
+    submit(form);
+    await vi.waitFor(() => expect(error.hidden).toBe(false));
+    expect(error.textContent).toContain("whole number");
+
+    setInputValue(retention, "");
+    submit(form);
+    await vi.waitFor(() => expect(error.hidden).toBe(false));
+
+    setInputValue(retention, "90");
+    submit(form);
+    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(document.querySelector(".modal button"));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    expect(error.hidden).toBe(true);
+  });
+
+  it("falls back to the draft for each missing activity filter field", async () => {
+    const cases = [
+      {
+        field: "#activity-user",
+        type: ["#activity-user", "alice"],
+        expected: "username=alice",
+      },
+      {
+        field: "#activity-since",
+        type: ["#activity-since", "2026-08-01"],
+        expected: "since=2026-08-01",
+      },
+      {
+        field: "#activity-scope",
+        type: ["#activity-scope", "all"],
+        expected: "scope=all",
+      },
+    ];
+    for (const { field, type, expected } of cases) {
+      const calls = await mount("activity");
+      await vi.waitFor(() => expect(document.querySelector("#activity-filter")).not.toBeNull());
+      const form = document.querySelector("#activity-filter");
+      const input = form.querySelector(type[0]);
+      if (type[0] === "#activity-scope") {
+        input.value = type[1];
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      } else {
+        setInputValue(input, type[1]);
+      }
+      input.remove();
+      submit(form);
+      await vi.waitFor(() =>
+        expect(calls.some(call => call.includes("/api/admin/activity") && call.includes(expected))).toBe(true),
+      );
+      expect(field).toBe(type[0]);
+    }
+  });
+
+  it("truncates the selection label for a transaction with many items", async () => {
+    const items = [1, 2, 3, 4, 5].map(index => ({ path: `/file-${index}.txt`, kind: "file", size: 1 }));
+    await mount("trash", {
+      overrides: {
+        "GET /api/admin/trash": {
+          transactions: [{
+            transaction_id: "tx-many",
+            user: "alice",
+            created: "2026-08-01T12:00:00+00:00",
+            size: 5,
+            items,
+          }],
+        },
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelector('[data-select-trash="tx-many"]')).not.toBeNull());
+    const checkbox = document.querySelector('[data-select-trash="tx-many"]');
+    expect(checkbox.getAttribute("aria-label")).toBe(
+      "Select trash transaction for /file-1.txt, /file-2.txt, /file-3.txt, +2 more",
+    );
+  });
+
+  it("prunes a selection whose transaction disappears on refresh", async () => {
+    let calls = 0;
+    await mount("trash", {
+      overrides: {
+        "GET /api/admin/trash": () => {
+          calls += 1;
+          return calls === 1
+            ? { transactions }
+            : { transactions: [transactions[1]] };
+        },
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelector('[data-select-trash="tx-one"]')).not.toBeNull());
+    click(document.querySelector('[data-select-trash="tx-one"]'));
+    await vi.waitFor(() =>
+      expect(document.querySelector("#restore-selected-trash")?.textContent).toContain("(1)"),
+    );
+    click([...document.querySelectorAll(".trash-card-actions button")].find(button => button.textContent === "Refresh"));
+    await vi.waitFor(() => expect(document.querySelector('[data-select-trash="tx-one"]')).toBeNull());
+    expect(document.querySelector("#restore-selected-trash")?.textContent).not.toContain("(");
+  });
+
+  it("ignores the admin account link on the admin surface", async () => {
+    await mount("overview");
+    click(document.querySelector(".account-trigger"));
+    await vi.waitFor(() => expect(document.querySelector("#account-menu")).not.toBeNull());
+    click(document.querySelector('#account-menu a[href="/admin"]'));
+    expect(document.querySelector(".admin-heading")?.textContent).toContain("Workspace administration");
+  });
+
+  it("uses the handover entrance timing after an SPA arrival", async () => {
+    window.sessionStorage.setItem("xw-handover", String(Date.now()));
+    await mount("overview", { reduced: false });
+    await vi.waitFor(() => expect(document.querySelector(".metric-card")).not.toBeNull());
+  });
+
+  it("tracks a renamed user as the tracked original after saving", async () => {
+    await mount("users");
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    click(document.querySelector('[aria-label="Edit user alice"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alice"));
+    setInputValue(document.querySelector("#username"), "alice2");
+    // Flip write in the DOM only: submit must sync it into the form state.
+    document.querySelector('[name="user-write"]').checked = true;
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Saved alice2."));
+    expect(document.querySelector('[name="user-write"]').checked).toBe(true);
+    expect(document.querySelector('[name="original-username"]').value).toBe("alice2");
+    expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alice2");
+  });
+
+  it("clears a username error while typing and saves toggled permissions", async () => {
+    await mount("users");
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    const username = document.querySelector("#username");
+    const error = document.querySelector("#user-form-error");
+    setInputValue(username, "*");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(error.textContent).toContain("wildcard"));
+
+    setInputValue(username, "carol");
+    await vi.waitFor(() => expect(error.textContent).toBe(""));
+
+    const write = document.querySelector('[name="user-write"]');
+    click(write);
+    await vi.waitFor(() => expect(write.checked).toBe(true));
+
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Saved carol."));
+  });
+
+  it("ignores a user form submit while a save is pending", async () => {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const calls = await mount("users", {
+      overrides: { "POST /api/admin/users": () => pending },
+    });
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    setInputValue(document.querySelector("#username"), "carol");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() =>
+      expect(calls.filter(call => call === "POST /api/admin/users")).toHaveLength(1),
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector('#user-form button[type="submit"]').disabled).toBe(true),
+    );
+    submit(document.querySelector("#user-form"));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls.filter(call => call === "POST /api/admin/users")).toHaveLength(1);
+    release({ restart_required: false });
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Saved carol."));
+  });
+
+  it("keeps the previous activity rows and toasts when a new filter fails", async () => {
+    let rejectFilter;
+    let activityCalls = 0;
+    await mount("activity", {
+      overrides: {
+        "GET /api/admin/activity": () => {
+          activityCalls += 1;
+          if (activityCalls === 1) return undefined;
+          return new Promise((_resolve, reject) => { rejectFilter = reject; });
+        },
+      },
+    });
+    await vi.waitFor(() => expect(document.querySelectorAll(".activity-action")).toHaveLength(6));
+
+    const form = document.querySelector("#activity-filter");
+    setInputValue(form.querySelector("#activity-user"), "bob");
+    submit(form);
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-previous-data='true']")).not.toBeNull(),
+    );
+    expect(document.querySelectorAll(".activity-action")).toHaveLength(6);
+
+    rejectFilter(new Error("filter exploded"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("filter exploded"));
+    expect(document.querySelector(".admin-heading")?.textContent).toContain("Workspace administration");
+    expect(document.querySelector("#activity-filter")).not.toBeNull();
+    expect(document.querySelectorAll(".activity-action")).toHaveLength(6);
+    expect(document.querySelector("[data-previous-data='true']")).not.toBeNull();
+  });
+
+  it("ignores a save completion for a draft the admin has moved past", async () => {
+    let releaseSave;
+    const pendingSave = new Promise(resolve => { releaseSave = resolve; });
+    const calls = await mount("users", {
+      overrides: { "POST /api/admin/users": () => pendingSave },
+    });
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    click(document.querySelector('[aria-label="Edit user alice"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alice"));
+    setInputValue(document.querySelector("#username"), "alice2");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(calls.filter(call => call === "POST /api/admin/users")).toHaveLength(1));
+
+    click(document.querySelector('[aria-label="Edit user bob"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob"));
+    releaseSave({ restart_required: false });
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Saved alice2."));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.querySelector('[name="original-username"]').value).toBe("bob");
+    expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob");
+
+    let releaseSaveError;
+    const pendingError = new Promise(resolve => { releaseSaveError = resolve; });
+    await mount("users", {
+      overrides: { "POST /api/admin/users": () => pendingError },
+    });
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    click(document.querySelector('[aria-label="Edit user alice"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alice"));
+    setInputValue(document.querySelector("#username"), "alice2");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(document.querySelector("#user-form button[type='submit']").disabled).toBe(true));
+    click(document.querySelector('[aria-label="Edit user bob"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob"));
+    releaseSaveError({ status: 500, body: { detail: "save exploded" } });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.querySelector("#user-form-error")?.textContent).toBe("");
+    expect(document.querySelector("#username").value).toBe("bob");
+  });
+
+  it("restores only the submitted trash selection and previews paths in confirmations", async () => {
+    let releaseBatch;
+    const pendingBatch = new Promise(resolve => { releaseBatch = resolve; });
+    await mount("trash", {
+      overrides: { "POST /api/admin/trash/restore": () => pendingBatch },
+    });
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(2));
+
+    const restoreTwo = [...document.querySelectorAll(".trash-row-actions button")]
+      .find(button => button.getAttribute("aria-label")?.startsWith("Restore deleted items by bob"));
+    expect(restoreTwo?.getAttribute("aria-label")).toContain("/two.txt");
+    expect(restoreTwo?.getAttribute("aria-label")).toContain("/folder");
+
+    const deleteOne = [...document.querySelectorAll(".trash-row-actions button")]
+      .find(button => button.getAttribute("aria-label")?.startsWith("Permanently delete items by alice"));
+    click(deleteOne);
+    const dialog = await confirmDialog("delete preview");
+    expect(dialog.textContent).toContain("/one.txt");
+    click(dialog.querySelector("button"));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+
+    click(document.querySelector('[data-select-trash="tx-one"]'));
+    click(document.querySelector("#restore-selected-trash"));
+    submit(await confirmDialog("surgical restore"));
+    click(document.querySelector('[data-select-trash="tx-two"]'));
+    await vi.waitFor(() =>
+      expect(document.querySelector("#restore-selected-trash")?.textContent).toContain("(2)"),
+    );
+    releaseBatch({ restored: 1 });
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("restored"));
+    await vi.waitFor(() =>
+      expect(document.querySelector("#restore-selected-trash")?.textContent).toContain("(1)"),
+    );
+    expect(document.querySelector('[data-select-trash="tx-one"]').checked).toBe(false);
+    expect(document.querySelector('[data-select-trash="tx-two"]').checked).toBe(true);
+
+    await mount("trash", {
+      overrides: { "POST /api/admin/trash/restore": new Error("bulk restore failed") },
+    });
+    await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(2));
+    click(document.querySelector('[data-select-trash="tx-one"]'));
+    click(document.querySelector('[data-select-trash="tx-two"]'));
+    await vi.waitFor(() =>
+      expect(document.querySelector("#restore-selected-trash")?.textContent).toContain("(2)"),
+    );
+    click(document.querySelector("#restore-selected-trash"));
+    submit(await confirmDialog("failed surgical restore"));
+    await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("bulk restore failed"));
+    expect(document.querySelector("#restore-selected-trash")?.textContent).toContain("(2)");
   });
 });

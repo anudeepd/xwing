@@ -35,11 +35,15 @@ let updateListener;
 let searchOpen;
 let closeCount;
 
-function installCodeMirror({ languageThrows = false, languageMissing = false } = {}) {
+const compartmentLog = { ofCalls: [], reconfigureCalls: [] };
+
+function installCodeMirror({ languageThrows = false, languageMissing = false, compartmentMode = null } = {}) {
   view = null;
   updateListener = null;
   searchOpen = false;
   closeCount = 0;
+  compartmentLog.ofCalls.length = 0;
+  compartmentLog.reconfigureCalls.length = 0;
   const make = () => ({});
   const cm = {
     EditorView: class {
@@ -84,6 +88,21 @@ function installCodeMirror({ languageThrows = false, languageMissing = false } =
       searchOpen = false;
     },
   };
+  if (compartmentMode === "works" || compartmentMode === "throws") {
+    cm.Compartment = class {
+      constructor() {
+        if (compartmentMode === "throws") throw new Error("no compartment");
+      }
+      of(ext) {
+        compartmentLog.ofCalls.push(ext);
+        return { compartment: this, ext };
+      }
+      reconfigure(ext) {
+        compartmentLog.reconfigureCalls.push(ext);
+        return { compartment: this, ext };
+      }
+    };
+  }
   window.CM = cm;
   return cm;
 }
@@ -108,6 +127,14 @@ async function mount(boot = {}, options = {}) {
     <script id="xwing-editor-bootstrap" type="application/json">${JSON.stringify({ ...baseBoot, ...boot })}</script>
   `;
   window.matchMedia = () => ({ matches: options.reduced ?? true, addEventListener() {}, removeEventListener() {} });
+  if (options.storedScheme) {
+    const stored = new Map([["mantine-color-scheme-value", options.storedScheme]]);
+    vi.stubGlobal("localStorage", {
+      getItem: key => stored.get(key) ?? null,
+      setItem: (key, value) => stored.set(key, String(value)),
+      removeItem: key => stored.delete(key),
+    });
+  }
   installAnimationFrameStub();
   const cm = installCodeMirror(options);
   await import("../../frontend/src/editor.tsx?editor-coverage");
@@ -619,5 +646,96 @@ describe("editor coverage edges", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(assign).toHaveBeenCalledWith("/");
     vi.useRealTimers();
+  });
+
+  it("mounts the compartment theme for the stored scheme at first paint", async () => {
+    const dark = await mount({}, { compartmentMode: "works", storedScheme: "dark" });
+    expect(compartmentLog.ofCalls.length).toBeGreaterThanOrEqual(1);
+    expect(compartmentLog.ofCalls[0]).toBe(dark.oneDark);
+
+    await mount({}, { compartmentMode: "works", storedScheme: "light" });
+    expect(compartmentLog.ofCalls.length).toBeGreaterThanOrEqual(1);
+    expect(compartmentLog.ofCalls.every(ext => Array.isArray(ext) && ext.length === 0)).toBe(true);
+  });
+
+  it("falls back to a direct theme extension when the compartment throws", async () => {
+    const dark = await mount({}, { compartmentMode: "throws", storedScheme: "dark" });
+    const darkExtensions = view.state.options.extensions;
+    expect(darkExtensions.some(ext => Array.isArray(ext) && ext[0] === dark.oneDark)).toBe(true);
+
+    await mount({}, { compartmentMode: "throws", storedScheme: "light" });
+    const lightExtensions = view.state.options.extensions;
+    expect(lightExtensions.some(ext => Array.isArray(ext) && ext.length === 0)).toBe(true);
+  });
+
+  it("mounts the direct theme extension when the bundle has no compartment", async () => {
+    const dark = await mount({}, { storedScheme: "dark" });
+    expect(view.state.options.extensions.some(ext => Array.isArray(ext) && ext[0] === dark.oneDark)).toBe(true);
+
+    await mount({}, { storedScheme: "light" });
+    expect(view.state.options.extensions.some(ext => Array.isArray(ext) && ext.length === 0)).toBe(true);
+  });
+
+  it("closes the discard dialog from its overlay and keeps the edits", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", {
+      href: "http://xwing.test/README.md",
+      pathname: "/README.md",
+      search: "",
+      hash: "",
+      assign,
+    });
+    await mount({}, { reduced: false });
+    await setDoc("dirty");
+    click(document.querySelector(".editor-back"));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull(), { timeout: 5000 });
+    click(document.querySelector(".mantine-Overlay-root"));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull(), { timeout: 5000 });
+    expect(document.querySelector(".editor-save-button")?.disabled).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("lets an open theme menu own Escape instead of opening the discard dialog", async () => {
+    await mount();
+    await setDoc("dirty");
+    const trigger = document.querySelector('[aria-label="Color theme"]');
+    click(trigger);
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"), { timeout: 5000 });
+    // Escape from inside the open menu closes it without the editor also
+    // treating the press as "leave": no discard dialog underneath.
+    const item = document.querySelector('[role="menuitem"]');
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"), { timeout: 5000 });
+    expect(document.querySelector(".modal")).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull(), { timeout: 5000 });
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull(), { timeout: 5000 });
+  });
+
+  it("completes a save whose editor unmounted while the request was in flight", async () => {
+    let releaseFetch;
+    const pending = new Promise(resolve => { releaseFetch = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async () => pending));
+    await mount();
+    await setDoc("changed");
+    click(document.querySelector(".editor-save-button"));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    window.__xwingEditorRoot?.unmount();
+    window.__xwingEditorRoot = undefined;
+    releaseFetch({ ok: true, status: 200, url: "http://xwing.test/README.md" });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.querySelector(".editor-app")).toBeNull();
+  });
+
+  it("ignores a search shortcut pressed after the editor unmounted", async () => {
+    await mount();
+    expect(view).not.toBeNull();
+    window.__xwingEditorRoot?.unmount();
+    window.__xwingEditorRoot = undefined;
+    const event = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    await new Promise(resolve => setTimeout(resolve, 0));
   });
 });

@@ -106,6 +106,19 @@
 }
 
 /* ── Overview ─────────────────────────────────────────────────────────────── */
+/* The metric grid's breakpoints live here, not in a Mantine responsive prop:
+   those inject a runtime <style> tag, which the strict CSP refuses. */
+.metric-grid {
+  display: grid;
+  gap: var(--mantine-spacing-md, 16px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 48em) {
+  .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 75em) {
+  .metric-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
 .metric-card { background: var(--xw-surface); }
 .metric-value { font-variant-numeric: tabular-nums; }
 .loading-card { background: var(--xw-surface); }
@@ -290,7 +303,7 @@
 /* The confirm form wears the legacy `.modal` shell inside the Mantine
    content, so the content's own surface carries the card and the form resets
    to plain flow. The danger button keeps both its hook classes and its red. */
-.mantine-Modal-content > form.modal {
+.mantine-Modal-content form.modal {
   width: auto;
   padding: 0;
   border: 0;

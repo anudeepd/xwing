@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ActionIcon, Menu, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
 import {
   IconCheck,
@@ -59,6 +60,12 @@ export function ThemeToggle(): React.JSX.Element {
   const computedColorScheme = useComputedColorScheme("dark");
   const TriggerIcon = computedColorScheme === "dark" ? IconMoon : IconSun;
 
+  // Keyed on the computed scheme, so OS changes while on System sync the
+  // meta too; the click handler only records the stored choice.
+  useEffect(() => {
+    syncThemeColor(computedColorScheme);
+  }, [computedColorScheme]);
+
   return (
     <Menu position="bottom-end" withinPortal={false}>
       <Menu.Target>
@@ -82,10 +89,7 @@ export function ThemeToggle(): React.JSX.Element {
                 <IconCheck size={16} stroke={1.8} aria-hidden />
               ) : undefined
             }
-            onClick={() => {
-              setColorScheme(value);
-              syncThemeColor(value === "auto" ? computedColorScheme : value);
-            }}
+            onClick={() => setColorScheme(value)}
             aria-current={colorScheme === value ? "true" : undefined}
           >
             {label}

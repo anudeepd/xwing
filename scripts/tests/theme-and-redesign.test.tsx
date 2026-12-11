@@ -7,6 +7,7 @@ import {
   COLOR_SCHEME_STORAGE_KEY,
   isStoredScheme,
   resolveScheme,
+  syncThemeColor,
   type SchemeTarget,
 } from "../../frontend/src/color-scheme";
 import { AppHeader } from "../../frontend/src/components/AppHeader";
@@ -14,6 +15,7 @@ import { ErrorDetails, type PermissionDetails } from "../../frontend/src/compone
 import { Providers } from "../../frontend/src/providers";
 import { ThemeToggle } from "../../frontend/src/theme-toggle";
 import type { EditorBootstrap } from "../../frontend/src/features/editor/EditorWorkspace";
+import { OverviewView } from "../../frontend/src/features/admin/OverviewView";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -207,6 +209,82 @@ describe("color-scheme bootstrap", () => {
     expect(() => applyStoredScheme("dark", false, target)).not.toThrow();
     expect(applyStoredScheme("dark", false, target)).toBe("dark");
   });
+
+  it("falls back to light when reading the OS preference throws", () => {
+    window.matchMedia = (() => {
+      throw new Error("media unavailable");
+    }) as unknown as typeof window.matchMedia;
+    const written: string[] = [];
+    const target: SchemeTarget = {
+      setAttribute: (_name, value) => {
+        written.push(value);
+      },
+    };
+    expect(applyStoredScheme(undefined, undefined, target)).toBe("light");
+    expect(written).toEqual(["light"]);
+  });
+
+  it("syncs the theme colour through every minimal-DOM shape", () => {
+    interface FakeMeta {
+      attrs: Map<string, string>;
+      setAttribute: (name: string, value: string) => void;
+      removeAttribute: (name: string) => void;
+    }
+    const fakeMeta = (): FakeMeta => {
+      const attrs = new Map<string, string>();
+      return {
+        attrs,
+        setAttribute: (name, value) => {
+          attrs.set(name, value);
+        },
+        removeAttribute: (name) => {
+          attrs.delete(name);
+        },
+      };
+    };
+    const asDocument = (doc: unknown): Document => doc as Document;
+
+    // No document, and a document with no head, are safe no-ops.
+    expect(() => syncThemeColor(null, "dark")).not.toThrow();
+    expect(() => syncThemeColor(asDocument({ head: null }), "dark")).not.toThrow();
+
+    // A head that cannot insert still receives the meta through appendChild,
+    // and a throwing insertBefore falls through the same way.
+    for (const insertBefore of [undefined, () => {
+      throw new Error("insert refused");
+    }]) {
+      const meta = fakeMeta();
+      const appendChild = vi.fn();
+      const head = { firstChild: null, insertBefore, appendChild };
+      const doc = asDocument({
+        head,
+        querySelector: () => null,
+        createElement: () => meta,
+      });
+      syncThemeColor(doc, "dark");
+      expect(appendChild).toHaveBeenCalledWith(meta);
+      expect(meta.attrs.get("content")).toBe("#080b12");
+    }
+
+    // A document without querySelector, or one whose lookup throws, still
+    // creates the meta instead of breaking bootstrap.
+    for (const querySelector of [undefined, () => {
+      throw new Error("lookup refused");
+    }]) {
+      const meta = fakeMeta();
+      const insertBefore = vi.fn();
+      const head = { firstChild: null, insertBefore, appendChild: vi.fn() };
+      const doc = asDocument({ head, querySelector, createElement: () => meta });
+      syncThemeColor(doc, "light");
+      expect(insertBefore).toHaveBeenCalledWith(meta, null);
+      expect(meta.attrs.get("content")).toBe("#f7f6fa");
+    }
+
+    // Without createElement there is nowhere for a new meta to come from.
+    const head = { firstChild: null, insertBefore: vi.fn(), appendChild: vi.fn() };
+    syncThemeColor(asDocument({ head, querySelector: () => null }), "dark");
+    expect(head.appendChild).not.toHaveBeenCalled();
+  });
 });
 
 describe("ThemeToggle", () => {
@@ -252,6 +330,36 @@ describe("ThemeToggle", () => {
     expect(trigger?.querySelector(".tabler-icon-moon")).not.toBeNull();
     expect(trigger?.querySelector(".tabler-icon-sun")).toBeNull();
   });
+
+  it("creates the active theme-colour meta when none exists yet", async () => {
+    const container = await render(createElement(Providers, null, createElement(ThemeToggle)));
+    await vi.waitFor(() => expect(schemeAttribute()).toBe("light"), { timeout: 3000 });
+    document.querySelector('meta[name="theme-color"][data-xw-active="true"]')?.remove();
+
+    await openThemeMenu(container);
+    await click(findByText(container, '[role="menuitem"]', "Dark")!);
+    await vi.waitFor(() => expect(schemeAttribute()).toBe("dark"), { timeout: 3000 });
+
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"][data-xw-active="true"]');
+    expect(meta).not.toBeNull();
+    expect(meta?.getAttribute("content")).toBe("#080b12");
+    expect(document.head.firstElementChild).toBe(meta);
+  });
+
+  it("switches scheme without a head to sync", async () => {
+    const container = await render(createElement(Providers, null, createElement(ThemeToggle)));
+    await vi.waitFor(() => expect(schemeAttribute()).toBe("light"), { timeout: 3000 });
+    const head = document.head;
+    head.remove();
+    try {
+      await openThemeMenu(container);
+      await click(findByText(container, '[role="menuitem"]', "Dark")!);
+      await vi.waitFor(() => expect(schemeAttribute()).toBe("dark"), { timeout: 3000 });
+      await vi.waitFor(() => expect(storage.get(COLOR_SCHEME_STORAGE_KEY)).toBe("dark"), { timeout: 3000 });
+    } finally {
+      document.documentElement.prepend(head);
+    }
+  });
 });
 
 describe("Providers CSP posture", () => {
@@ -262,6 +370,27 @@ describe("Providers CSP posture", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("hello"), { timeout: 3000 });
     expect(document.querySelectorAll("style")).toHaveLength(0);
     expect(schemeAttribute()).toBe("light");
+  });
+
+  it("injects zero style tags for the overview metric grid", async () => {
+    const container = await render(
+      createElement(
+        Providers,
+        null,
+        createElement(OverviewView, {
+          metrics: {
+            configured_users: 2,
+            active_users: 1,
+            activity_events: 6,
+            active_window_minutes: 5,
+            storage: { files: 2, bytes: 36 },
+            trash: { items: 3, bytes: 36 },
+          },
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(container.querySelector(".metric-card")).not.toBeNull(), { timeout: 3000 });
+    expect(document.querySelectorAll("style")).toHaveLength(0);
   });
 });
 
@@ -369,6 +498,31 @@ describe("AppHeader", () => {
     expect(container.querySelector(".account-trigger")).toBeNull();
     expect(container.querySelector(".account-inline")?.textContent).toContain("alice");
     expect(container.querySelector("#logout-form")).not.toBeNull();
+  });
+
+  it("derives authentication from a named user object without the flag", async () => {
+    const container = await render(
+      createElement(Providers, null, createElement(AppHeader, { context: "FILES", user: { name: "alice" } })),
+    );
+    expect(container.querySelector(".account-inline")?.textContent).toContain("alice");
+    expect(container.querySelector("#logout-form")).not.toBeNull();
+    expect(container.querySelector(".anonymous-label")).toBeNull();
+  });
+
+  it("omits the theme toggle when the caller hides it", async () => {
+    const container = await render(
+      createElement(
+        Providers,
+        null,
+        createElement(AppHeader, {
+          context: "FILES",
+          user: { name: "alice", authenticated: true },
+          showThemeToggle: false,
+        }),
+      ),
+    );
+    expect(container.querySelector('[aria-label="Color theme"]')).toBeNull();
+    expect(container.querySelector(".account-inline")?.textContent).toContain("alice");
   });
 });
 

@@ -4,11 +4,16 @@ import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "
 import { formatBytes, formatDate } from "../../format";
 import type { TrashItem, TrashTransaction } from "./api";
 
-function trashSelectionLabel(transaction: TrashTransaction): string {
+/** First three deleted paths, with a `+N more` tail past that. */
+export function trashPathsPreview(transaction: TrashTransaction): string {
   const paths = transaction.items.map((item) => item.path);
   const shown = paths.slice(0, 3).join(", ");
   const suffix = paths.length > 3 ? `, +${paths.length - 3} more` : "";
-  return `Select trash transaction for ${shown}${suffix}`;
+  return `${shown}${suffix}`;
+}
+
+function trashSelectionLabel(transaction: TrashTransaction): string {
+  return `Select trash transaction for ${trashPathsPreview(transaction)}`;
 }
 
 function TrashPath({ item, first }: { item: TrashItem; first: boolean }): React.JSX.Element {
@@ -68,8 +73,17 @@ export function TrashView({
   };
 
   const restoreSelected = async (): Promise<void> => {
-    const restored = await onRestoreSelected([...selected]);
-    if (restored) setSelected(new Set());
+    const submitted = [...selected];
+    const restored = await onRestoreSelected(submitted);
+    // Drop only the submitted IDs: boxes checked while the request was in
+    // flight stay selected, and a failed or cancelled restore keeps all.
+    if (restored) {
+      setSelected((current) => {
+        const next = new Set(current);
+        for (const id of submitted) next.delete(id);
+        return next;
+      });
+    }
   };
 
   const columnHelper = useMemo(() => createColumnHelper<TrashTransaction>(), []);
@@ -128,7 +142,7 @@ export function TrashView({
               type="button"
               size="xs"
               variant="default"
-              aria-label={`Restore deleted items by ${row.original.user} (${row.original.items.length})`}
+              aria-label={`Restore deleted items by ${row.original.user} (${row.original.items.length}) for ${trashPathsPreview(row.original)}`}
               onClick={() => onRestore(row.original.transaction_id)}
             >
               Restore
@@ -138,7 +152,7 @@ export function TrashView({
               size="xs"
               color="red"
               variant="light"
-              aria-label={`Permanently delete items by ${row.original.user} (${row.original.items.length})`}
+              aria-label={`Permanently delete items by ${row.original.user} (${row.original.items.length}) for ${trashPathsPreview(row.original)}`}
               onClick={() => onDelete(row.original.transaction_id)}
             >
               Delete permanently
@@ -195,7 +209,7 @@ export function TrashView({
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
                   <th key={header.id} scope="col" className={header.column.id === "select" ? "trash-select-cell" : undefined}>
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    {flexRender(header.column.columnDef.header, header.getContext())}
                   </th>
                 ))}
               </tr>

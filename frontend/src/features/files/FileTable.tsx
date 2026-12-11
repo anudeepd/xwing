@@ -51,7 +51,7 @@ export interface FileTableMeta {
   onOpenActionsAt: (file: XwingFile, point: { x: number; y: number }) => void;
   onCloseActions: (file: XwingFile) => void;
   actionsAnchor: { x: number; y: number } | null;
-  registerActionsDismiss: (path: string, dismiss: () => void) => void;
+  registerActionsDismiss: (path: string, dismiss: (() => void) | undefined) => void;
   dismissActions: (file: XwingFile) => void;
   tabStopPath: string | null;
   onFocusRow: (path: string) => void;
@@ -149,7 +149,7 @@ function RowActionsCell({ file, meta, anchor }: RowActionsCellProps): React.JSX.
   useEffect(() => {
     meta.registerActionsDismiss(file.path, dismissMenu);
     return () => {
-      meta.registerActionsDismiss(file.path, () => undefined);
+      meta.registerActionsDismiss(file.path, undefined);
     };
     // Registration only needs the latest dismiss closure per path.
   }, [file.path, actionsOpen]);
@@ -180,16 +180,17 @@ function RowActionsCell({ file, meta, anchor }: RowActionsCellProps): React.JSX.
       const height = menu.offsetHeight;
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
-      const triggerRect = actionsTrigger.current?.getBoundingClientRect()
-        ?? actionsCell.current?.getBoundingClientRect();
+      // The trigger renders beside the cell it anchors to, so it is mounted
+      // whenever this placement runs.
+      const triggerRect = actionsTrigger.current!.getBoundingClientRect();
       let left: number;
       let top: number;
       if (anchor) {
         left = anchor.x + width + EDGE > viewportWidth ? anchor.x - width : anchor.x;
         top = anchor.y;
       } else {
-        left = (triggerRect?.right ?? viewportWidth - EDGE) - width;
-        top = (triggerRect?.bottom ?? EDGE) + 4;
+        left = triggerRect.right - width;
+        top = triggerRect.bottom + 4;
       }
       const header = document.querySelector<HTMLElement>(".file-table .table-head");
       const ceiling = header ? header.getBoundingClientRect().bottom : EDGE;
@@ -467,9 +468,9 @@ function createFileColumns(): ColumnDef<XwingFile>[] {
       id: "select",
       enableSorting: false,
       cell: ({ row, table }) => {
-        const meta = table.options.meta?.fileTable;
+        // The only table built from these columns always supplies its meta.
+        const meta = table.options.meta!.fileTable!;
         const file = row.original;
-        if (!meta) return <span role="cell" />;
         const isSelected = meta.selected.has(file.path);
         return (
           <label className="row-check" role="cell">
@@ -534,8 +535,7 @@ function createFileColumns(): ColumnDef<XwingFile>[] {
       id: "actions",
       enableSorting: false,
       cell: ({ row, table }) => {
-        const meta = table.options.meta?.fileTable;
-        if (!meta) return <span className="row-actions" role="cell" />;
+        const meta = table.options.meta!.fileTable!;
         const anchor = meta.actionsPath === row.original.path ? meta.actionsAnchor : null;
         return <RowActionsCell file={row.original} meta={meta} anchor={anchor} />;
       },
@@ -642,15 +642,8 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     };
     measure();
     window.addEventListener("resize", measure);
-    let observer: ResizeObserver | undefined;
-    try {
-      if (typeof ResizeObserver !== "undefined") {
-        observer = new ResizeObserver(measure);
-        observer.observe(scrollEl);
-      }
-    } catch {
-      observer = undefined;
-    }
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
+    observer?.observe(scrollEl);
     return () => {
       window.removeEventListener("resize", measure);
       observer?.disconnect();
@@ -668,27 +661,33 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
   });
   virtualizerRef.current = virtualizer;
 
-  const anchorPath = rovingPath && files.some((file) => file.path === rovingPath)
+  // The tab stop must land on a mounted row: when virtualization has
+  // scrolled the saved anchor out of the window, the first visible row
+  // takes the stop until focus (and the anchor) come back.
+  const virtualItems = virtualizer.getVirtualItems();
+  const firstVirtualPath = virtualItems[0] ? files[virtualItems[0].index]?.path : undefined;
+  const anchorPath = rovingPath
+    && files.some((file) => file.path === rovingPath)
+    && (!virtualEnabled || virtualItems.some((item) => files[item.index]?.path === rovingPath))
     ? rovingPath
-    : files[0]?.path ?? null;
+    : firstVirtualPath ?? files[0]?.path ?? null;
 
   const focusRowAt = (index: number): void => {
-    const target = files[index];
-    if (!target) return;
+    // Callers only move within a non-empty listing, clamped to its bounds.
+    const target = files[index]!;
     const el = [...document.querySelectorAll<HTMLElement>(".file-row")].find((row) => row.dataset.path === target.path);
     el?.focus();
   };
 
   const onMoveFocus = (fromIndex: number, direction: MoveDirection): void => {
-    if (!files.length) return;
     const targetIndex = direction === "first"
       ? 0
       : direction === "last"
         ? files.length - 1
         : Math.min(Math.max(fromIndex + (direction === "next" ? 1 : -1), 0), files.length - 1);
     const enabled = files.length >= VIRTUAL_MIN_ROWS && viewportHeightRef.current > 0;
-    if (enabled && virtualizerRef.current) {
-      virtualizerRef.current.scrollToIndex(targetIndex, { align: "auto" });
+    if (enabled) {
+      virtualizerRef.current!.scrollToIndex(targetIndex, { align: "auto" });
       window.requestAnimationFrame(() => {
         focusRowAt(targetIndex);
         window.requestAnimationFrame(() => focusRowAt(targetIndex));
@@ -716,12 +715,12 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     onOpenActionsAt,
     onCloseActions,
     registerActionsDismiss: (path, dismiss) => {
-      actionsDismissers.current.set(path, dismiss);
+      if (dismiss) actionsDismissers.current.set(path, dismiss);
+      else actionsDismissers.current.delete(path);
     },
     dismissActions: (file) => {
-      const dismiss = actionsDismissers.current.get(file.path);
-      if (dismiss) dismiss();
-      else onCloseActions(file);
+      // Every rendered row's actions cell registers its dismisser on mount.
+      actionsDismissers.current.get(file.path)!();
     },
     tabStopPath: anchorPath,
     onFocusRow,
@@ -872,22 +871,24 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
             ) : null}
           </div>
         ) : virtualEnabled ? (
-          <div className="virtual-spacer" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((virtualRow) => {
-              const row = rows[virtualRow.index];
-              if (!row) return null;
-              return (
-                <FileRow
-                  key={row.id}
-                  row={row}
-                  index={virtualRow.index}
-                  meta={meta}
-                  virtual
-                  style={{ height: virtualRow.size, transform: `translateY(${virtualRow.start}px)` }}
-                />
-              );
-            })}
-          </div>
+          <>
+            <div className="virtual-spacer" style={{ height: virtualizer.getTotalSize() }}>
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const row = rows[virtualRow.index]!;
+                return (
+                  <FileRow
+                    key={row.id}
+                    row={row}
+                    index={virtualRow.index}
+                    meta={meta}
+                    virtual
+                    style={{ height: virtualRow.size, transform: `translateY(${virtualRow.start}px)` }}
+                  />
+                );
+              })}
+            </div>
+            <div className="rail-clearance" aria-hidden="true" />
+          </>
         ) : (
           <>
             {rows.map((row, index) => (

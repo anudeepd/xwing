@@ -240,6 +240,13 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
   to { opacity: 1; transform: translateY(0); }
 }
 .file-row.arriving { animation: xw-row-arrive 180ms var(--xw-ease, ease-out); }
+/* A virtual row's inline transform positions it in the spacer; animating
+   transform would override that for the duration, so fade it instead. */
+@keyframes xw-row-arrive-virtual {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.file-row.virtual.arriving { animation-name: xw-row-arrive-virtual; }
 .row-check-cell, .row-check { display: grid; place-items: center; height: 100%; }
 .file-icon-cell { display: grid; place-items: center; min-width: 0; }
 .filename {
@@ -263,18 +270,22 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
   display: flex;
   justify-content: flex-end;
   gap: 2px;
+  transition: opacity 180ms var(--xw-ease, ease-out), transform 180ms var(--xw-ease, ease-out);
+}
+/* Only file rows hide their actions until revealed; admin tables share the
+   .row-actions layout hook but their buttons must stay visible. */
+.file-row .row-actions {
   opacity: 0;
   transform: translateX(5px);
-  transition: opacity 180ms var(--xw-ease, ease-out), transform 180ms var(--xw-ease, ease-out);
 }
 .file-row:hover .row-actions,
 .file-row:focus-within .row-actions,
 .row-actions.actions-open { opacity: 1; transform: translateX(0); }
 @media (hover: none) {
-  .row-actions { opacity: 1; transform: none; }
+  .file-row .row-actions { opacity: 1; transform: none; }
 }
 @media (max-width: 640px) {
-  .row-actions { opacity: 1; transform: none; }
+  .file-row .row-actions { opacity: 1; transform: none; }
 }
 /* The trigger's face is 28px; its hit target reaches 40px without the
    neighbouring rows' targets overlapping (the row is 42px). */

@@ -131,7 +131,7 @@
 /* The discard form wears the legacy `.modal` shell inside the Mantine
    content (see admin.css for the shared reset); its danger button keeps
    both its hook classes and its red. */
-.mantine-Modal-content > form.modal {
+.mantine-Modal-content form.modal {
   width: auto;
   padding: 0;
   border: 0;

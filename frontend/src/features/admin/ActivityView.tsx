@@ -38,6 +38,8 @@ export interface ActivityViewProps {
   onFilterSubmit: (filters: ActivityFilters) => void;
   onPurge: (olderThanDays: string) => void;
   purging?: boolean;
+  /** True while the rows on screen are the previous filter's payload. */
+  previousData?: boolean;
 }
 
 export function ActivityView({
@@ -47,6 +49,7 @@ export function ActivityView({
   onFilterSubmit,
   onPurge,
   purging = false,
+  previousData = false,
 }: ActivityViewProps): React.JSX.Element {
   const [draft, setDraft] = useState<ActivityFilters>(filters);
   const [prevFilters, setPrevFilters] = useState<ActivityFilters>(filters);
@@ -195,6 +198,7 @@ export function ActivityView({
         <form
           id="audit-purge-form"
           className="purge-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -261,14 +265,14 @@ export function ActivityView({
         </form>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" data-previous-data={previousData || undefined} aria-busy={previousData || undefined}>
         <table className="activity-table admin-table">
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => (
                   <th key={header.id} scope="col">
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    {flexRender(header.column.columnDef.header, header.getContext())}
                   </th>
                 ))}
               </tr>

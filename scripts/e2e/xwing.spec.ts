@@ -727,9 +727,13 @@ test("approved visual states", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Chromium owns deterministic baselines");
   // Baselines were regenerated on macOS for the redesign; the committed
   // -linux.png files predate it and would fail every Linux run. Skip there
-  // until they are regenerated on Linux (`--update-snapshots`) instead of
-  // leaving a permanently red visual test in CI.
-  test.skip(process.platform !== "darwin", "Darwin baselines only; regenerate Linux baselines on Linux");
+  // instead of leaving a permanently red visual test in CI. An explicit
+  // `--update-snapshots` run (`test:e2e:update`) is exactly how Linux
+  // baselines get regenerated.
+  test.skip(
+    process.platform !== "darwin" && !process.argv.includes("--update-snapshots"),
+    "Darwin baselines only; regenerate Linux baselines on Linux",
+  );
   // A fixed listing, because this screenshots the root that other tests add
   // files to and remove files from. Pinning it keeps the baseline about the
   // chrome and the row layout, which is what it is here to protect, instead of

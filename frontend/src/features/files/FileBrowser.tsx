@@ -151,6 +151,8 @@ function TransitionVeil({ active, label }: { active: boolean; label: string }): 
 
 interface NavError {
   path: string;
+  /** How the failed load was travelling, so a retry travels the same way. */
+  historyMode: "push" | "none";
   failure: FailureNotice;
 }
 
@@ -208,8 +210,6 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   const pendingFocus = useRef<PendingFocus | null>(null);
   const isNavigatingRef = useRef(false);
   isNavigatingRef.current = isNavigating;
-  const zipPendingRef = useRef(0);
-  zipPendingRef.current = zipPending;
   const dialogNonce = useRef(0);
   const deleteFocusRef = useRef<string | null>(null);
 
@@ -270,8 +270,8 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   // The rail is an overlay, so how far a focused row must stay clear of the
   // bottom edge is its measured height, published as --xw-rail-clearance.
   useEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
+    // The rail is part of this tree, so the ref is set by the first commit.
+    const rail = railRef.current!;
     const apply = (): void => {
       const rect = rail.getBoundingClientRect();
       const clearance = rect.height ? Math.ceil(window.innerHeight - rect.top + 8) : 0;
@@ -297,8 +297,8 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   // popover's own key path instead of the file row that opened it.
   useEffect(() => {
     if (!parallelOpen) return;
-    const menu = parallelMenuRef.current;
-    if (!menu) return;
+    // Opening renders the dropdown in the same commit, so the ref is set.
+    const menu = parallelMenuRef.current!;
     (menu.querySelector<HTMLInputElement>("input[type='radio']") ?? (menu as unknown as HTMLElement)).focus();
   }, [parallelOpen]);
 
@@ -381,6 +381,10 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
           const [, next] = await Promise.all([leavePromise, fetchPromise]);
           if (id !== requestId.current) return;
           setNavError(null);
+          // The fetch cached under the requested path (trailing slash and
+          // all); the view observes the canonical server path, so seed
+          // that key before switching or it fetches the listing twice.
+          queryClient.setQueryData(["directory", next.path], next);
           setCurrentPath(next.path);
           setSelected(new Set());
           setLastSelected(null);
@@ -396,7 +400,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
         } catch (error) {
           if (id !== requestId.current) return;
           if (error instanceof Error && error.name === "AbortError") return;
-          setNavError({ path, failure: errorFailure(error) });
+          setNavError({ path, historyMode, failure: errorFailure(error) });
         }
       } finally {
         if (id === requestId.current) {
@@ -428,7 +432,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
         pendingFocus.current = focus;
       } catch (error) {
         if (id !== requestId.current) return;
-        setNavError({ path, failure: errorFailure(error) });
+        setNavError({ path, historyMode: "none", failure: errorFailure(error) });
       } finally {
         if (id === requestId.current) {
           navigationInFlight.current = false;
@@ -439,18 +443,28 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
     [queryClient],
   );
 
+  /** Drop selection paths the latest listing no longer contains. Pruning
+   *  only: paths that survive stay selected, anchor included. */
+  const pruneSelection = useCallback((presentFiles: XwingFile[]): void => {
+    const present = new Set(presentFiles.map((file) => file.path));
+    setSelected((current) => {
+      const kept = [...current].filter((selectedPath) => present.has(selectedPath));
+      return kept.length === current.size ? current : new Set(kept);
+    });
+    setLastSelected((current) => (current && present.has(current) ? current : null));
+  }, []);
+
+  // Every accepted directory update reconciles the selection — the quiet
+  // refetch, the interval refresh, and mutation refreshes alike. Folder
+  // navigation still resets wholesale in `navigate` above.
+  useEffect(() => {
+    if (queryResult.data) pruneSelection(queryResult.data.files);
+  }, [queryResult.data, pruneSelection]);
+
   /** Re-read the open folder quietly: no selection reset, no error surface. */
   const refreshListingQuiet = useCallback(async (): Promise<void> => {
     if (navigationInFlight.current) return;
-    const result = await queryRef.current.refetch({ throwOnError: false });
-    if (result.isSuccess && result.data) {
-      const present = new Set(result.data.files.map((file) => file.path));
-      setSelected((current) => {
-        const kept = [...current].filter((selectedPath) => present.has(selectedPath));
-        return kept.length === current.size ? current : new Set(kept);
-      });
-      setLastSelected((current) => (current && present.has(current) ? current : null));
-    }
+    await queryRef.current.refetch({ throwOnError: false });
   }, []);
 
   useEffect(() => {
@@ -596,9 +610,10 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   };
 
   const clearSelectionAndRefocus = (): void => {
-    const focusPath = lastSelected ?? selected.values().next().value;
+    // The Clear button only renders with a selection, so a path exists.
+    const focusPath = (lastSelected ?? selected.values().next().value)!;
     clearSelection();
-    if (focusPath) focusFileRow(focusPath);
+    focusFileRow(focusPath);
   };
 
   // ── Mutations ──────────────────────────────────────────────────────────
@@ -670,8 +685,9 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
     mutationFn: ({ paths, base }: { paths: string[]; base: string }) => downloadZipRequest(paths, base),
   });
 
+  // The dialogs own the pending guard (their submit ref blocks re-entry),
+  // so these wrappers only translate a failed mutation into dialog copy.
   const submitMkdir = async (name: string): Promise<FailureNotice | null> => {
-    if (mkdirMutation.isPending) return null;
     try {
       await mkdirMutation.mutateAsync(name);
       return null;
@@ -681,7 +697,6 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   };
 
   const submitRename = async (path: string, _name: string, newName: string): Promise<FailureNotice | null> => {
-    if (renameMutation.isPending) return null;
     try {
       await renameMutation.mutateAsync({ path, newName });
       return null;
@@ -691,7 +706,6 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   };
 
   const submitDelete = async (paths: string[]): Promise<FailureNotice | null> => {
-    if (deleteMutation.isPending) return null;
     deleteFocusRef.current = nearestSurvivor(files, paths);
     try {
       await deleteMutation.mutateAsync(paths);
@@ -701,11 +715,11 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
     }
   };
 
+  // The Download button disables while zipPending > 0 (and Mantine blocks
+  // activation of a disabled button), so no second request can start here.
   const downloadSelected = async (): Promise<void> => {
-    if (zipPendingRef.current > 0) return;
     const paths = [...selected];
     setZipPending(paths.length);
-    zipPendingRef.current = paths.length;
     try {
       await downloadZipMutation.mutateAsync({ paths, base: directory.path });
     } catch (error) {
@@ -713,7 +727,6 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
         addFailureToast(errorFailure(error));
       }
     } finally {
-      zipPendingRef.current = 0;
       setZipPending(0);
     }
   };
@@ -1269,10 +1282,11 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
             policyHint={policyHint}
             loading={isNavigating}
             error={navError?.failure ?? null}
-            onRetry={() => {
-              if (navError) void navigate(navError.path, "none", FIRST_ROW);
-              else void queryRef.current.refetch();
-            }}
+            // The retry button only renders inside the error panel, which
+            // only shows when a navigation error is on screen. Retrying
+            // keeps the failed load's history mode, so a push navigation
+            // still drops the current folder's filter on success.
+            onRetry={() => void navigate(navError!.path, navError!.historyMode, FIRST_ROW)}
             query={query}
             onClearQuery={() => updateQuery("")}
             onUploadFiles={() => fileInput.current?.click()}

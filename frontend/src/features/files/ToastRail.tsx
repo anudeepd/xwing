@@ -42,10 +42,18 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
     onDismissRef.current();
   }, []);
 
+  // Remaining time survives pauses: each running segment subtracts what it
+  // consumed, so hover/focus resume where the toast left off instead of
+  // restarting its full duration.
+  const remainingRef = useRef(toast.duration);
   useEffect(() => {
     if (paused) return;
-    const timer = window.setTimeout(dismiss, toast.duration);
-    return () => window.clearTimeout(timer);
+    const startedAt = Date.now();
+    const timer = window.setTimeout(dismiss, remainingRef.current);
+    return () => {
+      window.clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
+    };
   }, [toast.id, toast.duration, dismiss, paused]);
 
   // An error gets an alert glyph; the trash can means "deleted" and nothing else.
@@ -90,7 +98,6 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
         </div>
       ) : null}
       <span
-        key={paused ? "paused" : `running-${toast.id}`}
         className="toast-timer"
         aria-hidden="true"
         style={{

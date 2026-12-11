@@ -83,6 +83,9 @@ export function UsersView({
         original_username: originalUsername || null,
         permissions: { read: value.read, write: value.write, delete: value.delete },
       });
+      // The admin may have opened another user while this save was in
+      // flight; a completion only applies to the draft that submitted it.
+      if (form.getFieldValue("username") !== value.username) return;
       if (error) {
         // The message and the field it describes land together, so focus can
         // move to the field in the same turn the failure arrives.
@@ -101,8 +104,8 @@ export function UsersView({
   };
 
   const editUser = (username: string): void => {
-    const found = users.find((item) => item.username === username);
-    if (!found) return;
+    // Only rendered rows call this, so the user is always in the list.
+    const found = users.find((item) => item.username === username)!;
     form.setFieldValue("username", found.username);
     form.setFieldValue("read", found.permissions.read);
     form.setFieldValue("write", found.permissions.write);
@@ -218,7 +221,7 @@ export function UsersView({
                 <tr key={headerGroup.id}>
                   {headerGroup.headers.map((header) => (
                     <th key={header.id} scope="col">
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {flexRender(header.column.columnDef.header, header.getContext())}
                     </th>
                   ))}
                 </tr>

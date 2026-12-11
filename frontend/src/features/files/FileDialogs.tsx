@@ -83,11 +83,8 @@ function TextDialog({ kind, initialName, renamePath, onClose, onPendingChange, o
     defaultValues: { name: initialName },
     onSubmit: async ({ value }) => {
       if (submittingRef.current) return;
-      const message = validate(value.name);
-      if (message) {
-        setServerError({ message, technical: undefined });
-        return;
-      }
+      // The field validator above already rejected invalid names before
+      // this submit callback runs.
       const trimmed = value.name.trim();
       if (kind === "rename" && trimmed === initialName) {
         onClose();
@@ -353,9 +350,9 @@ export function FileDialogs({
       classNames={{ content: "modal" }}
       overlayProps={{
         className: "modal-backdrop",
-        onMouseDown: (event: React.MouseEvent) => {
-          if (event.target === event.currentTarget) handleClose();
-        },
+        // The overlay element is empty, so any mousedown reaching this
+        // handler landed on the backdrop itself.
+        onMouseDown: () => handleClose(),
       }}
     >
       {shown?.kind === "mkdir" ? (

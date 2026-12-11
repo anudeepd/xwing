@@ -24,6 +24,7 @@ import {
 } from "./api";
 import type {
   ActivityFilters,
+  ActivityResponse,
   AdminBootstrap,
   CountResult,
   RestartResult,
@@ -31,7 +32,7 @@ import type {
 } from "./api";
 import { ActivityView } from "./ActivityView";
 import { LoadingCard, OverviewView } from "./OverviewView";
-import { TrashView } from "./TrashView";
+import { TrashView, trashPathsPreview } from "./TrashView";
 import { UsersView } from "./UsersView";
 
 type ToastKind = "success" | "error";
@@ -195,10 +196,26 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
   // The shell paints straight away and each payload fills its view; a first
   // load that fails leaves a query with an error and no data, which is the
   // fatal screen. A failed refresh keeps its data and announces instead.
+  // "First" means never succeeded: a new activity filter starts a fresh
+  // query (placeholder data aside), so its failure must not be fatal either.
+  const everSucceededRef = useRef({ metrics: false, users: false, activity: false, trash: false });
+  if (metricsQuery.dataUpdatedAt) everSucceededRef.current.metrics = true;
+  if (usersQuery.dataUpdatedAt) everSucceededRef.current.users = true;
+  if (trashQuery.dataUpdatedAt) everSucceededRef.current.trash = true;
+  if (activityQuery.dataUpdatedAt || activityQuery.isPlaceholderData) everSucceededRef.current.activity = true;
+  const lastActivityRef = useRef<ActivityResponse | undefined>(undefined);
+  if (activityQuery.data && !activityQuery.isPlaceholderData) {
+    lastActivityRef.current = activityQuery.data;
+  }
   const fatalQuery =
-    [usersQuery, metricsQuery, activityQuery, trashQuery].find(
-      (query) => query.isError && query.data === undefined,
-    ) ?? null;
+    ([
+      ["users", usersQuery],
+      ["metrics", metricsQuery],
+      ["activity", activityQuery],
+      ["trash", trashQuery],
+    ] as const).find(
+      ([name, query]) => query.isError && query.data === undefined && !everSucceededRef.current[name],
+    )?.[1] ?? null;
   const fatal = fatalQuery ? errorMessage(fatalQuery.error, "Request failed") : null;
 
   const activeQuery =
@@ -232,7 +249,12 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
     for (const [name, query] of entries) {
       if (query.errorUpdatedAt && query.errorUpdatedAt !== seenErrors.current[name]) {
         seenErrors.current[name] = query.errorUpdatedAt;
-        if (query.isError && query.data !== undefined) showError(query.error);
+        // A failed new activity filter has no data of its own (the
+        // placeholder is gone), but it did succeed before, so it toasts
+        // like any other failed refresh instead of going fatal.
+        if (query.isError && (query.data !== undefined || everSucceededRef.current[name])) {
+          showError(query.error);
+        }
       }
     }
   }, [
@@ -412,19 +434,22 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
 
   const confirmDeleteTrash = useCallback(
     (transactionId: string): void => {
+      // TrashView (the only caller) renders only once this data has loaded.
+      const transaction = trashQuery.data!.transactions.find((entry) => entry.transaction_id === transactionId)!;
       void runConfirmed(
         "Delete trash permanently?",
-        "Selected deleted items cannot be restored after this action.",
+        `${trashPathsPreview(transaction)} will be permanently deleted and cannot be restored.`,
         "Delete permanently",
         () => deleteTrashMutation.mutateAsync(transactionId),
       );
     },
-    [deleteTrashMutation, runConfirmed],
+    [deleteTrashMutation, runConfirmed, trashQuery.data],
   );
 
   const restoreSelectedTrash = useCallback(
     async (transactionIds: string[]): Promise<boolean> => {
-      const transactions = trashQuery.data?.transactions ?? [];
+      // TrashView (the only caller) renders only once this data has loaded.
+      const transactions = trashQuery.data!.transactions;
       const selectedTransactions = transactions.filter((transaction) =>
         transactionIds.includes(transaction.transaction_id),
       );
@@ -440,7 +465,7 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
   );
 
   const confirmEmptyTrash = useCallback((): void => {
-    const transactions = trashQuery.data?.transactions ?? [];
+    const transactions = trashQuery.data!.transactions;
     const items = transactions.reduce((total, transaction) => total + transaction.items.length, 0);
     void runConfirmed(
       "Empty trash permanently?",
@@ -522,7 +547,10 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
   }
 
   const shownDialog = dialog ?? lastDialog.current;
-  const loading = activeQuery.data === undefined;
+  // While a new filter loads (or after it fails), the previous activity
+  // payload stays on screen, marked as previous data in the view.
+  const shownActivity = activityQuery.data ?? lastActivityRef.current;
+  const loading = activeQuery.data === undefined && !(tab === "activity" && shownActivity);
 
   return (
     <m.div
@@ -584,12 +612,13 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
               onSave={saveUser}
               onDelete={confirmDeleteUser}
             />
-          ) : tab === "activity" && activityQuery.data ? (
+          ) : tab === "activity" && shownActivity ? (
             <ActivityView
-              events={activityQuery.data.events}
-              summary={activityQuery.data.summary}
+              events={shownActivity.events}
+              summary={shownActivity.summary}
               filters={appliedFilters}
               purging={purgeMutation.isPending}
+              previousData={activityQuery.isPlaceholderData || activityQuery.data === undefined}
               onFilterSubmit={(next) => {
                 setAppliedFilters(next);
                 if (
@@ -611,10 +640,10 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
               onEmptyTrash={confirmEmptyTrash}
               onRefresh={() => void trashQuery.refetch({ throwOnError: false })}
             />
-          ) : metricsQuery.data ? (
-            <OverviewView metrics={metricsQuery.data} />
           ) : (
-            <LoadingCard />
+            // The loading gate above covers every tab whose data is absent,
+            // so reaching here means the overview payload is on screen.
+            <OverviewView metrics={metricsQuery.data!} />
           )}
         </m.section>
         <p id="admin-status" className="sr-only" role="status">
@@ -665,9 +694,9 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
 
       <Modal
         opened={dialog !== null}
-        onClose={() => {
-          if (dialog) closeDialog(dialog, false);
-        }}
+        // Mantine only invokes this while opened (overlay click or Escape);
+        // during the exit it retains this closure, so a dialog is present.
+        onClose={() => closeDialog(dialog!, false)}
         lockScroll={false}
         centered
         withCloseButton={false}

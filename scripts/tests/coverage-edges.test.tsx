@@ -23,6 +23,12 @@ import {
 import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src/sort";
 import { encodePath, parseBootstrap } from "../../frontend/src/types";
 import type { XwingBootstrapV1, XwingFile } from "../../frontend/src/types";
+import { renderVars } from "../../frontend/src/mantine-vars";
+import { useScrollLock } from "../../frontend/src/use-scroll-lock";
+import { Providers } from "../../frontend/src/providers";
+import { FileIcon } from "../../frontend/src/features/files/FileIcon";
+import { createAdminApi, type AuthFetch } from "../../frontend/src/features/admin/api";
+import { authFetch, fetchDirectory } from "../../frontend/src/features/files/api";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -392,5 +398,142 @@ describe("auth overlay", () => {
     expect(container.textContent).toContain("Signing out");
     expect(container.querySelector("button")).toBeNull();
     await act(async () => root.unmount());
+  });
+});
+
+describe("mantine build-time variables", () => {
+  it("renders the merged xwing scale for both colour schemes", () => {
+    const css = renderVars();
+    expect(css).toContain('[data-mantine-color-scheme="dark"]');
+    expect(css).toContain('[data-mantine-color-scheme="light"]');
+    expect(css).toContain("--mantine-color-xwing-6:");
+    expect(css.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("scroll lock without a scrollbar", () => {
+  it("locks overflow without padding compensation when no scrollbar shows", async () => {
+    function Locked() {
+      useScrollLock(true);
+      return createElement("div", null, "locked");
+    }
+    Object.defineProperty(document.documentElement, "clientWidth", {
+      configurable: true,
+      get: () => window.innerWidth,
+    });
+    try {
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(createElement(Locked)));
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(document.documentElement.style.paddingRight).toBe("");
+      await act(async () => root.unmount());
+      expect(document.documentElement.style.overflow).toBe("");
+    } finally {
+      delete (document.documentElement as unknown as { clientWidth?: number }).clientWidth;
+      document.documentElement.style.overflow = "";
+      document.documentElement.style.paddingRight = "";
+    }
+  });
+});
+
+describe("file icons", () => {
+  it("picks the glyph and extents for every file kind", async () => {
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const cases: Array<[XwingFile, string]> = [
+      [file("docs", { kind: "directory", size: null }), "tabler-icon-folder-filled"],
+      [file("paper.PDF"), "tabler-icon-file-type-pdf"],
+      [file("bundle.zip"), "tabler-icon-file-zip"],
+      [file("bundle.tar.gz"), "tabler-icon-archive"],
+      [file("photo.png"), "tabler-icon-photo"],
+      [file("song.mp3"), "tabler-icon-music"],
+      [file("clip.mp4"), "tabler-icon-video"],
+      [file("app.ts", { editable: false }), "tabler-icon-file-code"],
+      [file("mystery.zzz", { editable: true }), "tabler-icon-file-code"],
+      [file("notes.txt", { editable: false }), "tabler-icon-file-text"],
+      [file("blob.bin", { editable: false }), "tabler-icon-file"],
+      [file("LICENSE", { editable: false }), "tabler-icon-file"],
+      [file(".hidden", { editable: false }), "tabler-icon-file"],
+    ];
+    for (const [candidate, iconClass] of cases) {
+      await act(async () => root.render(
+        createElement(Providers, null, createElement(FileIcon, { file: candidate })),
+      ));
+      expect(container.querySelector(`.${iconClass}`), candidate.name).not.toBeNull();
+    }
+    await act(async () => root.unmount());
+  });
+});
+
+describe("admin api client without signals", () => {
+  it("omits the signal when the caller has none and defaults an empty scope", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const authFetchStub: AuthFetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+    };
+    const api = createAdminApi(authFetchStub);
+
+    await api.getMetrics();
+    await api.getUsers();
+    await api.getActivity({ username: "alice", since: "2026-01-01", scope: "" });
+    await api.getTrash();
+
+    expect(calls.map(call => call.url)).toEqual([
+      "/api/admin/metrics",
+      "/api/admin/users",
+      expect.stringContaining("/api/admin/activity?"),
+      "/api/admin/trash",
+    ]);
+    for (const call of calls) expect(call.init?.signal).toBeUndefined();
+    const params = new URLSearchParams(calls[2]!.url.split("?")[1]);
+    expect(params.get("scope")).toBe("file");
+    expect(params.get("username")).toBe("alice");
+    expect(params.get("since")).toBe("2026-01-01T00:00:00+00:00");
+    expect(calls[3]?.init?.cache).toBe("no-store");
+
+    const controller = new AbortController();
+    await api.getTrash(controller.signal);
+    expect(calls[calls.length - 1]?.init?.signal).toBe(controller.signal);
+  });
+});
+
+describe("file api fetches", () => {
+  it("treats a malformed response URL as a plain response, not a login", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      url: "http://[",
+      headers: new Headers(),
+    })));
+    const response = await authFetch("/alpha.txt");
+    expect(response.status).toBe(200);
+  });
+
+  it("reads a directory without a caller signal", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      url: "http://xwing.test/",
+      headers: new Headers({ "content-type": "application/vnd.xwing.directory+json" }),
+      json: async () => bootstrap,
+      signal: init?.signal,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchDirectory("/")).resolves.toBe(bootstrap);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeUndefined();
   });
 });
