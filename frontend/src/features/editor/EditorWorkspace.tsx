@@ -291,7 +291,6 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
   }, [canEdit, saveMutation]);
 
   function navigateAway(href: string): void {
-    if (pageLeaving) return;
     allowLeave.current = true;
     markHandover();
     setPageLeaving(true);
@@ -299,6 +298,7 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
   }
 
   function requestLeave(href: string): void {
+    if (allowLeave.current) return;
     if (dirty) setConfirmLeave(href);
     else navigateAway(href);
   }

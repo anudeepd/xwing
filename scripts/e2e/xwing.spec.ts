@@ -731,7 +731,7 @@ test("approved visual states", async ({ page, browserName }, testInfo) => {
   // `--update-snapshots` run (`test:e2e:update`) is exactly how Linux
   // baselines get regenerated.
   test.skip(
-    process.platform !== "darwin" && !testInfo.config.updateSnapshots,
+    process.platform !== "darwin" && testInfo.config.updateSnapshots !== "all",
     "Darwin baselines only; regenerate Linux baselines on Linux",
   );
   // A fixed listing, because this screenshots the root that other tests add
