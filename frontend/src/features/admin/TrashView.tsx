@@ -73,18 +73,19 @@ export function TrashView({
     setSelected(checked ? new Set(trash.map((transaction) => transaction.transaction_id)) : new Set());
   };
 
-  const restoreSelected = async (): Promise<void> => {
+  const restoreSelected = (): void => {
     const submitted = [...selected];
-    const restored = await onRestoreSelected(submitted);
-    // Drop only the submitted IDs: boxes checked while the request was in
-    // flight stay selected, and a failed or cancelled restore keeps all.
-    if (restored) {
-      setSelected((current) => {
-        const next = new Set(current);
-        for (const id of submitted) next.delete(id);
-        return next;
-      });
-    }
+    void onRestoreSelected(submitted).then((restored) => {
+      // Drop only the submitted IDs: boxes checked while the request was in
+      // flight stay selected, and a failed or cancelled restore keeps all.
+      if (restored) {
+        setSelected((current) => {
+          const next = new Set(current);
+          for (const id of submitted) next.delete(id);
+          return next;
+        });
+      }
+    });
   };
 
   const columnHelper = useMemo(() => createColumnHelper<TrashTransaction>(), []);

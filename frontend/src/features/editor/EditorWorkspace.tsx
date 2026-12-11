@@ -306,8 +306,9 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
   function leave(): void {
     // The discard form stays mounted (and clickable) through the modal's
     // exit transition, after Escape has already cleared the target; a late
-    // submit then has nothing to leave for.
-    if (!confirmLeave) return;
+    // submit then has nothing to leave for. A second submit while the
+    // first leave is in motion must not navigate twice either.
+    if (!confirmLeave || allowLeave.current) return;
     const target = confirmLeave;
     allowLeave.current = true;
     if (target === "__logout__") {

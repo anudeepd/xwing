@@ -680,11 +680,13 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     ? rovingPath
     : firstVirtualPath ?? files[0]?.path ?? null;
 
-  const focusRowAt = (index: number): void => {
+  const focusRowAt = (index: number): boolean => {
     // Callers only move within a non-empty listing, clamped to its bounds.
     const target = files[index]!;
     const el = [...document.querySelectorAll<HTMLElement>(".file-row")].find((row) => row.dataset.path === target.path);
-    el?.focus();
+    if (!el) return false;
+    el.focus();
+    return true;
   };
 
   const scrollAndFocusRow = (index: number): void => {
@@ -692,8 +694,12 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     if (enabled) {
       virtualizerRef.current!.scrollToIndex(index, { align: "auto" });
       window.requestAnimationFrame(() => {
-        focusRowAt(index);
-        window.requestAnimationFrame(() => focusRowAt(index));
+        // Retry only while the handoff has not landed: a second frame after
+        // a successful focus would steal focus back from wherever the user
+        // has since tabbed.
+        if (!focusRowAt(index)) {
+          window.requestAnimationFrame(() => focusRowAt(index));
+        }
       });
       return;
     }
@@ -718,6 +724,10 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
       ? files.findIndex((file) => file.name === target.name)
       : files.findIndex((file) => file.path === target.path);
     if (index < 0) return false;
+    // An error panel can replace the rows entirely; with nothing rendered
+    // there is no handoff to make, so report false and let the caller's
+    // container fallback run.
+    if (!document.querySelector(".file-row")) return false;
     scrollAndFocusRow(index);
     return true;
   };

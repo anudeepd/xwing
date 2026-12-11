@@ -2599,9 +2599,66 @@ describe("file browser coverage edges", () => {
 
     click(confirmModal());
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Nothing was deleted"));
+    expect(document.querySelector(".toast")?.textContent).toContain("confirm the remaining selection again");
     expect(calls.filter(call => call.includes("/_bulk/delete") || call.startsWith("DELETE"))).toHaveLength(0);
     expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected");
     expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull();
+  });
+
+  it("falls back to the list container when a delete refresh error replaces the rows mid-handoff", async () => {
+    await mount({
+      overrides: {
+        "DELETE /alpha.txt": () => ({ status: 200, body: { transaction_id: "tx-alpha" } }),
+        "GET /": () => ({ status: 500, body: { detail: "listing exploded" } }),
+      },
+    });
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    alpha.focus();
+    key(alpha, "Delete");
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("listing exploded"));
+    // The survivor handoff is still pending, but the error panel replaced
+    // every row: the table reports no handoff and the container takes focus.
+    await waitFor(() => expect(document.activeElement?.id).toBe("file-list"));
+  });
+
+  it("re-reads instead of joining a pre-mutation refresh when a second folder is created mid-refresh", async () => {
+    const folder = (name) => ({ name, path: `/${name}`, kind: "directory", size: 0, modified: "2026-08-01T11:00:00Z", editable: false });
+    let releaseFirstRefresh;
+    const firstRefresh = new Promise(resolve => { releaseFirstRefresh = resolve; });
+    let refreshCalls = 0;
+    await mount({
+      overrides: {
+        "MKCOL /aaa/": () => ({ status: 201, body: {} }),
+        "MKCOL /bbb/": () => ({ status: 201, body: {} }),
+        "GET /": () => {
+          refreshCalls += 1;
+          if (refreshCalls === 1) return firstRefresh;
+          return directoryResponse({ ...bootstrap, files: [...bootstrap.files, folder("aaa"), folder("bbb")] });
+        },
+      },
+    });
+
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("New folder"));
+    setInputValue(document.querySelector(".modal input"), "aaa");
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Created aaa"));
+    await waitFor(() => expect(refreshCalls).toBeGreaterThanOrEqual(1));
+
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("New folder"));
+    setInputValue(document.querySelector(".modal input"), "bbb");
+    click(confirmModal());
+    // The second refresh must not join the held pre-bbb read: it cancels
+    // it and starts a fresh one started after bbb existed, so bbb appears
+    // in the listing and takes the focus handoff.
+    await waitFor(() => expect(document.querySelector('[data-path="/bbb"]')).not.toBeNull());
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-path")).toBe("/bbb"));
+    expect(refreshCalls).toBeGreaterThanOrEqual(2);
+    releaseFirstRefresh(directoryResponse({ ...bootstrap, files: [...bootstrap.files, folder("aaa")] }));
   });
 
   it("rejects a second zip request dispatched while the first is pending", async () => {
@@ -2781,6 +2838,61 @@ describe("file browser coverage edges", () => {
     }
   });
 
+  it("retries a virtual focus handoff whose first frame lands before the row mounts", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    await mount({ bootstrapData: { ...bootstrap, files: manyFiles } });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+      const scroller = document.querySelector(".file-table");
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      const scrollTops = [];
+      const deferredScrolls = [];
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        deferredScrolls.push(() => scroller.dispatchEvent(new Event("scroll", { bubbles: true })));
+      };
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      const first = document.querySelector('[data-path="/file-0.txt"]');
+      first.focus();
+      key(first, "End");
+      expect(scrollTops.length).toBeGreaterThan(0);
+      // The first frame runs before the deferred scroll lands, so the last
+      // row is not mounted yet: the handoff must queue its retry instead of
+      // focusing nothing and giving up.
+      for (const frame of frames.splice(0)) frame(0);
+      expect(document.querySelector('[data-path="/file-149.txt"]')).toBeNull();
+      expect(document.activeElement?.getAttribute("data-path")).not.toBe("/file-149.txt");
+      for (const run of deferredScrolls.splice(0)) run();
+      await waitFor(() => expect(document.querySelector('[data-path="/file-149.txt"]')).not.toBeNull());
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/file-149.txt") break;
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
   it("focuses the last row directly when a long listing has no measured height", async () => {
     const manyFiles = Array.from({ length: 150 }, (_, index) => ({
       name: `file-${index}.txt`,
@@ -2839,17 +2951,27 @@ describe("file browser coverage edges", () => {
         frames.push(callback);
         return frames.length;
       });
+      // Only the application's own requested scroll may move the viewport
+      // (the End-key test's stub): the loop below pumps frames but never
+      // scrolls itself, so removing the app's scrollToIndex request would
+      // leave the renamed row unmounted and unfocused.
+      const scroller = document.querySelector(".file-table");
+      const scrollTops = [];
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
       click(confirmModal());
       await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Renamed to zzz-renamed.txt"));
 
-      const scroller = document.querySelector(".file-table");
       for (let attempt = 0; attempt < 20; attempt += 1) {
         if (document.activeElement?.getAttribute("data-path") === "/zzz-renamed.txt") break;
-        scroller.scrollTop = 6300;
-        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
         for (const frame of frames.splice(0)) frame(0);
         await new Promise(resolve => setTimeout(resolve, 5));
       }
+      expect(scrollTops.length).toBeGreaterThan(0);
       expect(document.querySelector('[data-path="/zzz-renamed.txt"]')).not.toBeNull();
       expect(document.activeElement?.getAttribute("data-path")).toBe("/zzz-renamed.txt");
     } finally {
@@ -2904,15 +3026,23 @@ describe("file browser coverage edges", () => {
       scroller.scrollTop = 5800;
       scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       await waitFor(() => expect(document.querySelector('[data-path="/file-3.txt"]')).toBeNull());
+      // Only the application's own requested scroll may bring the survivor
+      // back: the loop below pumps frames but never scrolls itself.
+      const scrollTops = [];
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
       releaseRefresh();
 
       for (let attempt = 0; attempt < 20; attempt += 1) {
         if (document.activeElement?.getAttribute("data-path") === "/file-3.txt") break;
-        scroller.scrollTop = 0;
-        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
         for (const frame of frames.splice(0)) frame(0);
         await new Promise(resolve => setTimeout(resolve, 5));
       }
+      expect(scrollTops.length).toBeGreaterThan(0);
       expect(document.activeElement?.getAttribute("data-path")).toBe("/file-3.txt");
     } finally {
       delete HTMLElement.prototype.clientHeight;

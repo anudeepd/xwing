@@ -7,6 +7,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Fake timers below therefore exclude rAF/cAF: sinon's uninstall would
 // otherwise delete these globals and break deferred passive unmount effects.
 const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+
+// Real timers scheduled during a test outlive it: unmount does not clear
+// them, and fake-timer uninstall only reaps fake ones. The 1500ms auth
+// redirect timer (shared.js beginAuthRedirect) therefore fires into
+// whichever test happens to be running 1.5s later and calls that test's
+// stubbed location.assign as a phantom second navigation. Track real
+// timers created during each test and clear the pending ones at teardown
+// so no timer crosses a test boundary.
+const pendingRealTimers = new Set();
+
+function trackedSetTimeout(callback, delay, ...args) {
+  if (typeof callback !== "function") return realSetTimeout(callback, delay, ...args);
+  let handle;
+  handle = realSetTimeout(() => {
+    pendingRealTimers.delete(handle);
+    callback(...args);
+  }, delay);
+  pendingRealTimers.add(handle);
+  return handle;
+}
 
 function installAnimationFrameStub() {
   globalThis.requestAnimationFrame = (callback) => realSetTimeout(() => callback(Date.now()), 0);
@@ -217,12 +238,15 @@ function saveFetch({ initStatus = 200, completeStatus = 200, initDetail = "init 
 beforeEach(() => {
   SaveXHR.all = [];
   vi.stubGlobal("XMLHttpRequest", SaveXHR);
+  vi.stubGlobal("setTimeout", trackedSetTimeout);
   installAnimationFrameStub();
 });
 
 afterEach(() => {
   window.__xwingEditorRoot?.unmount();
   window.__xwingEditorRoot = undefined;
+  for (const handle of pendingRealTimers) realClearTimeout(handle);
+  pendingRealTimers.clear();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -583,7 +607,12 @@ describe("editor coverage edges", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
     click(document.querySelector(".modal .button.danger"));
+    // The form stays mounted through the exit transition, so a second
+    // Discard submit lands while the first leave is in motion; it must
+    // not navigate twice.
+    click(document.querySelector(".modal .button.danger"));
     vi.advanceTimersByTime(200);
+    expect(assign).toHaveBeenCalledTimes(1);
     expect(assign).toHaveBeenCalledWith("/");
   });
 

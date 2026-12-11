@@ -112,7 +112,7 @@ function readSort(user: string): SortEntry[] {
 /** Focus a row now. Only for actions that leave the listing untouched. */
 function focusFileRow(path: string): void {
   window.requestAnimationFrame(() => {
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")];
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".file-row"));
     const row = rows.find((candidate) => candidate.dataset.path === path) ?? document.getElementById("file-list");
     row?.focus();
   });
@@ -435,6 +435,11 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
       // here so the list cannot stay faded at zero opacity.
       setListLeaving(false);
       try {
+        // A same-key read already in flight may predate the mutation this
+        // refresh serves (two creates back to back); joining it would focus
+        // against a listing taken before the new folder existed. Cancel it
+        // so the read below starts after that mutation completed.
+        await queryClient.cancelQueries({ queryKey: ["directory", path], exact: true });
         const next = await queryClient.fetchQuery({
           queryKey: ["directory", path],
           queryFn: ({ signal }) => fetchDirectory(path, signal),
@@ -726,6 +731,11 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
     // Close instead and let the user confirm the remaining selection.
     const present = new Set(directory.files.map((file) => file.path));
     if (paths.some((path) => !present.has(path))) {
+      addFailureToast({
+        message:
+          "Nothing was deleted. The listing changed while the confirmation was open, so confirm the remaining selection again.",
+        technical: undefined,
+      });
       setDialog(null);
       return null;
     }
@@ -939,7 +949,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
     const pending = pendingFocus.current;
     if (!pending || isNavigatingRef.current) return;
     pendingFocus.current = null;
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")];
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(".file-row"));
     const named = pending.kind === "name"
       ? rows.find((row) => row.querySelector(".filename")?.getAttribute("title") === pending.name)
       : undefined;
