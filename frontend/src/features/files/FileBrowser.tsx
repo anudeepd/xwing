@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
@@ -59,6 +59,7 @@ import {
 import type { FailureNotice } from "./api";
 import { uploadManager, useUploadSnapshot } from "./upload-store";
 import { FileTable } from "./FileTable";
+import type { PendingFocusTarget } from "./FileTable";
 import { FileDialogs } from "./FileDialogs";
 import type { FileDialog } from "./FileDialogs";
 import { ToastRail } from "./ToastRail";
@@ -71,9 +72,7 @@ import { UploadDock } from "./UploadDock";
  * update races React's commit, so the query would run against the previous
  * directory's rows.
  */
-type PendingFocus =
-  | { kind: "path"; path: string | null; fallbackToFirst: boolean }
-  | { kind: "name"; name: string };
+type PendingFocus = PendingFocusTarget;
 
 const FIRST_ROW: PendingFocus = { kind: "path", path: null, fallbackToFirst: true };
 
@@ -208,8 +207,13 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   const currentPathRef = useRef(currentPath);
   currentPathRef.current = currentPath;
   const pendingFocus = useRef<PendingFocus | null>(null);
+  const focusTargetRef = useRef<(target: PendingFocus) => boolean>(() => false);
   const isNavigatingRef = useRef(false);
-  isNavigatingRef.current = isNavigating;
+  // Synced in a layout effect, not during render: a discarded concurrent
+  // render must not poison the guard the focus serving below reads.
+  useLayoutEffect(() => {
+    isNavigatingRef.current = isNavigating;
+  });
   const dialogNonce = useRef(0);
   const deleteFocusRef = useRef<string | null>(null);
 
@@ -362,6 +366,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
         // Start the fetch immediately and run the leave animation
         // concurrently, so navigation never idles waiting out the delay
         // before the network request begins.
+        const fetchStartedAt = Date.now();
         const fetchPromise = queryClient.fetchQuery({
           queryKey: ["directory", path],
           queryFn: ({ signal }) => fetchDirectory(path, signal),
@@ -384,7 +389,13 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
           // The fetch cached under the requested path (trailing slash and
           // all); the view observes the canonical server path, so seed
           // that key before switching or it fetches the listing twice.
-          queryClient.setQueryData(["directory", next.path], next);
+          // Unless the canonical key already received newer data while this
+          // (slower, aliased) fetch was in flight; seeding then would roll
+          // it back to this fetch's older snapshot.
+          const canonicalUpdatedAt = queryClient.getQueryState(["directory", next.path])?.dataUpdatedAt;
+          if (canonicalUpdatedAt === undefined || canonicalUpdatedAt <= fetchStartedAt) {
+            queryClient.setQueryData(["directory", next.path], next);
+          }
           setCurrentPath(next.path);
           setSelected(new Set());
           setLastSelected(null);
@@ -419,6 +430,10 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
       const id = ++requestId.current;
       navigationInFlight.current = true;
       setIsNavigating(true);
+      // A refresh supersedes any in-flight navigation, whose guarded cleanup
+      // will no longer clear the leave state it set; take ownership of it
+      // here so the list cannot stay faded at zero opacity.
+      setListLeaving(false);
       try {
         const next = await queryClient.fetchQuery({
           queryKey: ["directory", path],
@@ -706,6 +721,14 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
   };
 
   const submitDelete = async (paths: string[]): Promise<FailureNotice | null> => {
+    // A background refresh can prune the listing while this confirmation is
+    // open; submitting paths that vanished fails the whole batch server-side.
+    // Close instead and let the user confirm the remaining selection.
+    const present = new Set(directory.files.map((file) => file.path));
+    if (paths.some((path) => !present.has(path))) {
+      setDialog(null);
+      return null;
+    }
     deleteFocusRef.current = nearestSurvivor(files, paths);
     try {
       await deleteMutation.mutateAsync(paths);
@@ -903,14 +926,18 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
 
   /**
    * Serve the focus an action queued, once the listing it targets has
-   * committed and no dialog is on screen. A dialog that is still open (or
-   * animating out) owns the keyboard; its exit callback serves the queue
-   * instead. An auto-refresh queues nothing and leaves focus alone.
+   * committed and no dialog is open. Served from a layout effect below, so
+   * the focus lands in the same commit as the listing, before paint and
+   * before any passive effect can move it. The dialog gate is the dialog
+   * state, not the modal's DOM node: an exiting modal lingers in the DOM
+   * behind a frame-driven transition, and waiting for that node to vanish
+   * strands the queue on engines where frames stall. A row the virtual
+   * window has not mounted is scrolled in by the table instead. An
+   * auto-refresh queues nothing and leaves focus alone.
    */
-  const servePendingFocus = useCallback((afterDialog = false): void => {
+  const servePendingFocus = useCallback((): void => {
     const pending = pendingFocus.current;
     if (!pending || isNavigatingRef.current) return;
-    if (!afterDialog && document.querySelector("[aria-modal='true']")) return;
     pendingFocus.current = null;
     const rows = [...document.querySelectorAll<HTMLElement>(".file-row")];
     const named = pending.kind === "name"
@@ -918,10 +945,17 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
       : undefined;
     const byPath = pending.kind === "name" ? undefined : rows.find((row) => row.dataset.path === pending.path);
     const fallback = pending.kind === "name" ? undefined : pending.fallbackToFirst ? rows[0] : undefined;
-    (named ?? byPath ?? fallback ?? document.getElementById("file-list"))?.focus();
+    const target = named ?? byPath ?? fallback;
+    if (target) {
+      target.focus();
+      return;
+    }
+    if (focusTargetRef.current(pending)) return;
+    document.getElementById("file-list")?.focus();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (dialog !== null) return;
     servePendingFocus();
   }, [directory, queryResult.dataUpdatedAt, dialog, isNavigating, servePendingFocus]);
 
@@ -1311,6 +1345,9 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
             onCloseActions={(file) => setActionsPath((current) => (current === file.path ? null : current))}
             dialogOpen={dialog !== null}
             listLeaving={listLeaving}
+            registerFocusTarget={(handler) => {
+              focusTargetRef.current = handler;
+            }}
           />
           <div className="statusbar">
             <span className="statusbar-count">{countLabel}</span>
@@ -1380,7 +1417,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
         // Deferred one macrotask: the closing modal's focus trap returns
         // focus to the pre-dialog element as it deactivates during unmount,
         // and that passive-effect flush must not win over the row handoff.
-        onExit={() => window.setTimeout(() => servePendingFocus(true), 0)}
+        onExit={() => window.setTimeout(() => servePendingFocus(), 0)}
       />
       {authOverlay ? <AuthOverlay kind={authOverlay} /> : null}
     </m.div>

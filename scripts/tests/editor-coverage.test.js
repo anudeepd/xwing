@@ -545,6 +545,29 @@ describe("editor coverage edges", () => {
     await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull(), { timeout: 5000 });
   });
 
+  it("ignores a discard submit that lands after Escape cancelled the dialog", async () => {
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
+    const assign = vi.fn();
+    vi.stubGlobal("location", {
+      href: "http://xwing.test/README.md",
+      pathname: "/README.md",
+      search: "",
+      hash: "",
+      assign,
+    });
+    await mount({}, { reduced: false });
+    await setDoc("dirty");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    // Cancel: the target clears, but the exiting form stays mounted and
+    // clickable until its transition ends.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector("form.modal")).not.toBeNull());
+    document.querySelector("form.modal")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    vi.advanceTimersByTime(200);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("discards changes and leaves for the folder", async () => {
     vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();

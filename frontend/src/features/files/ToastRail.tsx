@@ -48,11 +48,11 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
   const remainingRef = useRef(toast.duration);
   useEffect(() => {
     if (paused) return;
-    const startedAt = Date.now();
+    const startedAt = performance.now();
     const timer = window.setTimeout(dismiss, remainingRef.current);
     return () => {
       window.clearTimeout(timer);
-      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
+      remainingRef.current = Math.max(0, remainingRef.current - (performance.now() - startedAt));
     };
   }, [toast.id, toast.duration, dismiss, paused]);
 

@@ -42,6 +42,7 @@ function installFetch(overrides = {}) {
     calls.push(key);
     let override = overrides[key] ?? overrides[`${method} ${path}`];
     if (typeof override === "function") override = override();
+    if (override instanceof Promise) override = await override;
     if (override) {
       if (override instanceof Error || typeof override === "string") throw override;
       if (typeof override === "object" && "ok" in override) return override;
@@ -1026,6 +1027,8 @@ describe("admin coverage edges", () => {
       expect(document.querySelector("[data-previous-data='true']")).not.toBeNull(),
     );
     expect(document.querySelectorAll(".activity-action")).toHaveLength(6);
+    // Busy tracks the in-flight request, not the previous-data marking.
+    expect(document.querySelector("[data-previous-data='true']")?.getAttribute("aria-busy")).toBe("true");
 
     rejectFilter(new Error("filter exploded"));
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("filter exploded"));
@@ -1033,6 +1036,7 @@ describe("admin coverage edges", () => {
     expect(document.querySelector("#activity-filter")).not.toBeNull();
     expect(document.querySelectorAll(".activity-action")).toHaveLength(6);
     expect(document.querySelector("[data-previous-data='true']")).not.toBeNull();
+    expect(document.querySelector("[data-previous-data='true']")?.getAttribute("aria-busy")).toBeNull();
   });
 
   it("ignores a save completion for a draft the admin has moved past", async () => {
@@ -1052,7 +1056,7 @@ describe("admin coverage edges", () => {
     await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob"));
     releaseSave({ restart_required: false });
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Saved alice2."));
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(document.querySelector("#user-form button[type='submit']").disabled).toBe(false));
     expect(document.querySelector('[name="original-username"]').value).toBe("bob");
     expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob");
 
@@ -1070,9 +1074,52 @@ describe("admin coverage edges", () => {
     click(document.querySelector('[aria-label="Edit user bob"]'));
     await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob"));
     releaseSaveError({ status: 500, body: { detail: "save exploded" } });
-    await new Promise(resolve => setTimeout(resolve, 30));
+    await vi.waitFor(() => expect(document.querySelector("#user-form button[type='submit']").disabled).toBe(false));
+    await new Promise(resolve => setTimeout(resolve, 20));
     expect(document.querySelector("#user-form-error")?.textContent).toBe("");
     expect(document.querySelector("#username").value).toBe("bob");
+  });
+
+  it("owns a save completion by draft token, not by the username text", async () => {
+    let releaseSave;
+    const pendingSave = new Promise(resolve => { releaseSave = resolve; });
+    const calls = await mount("users", {
+      overrides: { "POST /api/admin/users": () => pendingSave },
+    });
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    click(document.querySelector('[aria-label="Edit user alice"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alice"));
+    setInputValue(document.querySelector("#username"), "alicia");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(calls.filter(call => call === "POST /api/admin/users")).toHaveLength(1));
+
+    // Same draft, text moved on while pending: the completion still belongs
+    // to this draft and advances its tracked original to the saved name.
+    setInputValue(document.querySelector("#username"), "alice2");
+    releaseSave({ restart_required: false });
+    await vi.waitFor(() => expect(document.querySelector("#user-form button[type='submit']").disabled).toBe(false));
+    expect(document.querySelector('[name="original-username"]').value).toBe("alicia");
+    expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit alicia");
+
+    // A later draft whose text happens to equal the pending destination is
+    // a different draft: its original must not be rewritten to alicia.
+    let releaseSecond;
+    const pendingSecond = new Promise(resolve => { releaseSecond = resolve; });
+    const secondCalls = await mount("users", {
+      overrides: { "POST /api/admin/users": () => pendingSecond },
+    });
+    await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
+    click(document.querySelector('[aria-label="Edit user alice"]'));
+    setInputValue(document.querySelector("#username"), "alicia");
+    submit(document.querySelector("#user-form"));
+    await vi.waitFor(() => expect(secondCalls.filter(call => call === "POST /api/admin/users")).toHaveLength(1));
+    click(document.querySelector('[aria-label="Edit user bob"]'));
+    await vi.waitFor(() => expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob"));
+    setInputValue(document.querySelector("#username"), "alicia");
+    releaseSecond({ restart_required: false });
+    await vi.waitFor(() => expect(document.querySelector("#user-form button[type='submit']").disabled).toBe(false));
+    expect(document.querySelector('[name="original-username"]').value).toBe("bob");
+    expect(document.querySelector("#user-form-title")?.textContent).toBe("Edit bob");
   });
 
   it("restores only the submitted trash selection and previews paths in confirmations", async () => {

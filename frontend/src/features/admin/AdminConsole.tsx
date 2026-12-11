@@ -477,16 +477,15 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
 
   const confirmPurge = useCallback(
     (olderThanDays: string): void => {
-      void (async () => {
-        const purged = await runConfirmed(
-          "Purge audit history?",
-          "Matching audit events will be permanently deleted.",
-          "Purge history",
-          () => purgeMutation.mutateAsync(olderThanDays),
-        );
+      void runConfirmed(
+        "Purge audit history?",
+        "Matching audit events will be permanently deleted.",
+        "Purge history",
+        () => purgeMutation.mutateAsync(olderThanDays),
+      ).then((purged) => {
         // A purge goes back to the unfiltered view, the way a reload did.
         if (purged) setAppliedFilters({ ...DEFAULT_ACTIVITY_FILTERS });
-      })();
+      });
     },
     [purgeMutation, runConfirmed],
   );
@@ -567,10 +566,9 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
         isAdmin
         currentPage="admin"
         onBrandClick={(event) => leaveTo(event, "/")}
-        onAccountLinkClick={(event) => {
-          const anchor = event.currentTarget as HTMLAnchorElement;
-          if (anchor.getAttribute("href") === "/") leaveTo(event, "/");
-        }}
+        onAccountLinkClick={(event) =>
+          event.currentTarget.getAttribute("href") === "/" ? leaveTo(event, "/") : undefined
+        }
       />
       <main id="admin-main" className="admin-main">
         <div className="admin-heading">
@@ -619,6 +617,7 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
               filters={appliedFilters}
               purging={purgeMutation.isPending}
               previousData={activityQuery.isPlaceholderData || activityQuery.data === undefined}
+              loading={activityQuery.isFetching}
               onFilterSubmit={(next) => {
                 setAppliedFilters(next);
                 if (

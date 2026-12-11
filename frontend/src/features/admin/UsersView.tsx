@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Badge, Button, Checkbox, Group, Paper, TextInput, Title } from "@mantine/core";
 import { useForm } from "@tanstack/react-form";
-import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import { createColumnHelper, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { usernameError } from "./api";
 import type { PermissionSet, SaveUserPayload, UserRecord } from "./api";
+import { AdminTable } from "./AdminTable";
 
 const EMPTY_PERMISSIONS: PermissionSet = { read: true, write: false, delete: false };
 const PERMISSIONS = ["read", "write", "delete"] as const;
@@ -65,6 +66,11 @@ export function UsersView({
 }: UsersViewProps): React.JSX.Element {
   const [formError, setFormError] = useState<string | null>(null);
   const [originalUsername, setOriginalUsername] = useState("");
+  // Draft identity: bumped whenever a draft is opened or reset, captured at
+  // submit. A completion applies only to the draft that submitted it; the
+  // username text cannot own that check (the same text can be retyped into
+  // a later draft, and a changed text in the same draft is still its save).
+  const draftToken = useRef(0);
   const help = ldapConfigured
     ? "LDAPGate users are synchronized to ldap.allowed_users live; no restart required."
     : "Permissions apply to authenticated usernames listed in users.yaml.";
@@ -78,14 +84,13 @@ export function UsersView({
       delete: EMPTY_PERMISSIONS.delete,
     },
     onSubmit: async ({ value }) => {
+      const token = draftToken.current;
       const error = await onSave({
         username: value.username,
         original_username: originalUsername || null,
         permissions: { read: value.read, write: value.write, delete: value.delete },
       });
-      // The admin may have opened another user while this save was in
-      // flight; a completion only applies to the draft that submitted it.
-      if (form.getFieldValue("username") !== value.username) return;
+      if (draftToken.current !== token) return;
       if (error) {
         // The message and the field it describes land together, so focus can
         // move to the field in the same turn the failure arrives.
@@ -94,7 +99,8 @@ export function UsersView({
         return;
       }
       setFormError(null);
-      // A rename moves the tracked original along with the saved name.
+      // A rename moves the tracked original along with the saved name, even
+      // if the username text kept changing in this same draft meanwhile.
       setOriginalUsername((previous) => (previous ? value.username : previous));
     },
   });
@@ -104,6 +110,7 @@ export function UsersView({
   };
 
   const editUser = (username: string): void => {
+    draftToken.current += 1;
     // Only rendered rows call this, so the user is always in the list.
     const found = users.find((item) => item.username === username)!;
     form.setFieldValue("username", found.username);
@@ -116,6 +123,7 @@ export function UsersView({
   };
 
   const clearUserForm = (): void => {
+    draftToken.current += 1;
     form.setFieldValue("username", "");
     form.setFieldValue("read", EMPTY_PERMISSIONS.read);
     form.setFieldValue("write", EMPTY_PERMISSIONS.write);
@@ -215,36 +223,17 @@ export function UsersView({
           </Badge>
         </Group>
         <div className="table-wrap">
-          <table className="user-table admin-table">
-            <thead>
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => (
-                    <th key={header.id} scope="col">
-                      {flexRender(header.column.columnDef.header, header.getContext())}
-                    </th>
-                  ))}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.length ? (
-                table.getRowModel().rows.map((row) => (
-                  <tr key={row.id}>
-                    {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                    ))}
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={3} className="empty-cell">
-                    No explicit users configured.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          <AdminTable
+            className="user-table admin-table"
+            table={table}
+            emptyRow={
+              <tr>
+                <td colSpan={3} className="empty-cell">
+                  No explicit users configured.
+                </td>
+              </tr>
+            }
+          />
         </div>
         {defaultPermissions ? (
           <div className="default-access">

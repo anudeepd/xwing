@@ -98,6 +98,10 @@ export function AppHeader(props: AppHeaderProps): React.JSX.Element {
     };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      // A modal on screen owns Escape; the menu can be open behind one
+      // (opened by keyboard, then a dialog launched from the page), and
+      // closing it here would strand focus on the trigger outside the modal.
+      if (document.querySelector("[aria-modal='true']")) return;
       event.preventDefault();
       setAccountOpen(false);
       accountRef.current?.querySelector<HTMLElement>(".account-trigger")?.focus();

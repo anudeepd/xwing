@@ -32,6 +32,11 @@ type Permissions = XwingBootstrapV1["permissions"];
 type SelectionGesture = { range: boolean; additive: boolean };
 type MoveDirection = "next" | "previous" | "first" | "last";
 
+/** A queued arrival-focus request, resolved against this table's rows. */
+export type PendingFocusTarget =
+  | { kind: "path"; path: string | null; fallbackToFirst: boolean }
+  | { kind: "name"; name: string };
+
 /** Everything a row (rendered through TanStack cell definitions) needs. */
 export interface FileTableMeta {
   selected: Set<string>;
@@ -575,6 +580,8 @@ export interface FileTableProps {
   onCloseActions: (file: XwingFile) => void;
   dialogOpen: boolean;
   listLeaving: boolean;
+  /** Hands the parent a way to focus a row the virtual window has not mounted. */
+  registerFocusTarget: (handler: (target: PendingFocusTarget) => boolean) => void;
 }
 
 /**
@@ -617,6 +624,7 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     onCloseActions,
     dialogOpen,
     listLeaving,
+    registerFocusTarget,
   } = props;
 
   const reduced = prefersReducedMotion();
@@ -679,23 +687,44 @@ export function FileTable(props: FileTableProps): React.JSX.Element {
     el?.focus();
   };
 
+  const scrollAndFocusRow = (index: number): void => {
+    const enabled = files.length >= VIRTUAL_MIN_ROWS && viewportHeightRef.current > 0;
+    if (enabled) {
+      virtualizerRef.current!.scrollToIndex(index, { align: "auto" });
+      window.requestAnimationFrame(() => {
+        focusRowAt(index);
+        window.requestAnimationFrame(() => focusRowAt(index));
+      });
+      return;
+    }
+    focusRowAt(index);
+  };
+
   const onMoveFocus = (fromIndex: number, direction: MoveDirection): void => {
     const targetIndex = direction === "first"
       ? 0
       : direction === "last"
         ? files.length - 1
         : Math.min(Math.max(fromIndex + (direction === "next" ? 1 : -1), 0), files.length - 1);
-    const enabled = files.length >= VIRTUAL_MIN_ROWS && viewportHeightRef.current > 0;
-    if (enabled) {
-      virtualizerRef.current!.scrollToIndex(targetIndex, { align: "auto" });
-      window.requestAnimationFrame(() => {
-        focusRowAt(targetIndex);
-        window.requestAnimationFrame(() => focusRowAt(targetIndex));
-      });
-      return;
-    }
-    focusRowAt(targetIndex);
+    scrollAndFocusRow(targetIndex);
   };
+
+  // A queued focus target the DOM lookup missed is a row the virtual window
+  // has not mounted: resolve it in the sorted rows, scroll it into the
+  // window, and focus it once mounted. Absent rows report false so the
+  // caller keeps its container fallback.
+  const focusPendingTarget = (target: PendingFocusTarget): boolean => {
+    const index = target.kind === "name"
+      ? files.findIndex((file) => file.name === target.name)
+      : files.findIndex((file) => file.path === target.path);
+    if (index < 0) return false;
+    scrollAndFocusRow(index);
+    return true;
+  };
+
+  useLayoutEffect(() => {
+    registerFocusTarget(focusPendingTarget);
+  });
 
   const meta: FileTableMeta = {
     selected,

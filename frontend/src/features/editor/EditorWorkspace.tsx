@@ -304,9 +304,11 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
   }
 
   function leave(): void {
-    // Only the discard form submits here, and it renders only for a pending
-    // leave target (retained through the exit transition), so it is set.
-    const target = confirmLeave!;
+    // The discard form stays mounted (and clickable) through the modal's
+    // exit transition, after Escape has already cleared the target; a late
+    // submit then has nothing to leave for.
+    if (!confirmLeave) return;
+    const target = confirmLeave;
     allowLeave.current = true;
     if (target === "__logout__") {
       setAuthOverlay("logout");

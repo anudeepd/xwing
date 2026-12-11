@@ -1262,6 +1262,29 @@ describe("file browser coverage edges", () => {
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
   });
 
+  // Placed before the fake-timer motion tests: those strand motion's
+  // module-level frame loop (scheduled on fake timers that never fire
+  // after uninstall), which would freeze the fade this test observes.
+  it("clears the leave fade when a mutation refresh supersedes a navigation", async () => {
+    const held = new Promise(() => {});
+    const calls = await mount({ reduced: false, overrides: { "GET /docs/": () => held } });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(1));
+    await waitFor(() => expect(document.querySelector("#file-list")?.style.opacity).toBe("0"));
+
+    // Deleting supersedes the held navigation; its refresh inherits (and
+    // must clear) the leave state the navigation set.
+    click(document.querySelector('[data-path="/alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    click(document.querySelector('[aria-label="Delete selected"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("1 item deleted"));
+    // The fade reversing is the observable: opacity leaves 0 toward 1 (it
+    // would sit at exactly 0 forever if the leave state were stranded).
+    await waitFor(() => expect(parseFloat(document.querySelector("#file-list")?.style.opacity ?? "0")).toBeGreaterThan(0), { timeout: 5000 });
+  }, 20000);
+
   it("opens documents with and without an editor and honors the leave delay", async () => {
     const assign = vi.fn();
     vi.stubGlobal("location", {
@@ -1966,6 +1989,27 @@ describe("file browser coverage edges", () => {
     await waitFor(() => expect(document.querySelector("#parallel-menu")).toBeNull());
   });
 
+  it("ignores Escape in the account menu while a modal dialog is on screen", async () => {
+    await mount({ overrides: { "MKCOL /fresh/": () => new Promise(() => {}) } });
+    click(document.querySelector(".account-trigger"));
+    await waitFor(() => expect(document.querySelector("#account-menu")).not.toBeNull());
+    // Keyboard-style activation: no pointerdown outside, so the account
+    // menu stays open behind the dialog it launches.
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    expect(document.querySelector("#account-menu")).not.toBeNull();
+    setInputValue(document.querySelector(".modal input"), "fresh");
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".modal .modal-actions button:last-child")?.disabled).toBe(true));
+    document.querySelector(".modal input")?.focus();
+
+    key(document.querySelector(".modal"), "Escape");
+    expect(document.querySelector(".modal")).not.toBeNull();
+    expect(document.querySelector("#account-menu")).not.toBeNull();
+    expect(document.querySelector(".account-trigger")).not.toBe(document.activeElement);
+    expect(document.querySelector(".modal")?.contains(document.activeElement)).toBe(true);
+  });
+
   it("recomputes rail clearance after a resize", async () => {
     await mount();
     const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
@@ -2322,28 +2366,86 @@ describe("file browser coverage edges", () => {
   });
 
   it("drops the stale of two overlapping refresh failures and surfaces the current one", async () => {
+    // Independently controlled failures: the navigation (superseded) and
+    // the mutation refresh (current) fetch different keys, so neither
+    // shares the other's promise or error.
+    let rejectDocs;
+    const docsPending = new Promise((_resolve, reject) => { rejectDocs = reject; });
     let rejectRefresh;
-    const pending = new Promise((_resolve, reject) => { rejectRefresh = reject; });
-    const calls = await mount({ overrides: { "GET /": () => pending } });
+    const refreshPending = new Promise((_resolve, reject) => { rejectRefresh = reject; });
+    const calls = await mount({
+      overrides: { "GET /docs/": () => docsPending, "GET /": () => refreshPending },
+    });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(1));
+
+    // A mutation refresh supersedes the navigation while it is in flight.
     click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
     await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
     const form = document.querySelector("form.modal");
     setInputValue(form.querySelector("input"), "fresh");
     submit(form);
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
-    await waitFor(() => expect(calls.filter(call => call === "GET /").length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
 
-    // A second mutation completes while the first refresh is still in
-    // flight; its refresh supersedes the first.
-    click(document.querySelector('[data-path="/alpha.txt"]'));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
-    click(document.querySelector('[aria-label="Delete selected"]'));
+    // The current failure surfaces first; the stale one must not replace it.
+    rejectRefresh(new Error("current exploded"));
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("current exploded"));
+    rejectDocs(new Error("stale exploded"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.querySelector(".state-panel")?.textContent).toContain("current exploded");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("stale exploded");
+  });
+
+  it("ignores a superseded mutation refresh failure", async () => {
+    let rejectRefresh;
+    const refreshPending = new Promise((_resolve, reject) => { rejectRefresh = reject; });
+    let rejectShared;
+    const sharedPending = new Promise((_resolve, reject) => { rejectShared = reject; });
+    const calls = await mount({
+      overrides: {
+        "GET /": () => refreshPending,
+        "GET /docs": () => sharedPending,
+        "GET /docs/": () => directoryResponse({
+          ...bootstrap,
+          path: "/docs",
+          breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+          files: [],
+        }),
+      },
+    });
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
     await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
-    click(confirmModal());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
 
-    rejectRefresh(new Error("refresh exploded"));
-    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("refresh exploded"));
+    // Navigating supersedes the held refresh; its later failure is stale.
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(document.title).toBe("X-wing — /docs"));
+    rejectRefresh(new Error("stale refresh exploded"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.title).toBe("X-wing — /docs");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("stale refresh exploded");
+
+    // Two overlapping refreshes of this folder share one fetch; rejecting
+    // it runs the superseded one's catch first (dropped), then the current
+    // one's, which surfaces the error.
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    setInputValue(document.querySelector("form.modal input"), "one");
+    submit(document.querySelector("form.modal"));
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs")).toHaveLength(1));
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    setInputValue(document.querySelector("form.modal input"), "two");
+    submit(document.querySelector("form.modal"));
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    rejectShared(new Error("shared exploded"));
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("shared exploded"));
   });
 
   it("fetches a folder once under its canonical path and retries pushes with the filter dropped", async () => {
@@ -2371,9 +2473,66 @@ describe("file browser coverage edges", () => {
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(window.location.pathname).toBe("/docs/");
     expect(filter.value).toBe("");
-    // One failed fetch + one retry fetch; the canonical cache seed serves
-    // the view's own query key, so arriving does not fetch a third time.
-    expect(calls.filter(call => call === "GET /docs/")).toHaveLength(2);
+    // One failed fetch + one retry fetch, both under the alias; the
+    // canonical cache seed serves the view's own query key, so arriving
+    // fetches neither a third alias time nor once slashless.
+    expect(calls.filter(call => call.startsWith("GET /docs"))).toEqual(["GET /docs/", "GET /docs/"]);
+  });
+
+  it("does not seed an older alias snapshot over newer canonical data", async () => {
+    const docs = (listings) => directoryResponse({
+      ...bootstrap,
+      path: "/docs",
+      breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+      files: listings,
+    });
+    const newer = { name: "newer.txt", path: "/docs/newer.txt", kind: "file", size: 1, modified: "2026-08-01T11:00:00Z", editable: false };
+    let docsCalls = 0;
+    let releaseAlias;
+    const aliasHeld = new Promise(resolve => { releaseAlias = () => resolve(docs([])); });
+    let releaseMutation;
+    const mutationHeld = new Promise(resolve => { releaseMutation = () => resolve(docs([newer])); });
+    const calls = await mount({
+      overrides: {
+        "GET /docs/": () => {
+          docsCalls += 1;
+          return docsCalls === 1 ? docs([]) : aliasHeld;
+        },
+        "GET /docs": () => mutationHeld,
+        "GET /": () => new Promise(() => {}),
+      },
+    });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(document.title).toBe("X-wing — /docs"));
+
+    // A mutation refresh for this folder starts (its fetch will land newer
+    // canonical data), then Back (held) and Forward to the alias (held)
+    // supersede it; the view still observes the canonical key throughout.
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs")).toHaveLength(1));
+    window.history.pushState({}, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
+    window.history.pushState({}, "", "/docs/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(2));
+
+    // The superseded mutation fetch lands its newer snapshot in the
+    // canonical cache while the alias fetch is still in flight.
+    releaseMutation();
+    await waitFor(() => expect(document.querySelector('[data-path="/docs/newer.txt"]')).not.toBeNull());
+
+    // The alias response is an older snapshot; seeding it must not roll
+    // the canonical listing back.
+    releaseAlias();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(document.querySelector('[data-path="/docs/newer.txt"]')).not.toBeNull();
+    expect(document.querySelector(".state-panel")).toBeNull();
   });
 
   it("prunes a background refresh to survivors and keeps their range anchor", async () => {
@@ -2402,6 +2561,47 @@ describe("file browser coverage edges", () => {
     const other = document.querySelector('[data-path="/other/"]');
     other.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("3 selected"));
+  });
+
+  it("closes a delete confirmation whose captured paths vanished from the listing", async () => {
+    UploadXHR.all = [];
+    vi.stubGlobal("XMLHttpRequest", UploadXHR);
+    let refreshCalls = 0;
+    const calls = await mount({
+      overrides: {
+        "GET /": () => {
+          refreshCalls += 1;
+          return directoryResponse({
+            ...bootstrap,
+            files: refreshCalls === 1 ? files.filter(file => file.name !== "beta.txt") : bootstrap.files,
+          });
+        },
+        "POST /_upload/init": () => ({ body: { upload_id: "up", chunk_size: 1024, concurrency: 1, size: 6 } }),
+        "POST /_upload/up/complete": () => ({ body: { path: "fresh.txt", size: 6 } }),
+      },
+    });
+    const beta = document.querySelector('[data-path="/beta.txt"]');
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
+    click(document.querySelector('[aria-label="Delete selected"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("Delete 2 items?"));
+
+    // A completed upload refreshes quietly even under the dialog; that
+    // refresh removes beta (and prunes the selection) behind the
+    // confirmation that captured both paths.
+    const input = document.querySelector('input[type="file"]:not([webkitdirectory])');
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["abcdef"], "fresh.txt")] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => expect(document.querySelector('[data-path="/beta.txt"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    expect(calls.filter(call => call.includes("/_bulk/delete") || call.startsWith("DELETE"))).toHaveLength(0);
+    expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected");
+    expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull();
   });
 
   it("rejects a second zip request dispatched while the first is pending", async () => {
@@ -2560,12 +2760,22 @@ describe("file browser coverage edges", () => {
       expect(firstVisible).not.toBeNull();
       expect(document.querySelector('.file-row[tabindex="0"]')).toBe(firstVisible);
 
-      // End scrolls the last row into the window and focuses it there.
+      // End scrolls the last row into the window and focuses it there. The
+      // scroller's own scrollTo does the scrolling (as a browser's would);
+      // removing the virtualizer scroll would leave the row unmounted.
+      const scrollTops = [];
+      // jsdom reports no layout height; the spacer a browser would scroll
+      // is 150 rows tall, so say so on the scroller instance.
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
       firstVisible.focus();
       key(firstVisible, "End");
-      scroller.scrollTop = 5800;
-      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       await waitFor(() => expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt"));
+      expect(scrollTops.length).toBeGreaterThan(0);
     } finally {
       delete HTMLElement.prototype.clientHeight;
     }
@@ -2586,6 +2796,127 @@ describe("file browser coverage edges", () => {
     first.focus();
     key(first, "End");
     expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt");
+  });
+
+  it("scrolls a renamed row into the virtual window and focuses it there", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    const renamedFiles = [
+      ...manyFiles.slice(1),
+      { name: "zzz-renamed.txt", path: "/zzz-renamed.txt", kind: "file", size: 1, modified: "2026-08-01T11:00:00Z", editable: false },
+    ];
+    await mount({
+      bootstrapData: { ...bootstrap, files: manyFiles },
+      overrides: { "GET /": () => directoryResponse({ ...bootstrap, files: renamedFiles }) },
+    });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+      expect(document.querySelector('[data-path="/zzz-renamed.txt"]')).toBeNull();
+
+      const first = document.querySelector('[data-path="/file-0.txt"]');
+      first.focus();
+      key(first, "F2");
+      await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("Rename file-0.txt"));
+      setInputValue(document.querySelector(".modal input"), "zzz-renamed.txt");
+      // Hold animation frames from here on so the test decides when the
+      // scroll lands, the way a browser's own scroll event would between
+      // the two frames. (Installed late: the dialog's own entrance needs
+      // frames to mount at all.)
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      click(confirmModal());
+      await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Renamed to zzz-renamed.txt"));
+
+      const scroller = document.querySelector(".file-table");
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/zzz-renamed.txt") break;
+        scroller.scrollTop = 6300;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(document.querySelector('[data-path="/zzz-renamed.txt"]')).not.toBeNull();
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/zzz-renamed.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
+  it("scrolls the survivor back into the virtual window after a delete refresh", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    let releaseRefresh;
+    const refreshHeld = new Promise(resolve => {
+      releaseRefresh = () => resolve(directoryResponse({
+        ...bootstrap,
+        files: manyFiles.filter(file => file.path !== "/file-2.txt"),
+      }));
+    });
+    await mount({
+      bootstrapData: { ...bootstrap, files: manyFiles },
+      overrides: { "GET /": () => refreshHeld },
+    });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+
+      const third = document.querySelector('[data-path="/file-2.txt"]');
+      third.focus();
+      key(third, "Delete");
+      await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      click(confirmModal());
+      await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("1 item deleted"));
+
+      // While the refresh is held, scroll away so the survivor is unmounted
+      // when the refreshed listing lands.
+      const scroller = document.querySelector(".file-table");
+      scroller.scrollTop = 5800;
+      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await waitFor(() => expect(document.querySelector('[data-path="/file-3.txt"]')).toBeNull());
+      releaseRefresh();
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/file-3.txt") break;
+        scroller.scrollTop = 0;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/file-3.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
   });
 
   it("shows the folder-name validation from the field validator on an empty submit", async () => {

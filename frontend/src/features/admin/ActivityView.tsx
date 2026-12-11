@@ -2,10 +2,11 @@ import React, { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { Badge, Button, Group, NativeSelect, Paper, TextInput, Title } from "@mantine/core";
 import { useForm } from "@tanstack/react-form";
-import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import { createColumnHelper, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { formatDate } from "../../format";
 import { activityDetails, activityLabel, DEFAULT_ACTIVITY_FILTERS } from "./api";
 import type { ActivityEvent, ActivityFilters, ActivitySummary } from "./api";
+import { AdminTable } from "./AdminTable";
 
 function ActivityActionCell({ event }: { event: ActivityEvent }): React.JSX.Element {
   const detail = activityDetails(event);
@@ -40,6 +41,8 @@ export interface ActivityViewProps {
   purging?: boolean;
   /** True while the rows on screen are the previous filter's payload. */
   previousData?: boolean;
+  /** True while a filter request is in flight (clears when it settles). */
+  loading: boolean;
 }
 
 export function ActivityView({
@@ -50,6 +53,7 @@ export function ActivityView({
   onPurge,
   purging = false,
   previousData = false,
+  loading,
 }: ActivityViewProps): React.JSX.Element {
   const [draft, setDraft] = useState<ActivityFilters>(filters);
   const [prevFilters, setPrevFilters] = useState<ActivityFilters>(filters);
@@ -265,37 +269,18 @@ export function ActivityView({
         </form>
       </div>
 
-      <div className="table-wrap" data-previous-data={previousData || undefined} aria-busy={previousData || undefined}>
-        <table className="activity-table admin-table">
-          <thead>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <th key={header.id} scope="col">
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                  </th>
-                ))}
-              </tr>
-            ))}
-          </thead>
-          <tbody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <tr key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                  ))}
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={5} className="empty-cell">
-                  No activity matches filter.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+      <div className="table-wrap" data-previous-data={previousData || undefined} aria-busy={loading || undefined}>
+        <AdminTable
+          className="activity-table admin-table"
+          table={table}
+          emptyRow={
+            <tr>
+              <td colSpan={5} className="empty-cell">
+                No activity matches filter.
+              </td>
+            </tr>
+          }
+        />
       </div>
     </Paper>
   );

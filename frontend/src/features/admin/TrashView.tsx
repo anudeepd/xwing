@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Group, Paper, Title } from "@mantine/core";
-import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import { createColumnHelper, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { formatBytes, formatDate } from "../../format";
 import type { TrashItem, TrashTransaction } from "./api";
+import { AdminTable } from "./AdminTable";
 
 /** First three deleted paths, with a `+N more` tail past that. */
 export function trashPathsPreview(transaction: TrashTransaction): string {
@@ -203,38 +204,18 @@ export function TrashView({
         Select deleted transactions to restore in bulk. Deleted items stay here until restored or permanently removed.
       </p>
       <div className="table-wrap">
-        <table className="trash-table admin-table">
-          <thead>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <th key={header.id} scope="col" className={header.column.id === "select" ? "trash-select-cell" : undefined}>
-                    {flexRender(header.column.columnDef.header, header.getContext())}
-                  </th>
-                ))}
-              </tr>
-            ))}
-          </thead>
-          <tbody>
-            {table.getRowModel().rows.length ? (
-              table.getRowModel().rows.map((row) => (
-                <tr key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className={cell.column.id === "select" ? "trash-select-cell" : undefined}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  ))}
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={6} className="empty-cell">
-                  Trash is empty. Deleted items stay recoverable here until restored or purged.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <AdminTable
+          className="trash-table admin-table"
+          table={table}
+          columnClassName={(columnId) => (columnId === "select" ? "trash-select-cell" : undefined)}
+          emptyRow={
+            <tr>
+              <td colSpan={6} className="empty-cell">
+                Trash is empty. Deleted items stay recoverable here until restored or purged.
+              </td>
+            </tr>
+          }
+        />
       </div>
     </Paper>
   );
