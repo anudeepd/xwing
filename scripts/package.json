@@ -15,7 +15,7 @@
     "test:coverage": "vitest run scripts/tests --environment jsdom --root .. --coverage --coverage.provider=v8 --coverage.include='frontend/src/**' --coverage.reporter=lcov --coverage.reportsDirectory=scripts/coverage --coverage.thresholds.lines=100 --coverage.thresholds.branches=100",
     "test:e2e": "playwright test",
     "test:e2e:coverage": "playwright test --config=playwright.coverage.config.ts",
-    "test:e2e:update": "playwright test --project=chromium --update-snapshots",
+    "test:e2e:update": "playwright test --project=chromium --update-snapshots=all",
     "typecheck": "tsc --noEmit -p ../tsconfig.json"
   },
   "devDependencies": {

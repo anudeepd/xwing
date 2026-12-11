@@ -1,9 +1,12 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta name="theme-color" content="#080b12"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6fa"/>
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#080b12"/>
+  <script src="{{ asset("color-scheme.js") }}"></script>
   <title>X-wing — {{ current_path }}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg"/>
   <link rel="preload" href="{{ asset("fonts/inter-latin-var.woff2") }}" as="font" type="font/woff2" crossorigin/>
@@ -13,7 +16,7 @@
 </head>
 <body class="xw-browser" data-user="{{ user }}" data-auth-idle-timeout="{{ auth_idle_timeout }}">
   <div id="xwing-root"></div>
-  <div role="region" aria-label="Loading"><div class="boot-loading h-full flex flex-col items-center justify-center gap-2 bg-xw-bg text-xw-muted font-sans fixed inset-0 z-modal pointer-events-none transition-opacity duration-[180ms] ease-out before:content-[''] before:w-[26px] before:h-[26px] before:flex-none before:rounded-full before:border-2 before:border-solid before:border-[#403769] before:border-t-xw-accent-hi before:animate-[xw-spin_.8s_linear_infinite] [&.out]:opacity-0 [&.out]:pointer-events-none" role="status">Opening X-wing…</div></div>
+  <div role="region" aria-label="Loading"><div class="boot-loading" role="status">Opening X-wing…</div></div>
   <script type="application/json" id="xwing-bootstrap">{{ bootstrap_json | safe }}</script>
   <script type="module" src="{{ asset("app.js") }}"></script>
 </body>

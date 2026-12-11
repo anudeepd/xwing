@@ -3,8 +3,6 @@ import { createRoot } from "../../frontend/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthOverlay } from "../../frontend/src/auth-overlay";
-import { trapFocus } from "../../frontend/src/focus-trap";
-import { useModalFocus } from "../../frontend/src/keyboard";
 import { formatBytes, formatDate, prefersReducedMotion } from "../../frontend/src/format";
 import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 import {
@@ -23,9 +21,14 @@ import {
   startAuthIdleTimer,
 } from "../../frontend/src/shared.js";
 import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src/sort";
-import { Tooltip } from "../../frontend/src/tooltip";
 import { encodePath, parseBootstrap } from "../../frontend/src/types";
 import type { XwingBootstrapV1, XwingFile } from "../../frontend/src/types";
+import { renderVars } from "../../frontend/src/mantine-vars";
+import { useScrollLock } from "../../frontend/src/use-scroll-lock";
+import { Providers } from "../../frontend/src/providers";
+import { FileIcon } from "../../frontend/src/features/files/FileIcon";
+import { createAdminApi, type AuthFetch } from "../../frontend/src/features/admin/api";
+import { authFetch, fetchDirectory } from "../../frontend/src/features/files/api";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -171,142 +174,6 @@ describe("sort and selection edges", () => {
     expect(selectionRange(files, "/a", 9)).toEqual(["/a", "/b"]);
     expect(nearestSurvivor(files, [])).toBeNull();
     expect(nearestSurvivor(files, ["/a", "/b"])).toBeNull();
-  });
-});
-
-describe("modal focus trap", () => {
-  beforeEach(() => {
-    vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function () {
-      return [{ width: 10, height: 10 } as DOMRect] as unknown as DOMRectList;
-    });
-  });
-
-  it("moves focus inside, wraps Tab in both directions and restores the opener", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root">
-        <button id="first">First</button>
-        <button id="auto" data-autofocus>Auto</button>
-        <a id="last" href="#last">Last</a>
-      </div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    const first = document.getElementById("first")!;
-    const auto = document.getElementById("auto")!;
-    const last = document.getElementById("last")!;
-    const onEscape = vi.fn();
-    opener.focus();
-
-    const teardown = trapFocus(root, { onEscape });
-    expect(document.activeElement).toBe(auto);
-
-    last.focus();
-    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(forward);
-    expect(forward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(first);
-
-    first.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
-    root.dispatchEvent(backward);
-    expect(backward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(last);
-
-    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    root.dispatchEvent(escape);
-    expect(escape.defaultPrevented).toBe(true);
-    expect(onEscape).toHaveBeenCalledOnce();
-
-    teardown();
-    expect(document.activeElement).toBe(opener);
-  });
-
-  it("keeps focus contained for an empty modal and honors shouldRestore", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root"><button disabled>Disabled</button></div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    opener.focus();
-    const shouldRestore = vi.fn(() => false);
-    const teardown = trapFocus(root, { shouldRestore });
-
-    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(tab);
-    expect(tab.defaultPrevented).toBe(true);
-    (document.activeElement as HTMLElement | null)?.blur();
-    teardown();
-    expect(shouldRestore).toHaveBeenCalledOnce();
-    expect(document.activeElement).not.toBe(opener);
-  });
-
-  it("ignores other keys and pulls focus back in from outside", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root"><button id="first">First</button><button id="last">Last</button></div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    const first = document.getElementById("first")!;
-    const last = document.getElementById("last")!;
-    const teardown = trapFocus(root);
-
-    const ignored = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
-    root.dispatchEvent(ignored);
-    expect(ignored.defaultPrevented).toBe(false);
-
-    opener.focus();
-    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(forward);
-    expect(forward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(first);
-
-    opener.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
-    root.dispatchEvent(backward);
-    expect(backward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(last);
-    teardown();
-  });
-
-  it("opens without a previously focused element", () => {
-    document.body.innerHTML = '<div id="root"><button>Only</button></div>';
-    const root = document.getElementById("root")!;
-    Object.defineProperty(document, "activeElement", { configurable: true, get: () => null });
-    try {
-      const teardown = trapFocus(root);
-      teardown();
-    } finally {
-      delete (document as unknown as { activeElement?: unknown }).activeElement;
-    }
-  });
-});
-
-describe("modal focus hook", () => {
-  it("covers a detached root and a non-dismissible Escape", async () => {
-    const onDismiss = vi.fn();
-    function Detached() {
-      useModalFocus(onDismiss);
-      return createElement("span", null, "nothing");
-    }
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(createElement(Detached)));
-    expect(container.textContent).toBe("nothing");
-
-    function Locked() {
-      const ref = useModalFocus<HTMLDivElement>(onDismiss, false);
-      return createElement("div", { ref }, createElement("button", null, "OK"));
-    }
-    await act(async () => root.render(createElement(Locked)));
-    await act(async () => {
-      container.querySelector("div")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(onDismiss).not.toHaveBeenCalled();
-    await act(async () => root.unmount());
   });
 });
 
@@ -514,42 +381,9 @@ describe("shared session and handover helpers", () => {
   });
 });
 
-describe("tooltip and auth overlay", () => {
+describe("auth overlay", () => {
   beforeEach(() => {
     window.matchMedia = vi.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
-  });
-
-  it("positions a top and bottom hint, follows the viewport and dismisses with Escape", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    const render = async (side: "top" | "bottom") => {
-      await act(async () => {
-        root.render(createElement(Tooltip, { label: "Hint", side }, createElement("button", null, "Open")));
-      });
-    };
-    await render("top");
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => ({ left: 100, top: 100, width: 20, height: 20, right: 120, bottom: 120, x: 100, y: 100, toJSON() {} });
-    const button = container.querySelector("button")!;
-    await act(async () => button.focus());
-    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
-    Object.defineProperty(tip, "offsetWidth", { configurable: true, value: 40 });
-    Object.defineProperty(tip, "offsetHeight", { configurable: true, value: 18 });
-    window.dispatchEvent(new Event("scroll"));
-    window.dispatchEvent(new Event("resize"));
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    });
-    expect(document.querySelector("[role=tooltip]")).toBeNull();
-
-    button.blur();
-    await render("bottom");
-    const bottomAnchor = container.querySelector(".inline-flex") as HTMLElement;
-    bottomAnchor.getBoundingClientRect = () => ({ left: 100, top: 100, width: 20, height: 20, right: 120, bottom: 120, x: 100, y: 100, toJSON() {} });
-    await act(async () => container.querySelector("button")!.focus());
-    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
-    await act(async () => root.unmount());
   });
 
   it("renders the expired action and the logout message without an action", async () => {
@@ -565,32 +399,141 @@ describe("tooltip and auth overlay", () => {
     expect(container.querySelector("button")).toBeNull();
     await act(async () => root.unmount());
   });
+});
 
-  it("snaps tooltip pixels when the device ratio is unavailable", async () => {
+describe("mantine build-time variables", () => {
+  it("renders the merged xwing scale for both colour schemes", () => {
+    const css = renderVars();
+    expect(css).toContain('[data-mantine-color-scheme="dark"]');
+    expect(css).toContain('[data-mantine-color-scheme="light"]');
+    expect(css).toContain("--mantine-color-xwing-6:");
+    expect(css.endsWith("\n")).toBe(true);
+  });
+});
+
+describe("scroll lock without a scrollbar", () => {
+  it("locks overflow without padding compensation when no scrollbar shows", async () => {
+    function Locked() {
+      useScrollLock(true);
+      return createElement("div", null, "locked");
+    }
+    Object.defineProperty(document.documentElement, "clientWidth", {
+      configurable: true,
+      get: () => window.innerWidth,
+    });
+    try {
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(createElement(Locked)));
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(document.documentElement.style.paddingRight).toBe("");
+      await act(async () => root.unmount());
+      expect(document.documentElement.style.overflow).toBe("");
+    } finally {
+      delete (document.documentElement as unknown as { clientWidth?: number }).clientWidth;
+      document.documentElement.style.overflow = "";
+      document.documentElement.style.paddingRight = "";
+    }
+  });
+});
+
+describe("file icons", () => {
+  it("picks the glyph and extents for every file kind", async () => {
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
-    await act(async () => root.render(createElement(Tooltip, { label: "Hint" }, createElement("button", null, "Open"))));
-    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 0 });
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => ({ left: 10, top: 10, width: 20, height: 20, right: 30, bottom: 30, x: 10, y: 10, toJSON() {} });
-    await act(async () => container.querySelector("button")!.focus());
-    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
-    Object.defineProperty(tip, "offsetWidth", { configurable: true, value: 40 });
-    Object.defineProperty(tip, "offsetHeight", { configurable: true, value: 18 });
-    window.dispatchEvent(new Event("resize"));
+    const cases: Array<[XwingFile, string]> = [
+      [file("docs", { kind: "directory", size: null }), "tabler-icon-folder-filled"],
+      [file("paper.PDF"), "tabler-icon-file-type-pdf"],
+      [file("bundle.zip"), "tabler-icon-file-zip"],
+      [file("bundle.tar.gz"), "tabler-icon-archive"],
+      [file("photo.png"), "tabler-icon-photo"],
+      [file("song.mp3"), "tabler-icon-music"],
+      [file("clip.mp4"), "tabler-icon-video"],
+      [file("app.ts", { editable: false }), "tabler-icon-file-code"],
+      [file("mystery.zzz", { editable: true }), "tabler-icon-file-code"],
+      [file("notes.txt", { editable: false }), "tabler-icon-file-text"],
+      [file("blob.bin", { editable: false }), "tabler-icon-file"],
+      [file("LICENSE", { editable: false }), "tabler-icon-file"],
+      [file(".hidden", { editable: false }), "tabler-icon-file"],
+    ];
+    for (const [candidate, iconClass] of cases) {
+      await act(async () => root.render(
+        createElement(Providers, null, createElement(FileIcon, { file: candidate })),
+      ));
+      expect(container.querySelector(`.${iconClass}`), candidate.name).not.toBeNull();
+    }
     await act(async () => root.unmount());
   });
+});
 
-  it("skips positioning when the anchor has no box", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(createElement(Tooltip, { label: "Hint" }, createElement("button", null, "Open"))));
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => null as unknown as DOMRect;
-    await act(async () => container.querySelector("button")!.focus());
-    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
-    await act(async () => root.unmount());
+describe("admin api client without signals", () => {
+  it("omits the signal when the caller has none and defaults an empty scope", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const authFetchStub: AuthFetch = async (input, init) => {
+      calls.push({ url: String(input), init });
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+    };
+    const api = createAdminApi(authFetchStub);
+
+    await api.getMetrics();
+    await api.getUsers();
+    await api.getActivity({ username: "alice", since: "2026-01-01", scope: "" });
+    await api.getTrash();
+
+    expect(calls.map(call => call.url)).toEqual([
+      "/api/admin/metrics",
+      "/api/admin/users",
+      expect.stringContaining("/api/admin/activity?"),
+      "/api/admin/trash",
+    ]);
+    for (const call of calls) expect(call.init?.signal).toBeUndefined();
+    const params = new URLSearchParams(calls[2]!.url.split("?")[1]);
+    expect(params.get("scope")).toBe("file");
+    expect(params.get("username")).toBe("alice");
+    expect(params.get("since")).toBe("2026-01-01T00:00:00+00:00");
+    expect(calls[3]?.init?.cache).toBe("no-store");
+
+    const controller = new AbortController();
+    await api.getTrash(controller.signal);
+    expect(calls[calls.length - 1]?.init?.signal).toBe(controller.signal);
+  });
+});
+
+describe("file api fetches", () => {
+  it("treats a malformed response URL as a plain response, not a login", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      url: "http://[",
+      headers: new Headers(),
+    })));
+    const response = await authFetch("/alpha.txt");
+    expect(response.status).toBe(200);
+  });
+
+  it("reads a directory without a caller signal", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      url: "http://xwing.test/",
+      headers: new Headers({ "content-type": "application/vnd.xwing.directory+json" }),
+      json: async () => bootstrap,
+      signal: init?.signal,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchDirectory("/")).resolves.toBe(bootstrap);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeUndefined();
   });
 });

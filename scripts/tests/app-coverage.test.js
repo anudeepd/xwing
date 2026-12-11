@@ -148,6 +148,8 @@ async function mount({
   bootstrapJson = null,
   sortValue = null,
   idle = 0,
+  visibility = "visible",
+  installObserver = true,
 } = {}) {
   vi.resetModules();
   window.__xwingAppRoot?.unmount();
@@ -168,16 +170,19 @@ async function mount({
     <script id="xwing-bootstrap" type="application/json">${bootstrapJson ?? JSON.stringify(bootstrapData)}</script>
   `;
   window.matchMedia = () => ({ matches: reduced, addEventListener() {}, removeEventListener() {} });
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: visibility });
   vi.stubGlobal("localStorage", {
     getItem: vi.fn(() => sortValue),
     setItem: vi.fn(),
     removeItem: vi.fn(),
   });
-  globalThis.ResizeObserver = class {
-    observe() {}
-    disconnect() {}
-  };
+  globalThis.ResizeObserver = installObserver
+    ? class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    : undefined;
   globalThis.requestAnimationFrame = callback => {
     const handle = setTimeout(() => callback(Date.now()), 0);
     return handle;
@@ -258,24 +263,24 @@ describe("file browser coverage edges", () => {
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     click(document.querySelector(".selection-actions .button.ghost"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
 
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.body, "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.body, "Delete");
@@ -313,7 +318,7 @@ describe("file browser coverage edges", () => {
     key(alpha, " ");
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(alpha, " ");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     key(alpha, "Escape");
 
     key(alpha, "F2");
@@ -353,7 +358,7 @@ describe("file browser coverage edges", () => {
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     await new Promise(resolve => setTimeout(resolve, 30));
     key(document.body, "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
 
     await mount();
     alpha = document.querySelector('[data-path="/alpha.txt"]');
@@ -379,7 +384,7 @@ describe("file browser coverage edges", () => {
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.querySelector(".file-surface"), "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("creates, renames and deletes through every error path", async () => {
@@ -489,8 +494,10 @@ describe("file browser coverage edges", () => {
       [...document.querySelectorAll(".toast")].some(toast => toast.textContent.includes("1 item restored")),
     ).toBe(true));
 
-    click(document.querySelector(".selection-actions .button.ghost"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    // The selection bar only mounts while something is selected, and the
+    // delete above already cleared the selection: there is no Clear button
+    // to click and no pill to read "0 selected" from any more.
+    expect(document.querySelector(".selection-pill")).toBeNull();
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click(document.querySelector('[aria-label="Delete selected"]'));
@@ -618,7 +625,9 @@ describe("file browser coverage edges", () => {
     docs.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("unexpected response"));
     click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
-    await waitFor(() => expect(document.querySelector(".state-panel")).toBeNull());
+    // Retry re-reads the failed folder cleanly: /docs/ loads empty, so the
+    // error panel is replaced by the empty-folder panel (also .state-panel).
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("This folder is empty"));
 
     await mount({ overrides, reduced: false });
     await waitFor(() => expect(document.querySelector('[data-path="/other/"]')).not.toBeNull());
@@ -626,7 +635,7 @@ describe("file browser coverage edges", () => {
     other.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("Request failed (500)"));
     click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
-    await waitFor(() => expect(document.querySelector(".state-panel")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("This folder is empty"));
   });
 
   it("drives drag feedback, drop errors and file inputs", async () => {
@@ -726,12 +735,12 @@ describe("file browser coverage edges", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await new Promise(resolve => setTimeout(resolve, 40));
     await waitFor(() => expect(document.querySelector('[data-path="/alpha.txt"]')).toBeNull());
-    expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected");
+    expect(document.querySelector(".selection-pill")).toBeNull();
     for (let index = 0; index < 3; index += 1) {
       document.dispatchEvent(new Event("visibilitychange"));
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    expect(document.body.textContent).toContain("Couldn't refresh");
+    expect(document.body.textContent).toContain("Couldn’t refresh");
   });
 
   it("shows auth on a directory 401 and tolerates a bad saved sort", async () => {
@@ -902,6 +911,26 @@ describe("file browser coverage edges", () => {
     document.body.innerHTML = `<script id="xwing-bootstrap" type="application/json">${JSON.stringify(bootstrap)}</script>`;
     await import("../../frontend/src/app.tsx?app-missing-root");
     await waitFor(() => expect(document.querySelector(".boot-error")).not.toBeNull());
+  });
+
+  it("shows the generic startup message when the failure is not an Error", async () => {
+    vi.resetModules();
+    window.__xwingAppRoot?.unmount();
+    window.__xwingAppRoot = undefined;
+    document.body.innerHTML = `
+      <div id="xwing-root"></div>
+      <script id="xwing-bootstrap" type="application/json">{"version":1}</script>
+    `;
+    window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+    const parse = vi.spyOn(JSON, "parse").mockImplementation(() => { throw "boom"; });
+    try {
+      await import("../../frontend/src/app.tsx?app-non-error");
+    } finally {
+      parse.mockRestore();
+    }
+    await waitFor(() => expect(document.querySelector(".boot-error")?.textContent).toContain("Something went wrong"));
   });
 
   it("shows the empty folder and filtered-empty states", async () => {
@@ -1233,6 +1262,29 @@ describe("file browser coverage edges", () => {
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
   });
 
+  // Placed before the fake-timer motion tests: those strand motion's
+  // module-level frame loop (scheduled on fake timers that never fire
+  // after uninstall), which would freeze the fade this test observes.
+  it("clears the leave fade when a mutation refresh supersedes a navigation", async () => {
+    const held = new Promise(() => {});
+    const calls = await mount({ reduced: false, overrides: { "GET /docs/": () => held } });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(1));
+    await waitFor(() => expect(document.querySelector("#file-list")?.style.opacity).toBe("0"));
+
+    // Deleting supersedes the held navigation; its refresh inherits (and
+    // must clear) the leave state the navigation set.
+    click(document.querySelector('[data-path="/alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    click(document.querySelector('[aria-label="Delete selected"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("1 item deleted"));
+    // The fade reversing is the observable: opacity leaves 0 toward 1 (it
+    // would sit at exactly 0 forever if the leave state were stranded).
+    await waitFor(() => expect(parseFloat(document.querySelector("#file-list")?.style.opacity ?? "0")).toBeGreaterThan(0), { timeout: 5000 });
+  }, 20000);
+
   it("opens documents with and without an editor and honors the leave delay", async () => {
     const assign = vi.fn();
     vi.stubGlobal("location", {
@@ -1461,17 +1513,17 @@ describe("file browser coverage edges", () => {
     click(alpha);
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     click([...document.querySelectorAll("button")].find(button => button.textContent === "Clear"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     expect(document.activeElement).toBe(alpha);
 
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click(document.querySelector('[aria-label="Deselect all"]'));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click([...document.querySelectorAll("button")].find(button => button.textContent === "Clear"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("sorts by three columns and keeps the priority labels", async () => {
@@ -1708,12 +1760,19 @@ describe("file browser coverage edges", () => {
     const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}]);
     key(document.activeElement, "Tab");
     await waitFor(() => expect(document.activeElement).toBe(modal.querySelector("input")));
-    document.querySelector('[aria-label="New folder"]').focus();
-    key(modal, "Tab");
-    expect(document.activeElement).toBe(modal.querySelector("input"));
+    // Mantine's FocusTrap only intercepts Tab at the modal's boundaries:
+    // Shift+Tab from the first control (the input) wraps to the last action,
+    // instead of pulling focus in from an outside element as the legacy
+    // custom trap did.
+    modal.querySelector("input").focus();
+    key(document.activeElement, "Tab", { shiftKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(actions[1]));
     actions[0].focus();
     key(actions[0], "Tab", { shiftKey: true });
-    expect(document.activeElement).toBe(actions[0]);
+    // Shift+Tab from Cancel moves to the previous control (the input): the
+    // trap drives sequential movement itself rather than only intervening
+    // at the boundaries as the legacy trap did.
+    expect(document.activeElement).toBe(modal.querySelector("input"));
     rects.mockRestore();
     click(actions[0]);
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
@@ -1874,7 +1933,9 @@ describe("file browser coverage edges", () => {
     checkbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, detail: 1 }));
     betaCheckbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     checkbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true, detail: 1 }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toContain("selected"));
+    // Shift-clicking an already-selected row deselects the range from the
+    // anchor (beta), leaving nothing selected — and no selection bar mounted.
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     key(document.querySelector('[data-path="/alpha.txt"]'), "Delete");
     await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
     click(document.querySelector(".modal button"));
@@ -1926,6 +1987,27 @@ describe("file browser coverage edges", () => {
     expect(document.querySelector("#parallel-menu")).not.toBeNull();
     wrap.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
     await waitFor(() => expect(document.querySelector("#parallel-menu")).toBeNull());
+  });
+
+  it("ignores Escape in the account menu while a modal dialog is on screen", async () => {
+    await mount({ overrides: { "MKCOL /fresh/": () => new Promise(() => {}) } });
+    click(document.querySelector(".account-trigger"));
+    await waitFor(() => expect(document.querySelector("#account-menu")).not.toBeNull());
+    // Keyboard-style activation: no pointerdown outside, so the account
+    // menu stays open behind the dialog it launches.
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    expect(document.querySelector("#account-menu")).not.toBeNull();
+    setInputValue(document.querySelector(".modal input"), "fresh");
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".modal .modal-actions button:last-child")?.disabled).toBe(true));
+    document.querySelector(".modal input")?.focus();
+
+    key(document.querySelector(".modal"), "Escape");
+    expect(document.querySelector(".modal")).not.toBeNull();
+    expect(document.querySelector("#account-menu")).not.toBeNull();
+    expect(document.querySelector(".account-trigger")).not.toBe(document.activeElement);
+    expect(document.querySelector(".modal")?.contains(document.activeElement)).toBe(true);
   });
 
   it("recomputes rail clearance after a resize", async () => {
@@ -2071,7 +2153,7 @@ describe("file browser coverage edges", () => {
     expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected");
     document.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => expect(calls).toBe(2));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("focuses the confirm control after a text-dialog failure", async () => {
@@ -2090,5 +2172,890 @@ describe("file browser coverage edges", () => {
     release({ status: 500, body: { detail: "rename failed" } });
     await waitFor(() => expect(document.querySelector(".dialog-error")?.textContent).toContain("rename failed"));
     expect(document.activeElement).toBe(form.querySelector(".modal-actions button:last-child"));
+  });
+
+  it("stays quiet while the tab is hidden and mounts without a ResizeObserver", async () => {
+    const hiddenCalls = await mount({ visibility: "hidden" });
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(hiddenCalls.filter(call => call === "GET /")).toHaveLength(0);
+
+    await mount({ installObserver: false });
+    expect(document.querySelectorAll(".file-row")).toHaveLength(4);
+    expect(document.documentElement.style.getPropertyValue("--xw-rail-clearance")).toBe("0px");
+  });
+
+  it("keeps the parallel picker for inside pointerdowns and closes it on an outside mousedown", async () => {
+    await mount();
+    const trigger = document.querySelector(".parallel-trigger");
+    click(trigger);
+    await waitFor(() => expect(document.querySelector("#parallel-menu")).not.toBeNull());
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(document.querySelector("#parallel-menu")).not.toBeNull();
+    document.querySelector("#parallel-menu").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(document.querySelector("#parallel-menu")).not.toBeNull();
+
+    // Choosing a non-current radio moves the parallel count and closes.
+    click(document.querySelector('#parallel-menu input[value="1"]'));
+    await waitFor(() => expect(document.querySelector("#parallel-menu")).toBeNull());
+    expect(document.querySelector(".parallel-trigger")?.getAttribute("aria-label")).toContain("1");
+
+    click(trigger);
+    await waitFor(() => expect(document.querySelector("#parallel-menu")).not.toBeNull());
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await waitFor(() => expect(document.querySelector("#parallel-menu")).toBeNull());
+  });
+
+  it("focuses the filter on the slash shortcut unless typing", async () => {
+    await mount();
+    const slash = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    document.body.dispatchEvent(slash);
+    expect(slash.defaultPrevented).toBe(true);
+    const filter = document.querySelector('[aria-label="Filter files by name"]');
+    expect(document.activeElement).toBe(filter);
+
+    const typed = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
+    filter.dispatchEvent(typed);
+    expect(typed.defaultPrevented).toBe(false);
+  });
+
+  it("clears the filter from the toolbar button and from the empty state", async () => {
+    await mount();
+    const filter = document.querySelector('[aria-label="Filter files by name"]');
+    setInputValue(filter, "alp");
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(1));
+    click(document.querySelector('[aria-label="Clear filter"]'));
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(4));
+    expect(filter.value).toBe("");
+    expect(document.activeElement).toBe(filter);
+
+    setInputValue(filter, "nothing-matching");
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("No matches"));
+    click(document.querySelector(".state-panel button"));
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(4));
+  });
+
+  it("ignores the Files account link on the files surface", async () => {
+    await mount();
+    click(document.querySelector(".account-trigger"));
+    await waitFor(() => expect(document.querySelector("#account-menu")).not.toBeNull());
+    click(document.querySelector('#account-menu a[href="/"]'));
+    expect(document.querySelector(".xw-app")).not.toBeNull();
+  });
+
+  it("toggles a row checkbox on a keyboard click without moving focus to the row", async () => {
+    await mount();
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    const checkbox = alpha.querySelector("label.row-check input");
+    checkbox.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    expect(document.activeElement).not.toBe(document.querySelector('[data-path="/alpha.txt"]'));
+  });
+
+  it("opens the editor from the menu only on a plain click", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", {
+      ...window.location,
+      assign,
+      href: window.location.href,
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+    });
+    await mount();
+    const trigger = document.querySelector('[aria-label="Actions for alpha.txt"]');
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      click(trigger);
+      await waitFor(() => expect(document.querySelector("#row-actions-menu")).not.toBeNull());
+      const edit = document.querySelector('#row-actions-menu [aria-label="Edit alpha.txt"]');
+      edit.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init }));
+      await waitFor(() => expect(document.querySelector("#row-actions-menu"), JSON.stringify(init)).toBeNull());
+      expect(assign).not.toHaveBeenCalled();
+    }
+    click(trigger);
+    await waitFor(() => expect(document.querySelector("#row-actions-menu")).not.toBeNull());
+    click(document.querySelector('#row-actions-menu [aria-label="Edit alpha.txt"]'));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/alpha.txt?edit"));
+  });
+
+  it("drops stale navigation successes and failures without disturbing the new folder", async () => {
+    let releaseDocs;
+    const docsPending = new Promise(resolve => { releaseDocs = resolve; });
+    await mount({
+      overrides: {
+        "GET /docs/": () => docsPending,
+        "GET /other/": () => directoryResponse({
+          ...bootstrap,
+          path: "/other/",
+          breadcrumbs: [...bootstrap.breadcrumbs, { name: "other", path: "/other/" }],
+          files: [],
+        }),
+      },
+    });
+    document.querySelector('[data-path="/docs/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    document.querySelector('[data-path="/other/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(document.title).toBe("X-wing — /other/"));
+    releaseDocs(directoryResponse({
+      ...bootstrap,
+      path: "/docs/",
+      breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+      files: [],
+    }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.title).toBe("X-wing — /other/");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("Couldn’t open");
+
+    let rejectDocs;
+    const docsFailing = new Promise((_resolve, reject) => { rejectDocs = reject; });
+    await mount({
+      overrides: {
+        "GET /docs/": () => docsFailing,
+        "GET /other/": () => directoryResponse({
+          ...bootstrap,
+          path: "/other/",
+          breadcrumbs: [...bootstrap.breadcrumbs, { name: "other", path: "/other/" }],
+          files: [],
+        }),
+      },
+    });
+    document.querySelector('[data-path="/docs/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    document.querySelector('[data-path="/other/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(document.title).toBe("X-wing — /other/"));
+    rejectDocs(new Error("docs exploded"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.title).toBe("X-wing — /other/");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("Couldn’t open");
+  });
+
+  it("ignores an aborted folder navigation without an error panel", async () => {
+    await mount({
+      overrides: {
+        "GET /docs/": () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          throw error;
+        },
+      },
+    });
+    document.querySelector('[data-path="/docs/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull());
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.querySelector(".state-panel")).toBeNull();
+    expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull();
+  });
+
+  it("surfaces a failed post-create refresh and recovers through retry", async () => {
+    let refreshCalls = 0;
+    await mount({
+      overrides: {
+        "GET /": () => {
+          refreshCalls += 1;
+          return refreshCalls === 1
+            ? { status: 500, body: { detail: "refresh exploded" } }
+            : directoryResponse(bootstrap);
+        },
+      },
+    });
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("refresh exploded"));
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
+    await waitFor(() => expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull());
+  });
+
+  it("drops the stale of two overlapping refresh failures and surfaces the current one", async () => {
+    // Independently controlled failures: the navigation (superseded) and
+    // the mutation refresh (current) fetch different keys, so neither
+    // shares the other's promise or error.
+    let rejectDocs;
+    const docsPending = new Promise((_resolve, reject) => { rejectDocs = reject; });
+    let rejectRefresh;
+    const refreshPending = new Promise((_resolve, reject) => { rejectRefresh = reject; });
+    const calls = await mount({
+      overrides: { "GET /docs/": () => docsPending, "GET /": () => refreshPending },
+    });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(1));
+
+    // A mutation refresh supersedes the navigation while it is in flight.
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
+
+    // The current failure surfaces first; the stale one must not replace it.
+    rejectRefresh(new Error("current exploded"));
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("current exploded"));
+    rejectDocs(new Error("stale exploded"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.querySelector(".state-panel")?.textContent).toContain("current exploded");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("stale exploded");
+  });
+
+  it("ignores a superseded mutation refresh failure", async () => {
+    let rejectRefresh;
+    const refreshPending = new Promise((_resolve, reject) => { rejectRefresh = reject; });
+    let rejectShared;
+    const sharedPending = new Promise((_resolve, reject) => { rejectShared = reject; });
+    const calls = await mount({
+      overrides: {
+        "GET /": () => refreshPending,
+        "GET /docs": () => sharedPending,
+        "GET /docs/": () => directoryResponse({
+          ...bootstrap,
+          path: "/docs",
+          breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+          files: [],
+        }),
+      },
+    });
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
+
+    // Navigating supersedes the held refresh; its later failure is stale.
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(document.title).toBe("X-wing — /docs"));
+    rejectRefresh(new Error("stale refresh exploded"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(document.title).toBe("X-wing — /docs");
+    expect(document.querySelector(".state-panel")?.textContent).not.toContain("stale refresh exploded");
+
+    // Two overlapping refreshes of this folder share one fetch; rejecting
+    // it runs the superseded one's catch first (dropped), then the current
+    // one's, which surfaces the error.
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    setInputValue(document.querySelector("form.modal input"), "one");
+    submit(document.querySelector("form.modal"));
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs")).toHaveLength(1));
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    setInputValue(document.querySelector("form.modal input"), "two");
+    submit(document.querySelector("form.modal"));
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    rejectShared(new Error("shared exploded"));
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("shared exploded"));
+  });
+
+  it("fetches a folder once under its canonical path and retries pushes with the filter dropped", async () => {
+    let docsCalls = 0;
+    const canonicalDocs = () => directoryResponse({
+      ...bootstrap,
+      path: "/docs",
+      breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+      files: [],
+    });
+    const calls = await mount({
+      overrides: {
+        "GET /docs/": () => {
+          docsCalls += 1;
+          return docsCalls === 1 ? { status: 500, body: { detail: "docs down" } } : canonicalDocs();
+        },
+      },
+    });
+    const filter = document.querySelector('[aria-label="Filter files by name"]');
+    document.querySelector('[data-path="/docs/"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("docs down"));
+    setInputValue(filter, "alp");
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
+    await waitFor(() => expect(document.title).toBe("X-wing — /docs"));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(window.location.pathname).toBe("/docs/");
+    expect(filter.value).toBe("");
+    // One failed fetch + one retry fetch, both under the alias; the
+    // canonical cache seed serves the view's own query key, so arriving
+    // fetches neither a third alias time nor once slashless.
+    expect(calls.filter(call => call.startsWith("GET /docs"))).toEqual(["GET /docs/", "GET /docs/"]);
+  });
+
+  it("does not seed an older alias snapshot over newer canonical data", async () => {
+    const docs = (listings) => directoryResponse({
+      ...bootstrap,
+      path: "/docs",
+      breadcrumbs: [...bootstrap.breadcrumbs, { name: "docs", path: "/docs/" }],
+      files: listings,
+    });
+    const newer = { name: "newer.txt", path: "/docs/newer.txt", kind: "file", size: 1, modified: "2026-08-01T11:00:00Z", editable: false };
+    let docsCalls = 0;
+    let releaseAlias;
+    const aliasHeld = new Promise(resolve => { releaseAlias = () => resolve(docs([])); });
+    let releaseMutation;
+    const mutationHeld = new Promise(resolve => { releaseMutation = () => resolve(docs([newer])); });
+    const calls = await mount({
+      overrides: {
+        "GET /docs/": () => {
+          docsCalls += 1;
+          return docsCalls === 1 ? docs([]) : aliasHeld;
+        },
+        "GET /docs": () => mutationHeld,
+        "GET /": () => new Promise(() => {}),
+      },
+    });
+    key(document.querySelector('[data-path="/docs/"]'), "Enter");
+    await waitFor(() => expect(document.title).toBe("X-wing — /docs"));
+
+    // A mutation refresh for this folder starts (its fetch will land newer
+    // canonical data), then Back (held) and Forward to the alias (held)
+    // supersede it; the view still observes the canonical key throughout.
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "fresh");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs")).toHaveLength(1));
+    window.history.pushState({}, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(calls.filter(call => call === "GET /")).toHaveLength(1));
+    window.history.pushState({}, "", "/docs/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(calls.filter(call => call === "GET /docs/")).toHaveLength(2));
+
+    // The superseded mutation fetch lands its newer snapshot in the
+    // canonical cache while the alias fetch is still in flight.
+    releaseMutation();
+    await waitFor(() => expect(document.querySelector('[data-path="/docs/newer.txt"]')).not.toBeNull());
+
+    // The alias response is an older snapshot; seeding it must not roll
+    // the canonical listing back.
+    releaseAlias();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(document.querySelector('[data-path="/docs/newer.txt"]')).not.toBeNull();
+    expect(document.querySelector(".state-panel")).toBeNull();
+  });
+
+  it("prunes a background refresh to survivors and keeps their range anchor", async () => {
+    let refreshCalls = 0;
+    await mount({
+      overrides: {
+        "GET /": () => {
+          refreshCalls += 1;
+          return directoryResponse({
+            ...bootstrap,
+            files: refreshCalls === 1 ? files.filter(file => file.name !== "beta.txt") : bootstrap.files,
+          });
+        },
+      },
+    });
+    const beta = document.querySelector('[data-path="/beta.txt"]');
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
+
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(document.querySelector('[data-path="/beta.txt"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+
+    const other = document.querySelector('[data-path="/other/"]');
+    other.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("3 selected"));
+  });
+
+  it("closes a delete confirmation whose captured paths vanished from the listing", async () => {
+    UploadXHR.all = [];
+    vi.stubGlobal("XMLHttpRequest", UploadXHR);
+    let refreshCalls = 0;
+    const calls = await mount({
+      overrides: {
+        "GET /": () => {
+          refreshCalls += 1;
+          return directoryResponse({
+            ...bootstrap,
+            files: refreshCalls === 1 ? files.filter(file => file.name !== "beta.txt") : bootstrap.files,
+          });
+        },
+        "POST /_upload/init": () => ({ body: { upload_id: "up", chunk_size: 1024, concurrency: 1, size: 6 } }),
+        "POST /_upload/up/complete": () => ({ body: { path: "fresh.txt", size: 6 } }),
+      },
+    });
+    const beta = document.querySelector('[data-path="/beta.txt"]');
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
+    click(document.querySelector('[aria-label="Delete selected"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("Delete 2 items?"));
+
+    // A completed upload refreshes quietly even under the dialog; that
+    // refresh removes beta (and prunes the selection) behind the
+    // confirmation that captured both paths.
+    const input = document.querySelector('input[type="file"]:not([webkitdirectory])');
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["abcdef"], "fresh.txt")] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => expect(document.querySelector('[data-path="/beta.txt"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Nothing was deleted"));
+    expect(document.querySelector(".toast")?.textContent).toContain("confirm the remaining selection again");
+    expect(calls.filter(call => call.includes("/_bulk/delete") || call.startsWith("DELETE"))).toHaveLength(0);
+    expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected");
+    expect(document.querySelector('[data-path="/alpha.txt"]')).not.toBeNull();
+  });
+
+  it("falls back to the list container when a delete refresh error replaces the rows mid-handoff", async () => {
+    await mount({
+      overrides: {
+        "DELETE /alpha.txt": () => ({ status: 200, body: { transaction_id: "tx-alpha" } }),
+        "GET /": () => ({ status: 500, body: { detail: "listing exploded" } }),
+      },
+    });
+    const alpha = document.querySelector('[data-path="/alpha.txt"]');
+    alpha.focus();
+    key(alpha, "Delete");
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("listing exploded"));
+    // The survivor handoff is still pending, but the error panel replaced
+    // every row: the table reports no handoff and the container takes focus.
+    await waitFor(() => expect(document.activeElement?.id).toBe("file-list"));
+  });
+
+  it("re-reads instead of joining a pre-mutation refresh when a second folder is created mid-refresh", async () => {
+    const folder = (name) => ({ name, path: `/${name}`, kind: "directory", size: 0, modified: "2026-08-01T11:00:00Z", editable: false });
+    let releaseFirstRefresh;
+    const firstRefresh = new Promise(resolve => { releaseFirstRefresh = resolve; });
+    let refreshCalls = 0;
+    await mount({
+      overrides: {
+        "MKCOL /aaa/": () => ({ status: 201, body: {} }),
+        "MKCOL /bbb/": () => ({ status: 201, body: {} }),
+        "GET /": () => {
+          refreshCalls += 1;
+          if (refreshCalls === 1) return firstRefresh;
+          return directoryResponse({ ...bootstrap, files: [...bootstrap.files, folder("aaa"), folder("bbb")] });
+        },
+      },
+    });
+
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("New folder"));
+    setInputValue(document.querySelector(".modal input"), "aaa");
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Created aaa"));
+    await waitFor(() => expect(refreshCalls).toBeGreaterThanOrEqual(1));
+
+    click(document.querySelector('[aria-label="New folder"]'));
+    await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("New folder"));
+    setInputValue(document.querySelector(".modal input"), "bbb");
+    click(confirmModal());
+    // The second refresh must not join the held pre-bbb read: it cancels
+    // it and starts a fresh one started after bbb existed, so bbb appears
+    // in the listing and takes the focus handoff.
+    await waitFor(() => expect(document.querySelector('[data-path="/bbb"]')).not.toBeNull());
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-path")).toBe("/bbb"));
+    expect(refreshCalls).toBeGreaterThanOrEqual(2);
+    releaseFirstRefresh(directoryResponse({ ...bootstrap, files: [...bootstrap.files, folder("aaa")] }));
+  });
+
+  it("rejects a second zip request dispatched while the first is pending", async () => {
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    let zipCalls = 0;
+    class UrlWithBlob extends URL {
+      static createObjectURL = vi.fn(() => "blob:xwing");
+      static revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal("URL", UrlWithBlob);
+    await mount({
+      overrides: {
+        "POST /_bulk/zip": async () => {
+          zipCalls += 1;
+          await held;
+          return response("zip");
+        },
+      },
+    });
+    click(document.querySelector('[data-path="/alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    click(document.querySelector('[aria-label="Download selected as zip"]'));
+    await waitFor(() => expect(document.querySelector(".zip-overlay")).not.toBeNull());
+    document.querySelector('[aria-label="Download selected as zip"]')
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(zipCalls).toBe(1);
+    release();
+    await waitFor(() => expect(document.querySelector(".zip-overlay")).toBeNull());
+  });
+
+  it("pauses a toast on hover and focus, resuming only when focus leaves", async () => {
+    await mount();
+    click(document.querySelector('[data-path="/alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    click(document.querySelector('[aria-label="Delete selected"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    click(confirmModal());
+    await waitFor(() => expect(document.querySelector(".toast-action")).not.toBeNull());
+    const toast = document.querySelector(".toast");
+    const timer = () => toast.querySelector(".toast-timer");
+    expect(timer().style.animationPlayState).not.toBe("paused");
+
+    toast.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    await waitFor(() => expect(timer().style.animationPlayState).toBe("paused"));
+    toast.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    await waitFor(() => expect(timer().style.animationPlayState).not.toBe("paused"));
+
+    const action = document.querySelector(".toast-action");
+    action.focus();
+    await waitFor(() => expect(timer().style.animationPlayState).toBe("paused"));
+    toast.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: action }));
+    expect(timer().style.animationPlayState).toBe("paused");
+    toast.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+    await waitFor(() => expect(timer().style.animationPlayState).not.toBe("paused"));
+  });
+
+  it("resumes a paused toast with only its remaining time", async () => {
+    await mount();
+    const realSetTimeout = globalThis.setTimeout;
+    const flushReal = async () => {
+      for (let index = 0; index < 3; index += 1) await new Promise(resolve => realSetTimeout(resolve, 0));
+    };
+    vi.useFakeTimers();
+    try {
+      click(document.querySelector('[data-path="/alpha.txt"]'));
+      await vi.advanceTimersByTimeAsync(0);
+      click(document.querySelector('[aria-label="Delete selected"]'));
+      await vi.advanceTimersByTimeAsync(300);
+      click(confirmModal());
+      await flushFakeTimers();
+      await vi.advanceTimersByTimeAsync(0);
+      const toast = document.querySelector(".toast");
+      expect(toast).not.toBeNull();
+
+      await vi.advanceTimersByTimeAsync(4000);
+      document.querySelector(".toast").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      await flushReal();
+      expect(document.querySelector(".toast-timer")?.style.animationPlayState).toBe("paused");
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(document.querySelector(".toast")).not.toBeNull();
+
+      document.querySelector(".toast").dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+      await flushReal();
+      await vi.advanceTimersByTimeAsync(10999);
+      expect(document.querySelector(".toast")).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await flushFakeTimers();
+      expect(document.querySelector(".toast")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns focus to the list when the cleared row is gone", async () => {
+    await mount();
+    click(document.querySelector('[data-path="/alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
+    document.querySelector('[data-path="/alpha.txt"]').remove();
+    click(document.querySelector(".selection-actions .button.ghost"));
+    await waitFor(() => expect(document.activeElement?.id).toBe("file-list"));
+  });
+
+  it("clears a dialog server error as soon as the name changes", async () => {
+    await mount({ overrides: { "MOVE /alpha.txt": { status: 500, body: { detail: "rename failed" } } } });
+    click(document.querySelector('[aria-label="Actions for alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector("#row-actions-menu")).not.toBeNull());
+    click(document.querySelector('#row-actions-menu [aria-label="Rename alpha.txt"]'));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    const form = document.querySelector("form.modal");
+    setInputValue(form.querySelector("input"), "renamed.txt");
+    submit(form);
+    await waitFor(() => expect(document.querySelector(".dialog-error")?.textContent).toContain("rename failed"));
+    setInputValue(form.querySelector("input"), "other.txt");
+    await waitFor(() => expect(document.querySelector(".dialog-error")).toBeNull());
+  });
+
+  it("virtualizes a long listing once measured, keeps a visible tab stop and focuses the last row", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    await mount({ bootstrapData: { ...bootstrap, files: manyFiles } });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+      const rendered = document.querySelectorAll(".file-row.virtual");
+      expect(rendered.length).toBeGreaterThan(0);
+      expect(rendered.length).toBeLessThan(150);
+      expect(document.querySelector('[data-path="/file-149.txt"]')).toBeNull();
+      expect(document.querySelector(".virtual-spacer")?.getAttribute("style")).toContain("6300px");
+      expect(document.querySelector(".rail-clearance")).not.toBeNull();
+      expect(document.querySelector('.file-row[tabindex="0"]')?.getAttribute("data-path")).toBe("/file-0.txt");
+
+      // Focus a rendered row, then scroll it out of the virtual window: the
+      // tab stop moves to the first visible row instead of vanishing.
+      const anchor = document.querySelector('[data-path="/file-2.txt"]');
+      anchor.focus();
+      await waitFor(() => expect(document.querySelector('.file-row[tabindex="0"]')?.getAttribute("data-path")).toBe("/file-2.txt"));
+      const scroller = document.querySelector(".file-table");
+      scroller.scrollTop = 4000;
+      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await waitFor(() => expect(document.querySelector('[data-path="/file-2.txt"]')).toBeNull());
+      const firstVisible = document.querySelector(".file-row");
+      expect(firstVisible).not.toBeNull();
+      expect(document.querySelector('.file-row[tabindex="0"]')).toBe(firstVisible);
+
+      // End scrolls the last row into the window and focuses it there. The
+      // scroller's own scrollTo does the scrolling (as a browser's would);
+      // removing the virtualizer scroll would leave the row unmounted.
+      const scrollTops = [];
+      // jsdom reports no layout height; the spacer a browser would scroll
+      // is 150 rows tall, so say so on the scroller instance.
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
+      firstVisible.focus();
+      key(firstVisible, "End");
+      await waitFor(() => expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt"));
+      expect(scrollTops.length).toBeGreaterThan(0);
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
+  it("retries a virtual focus handoff whose first frame lands before the row mounts", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    await mount({ bootstrapData: { ...bootstrap, files: manyFiles } });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+      const scroller = document.querySelector(".file-table");
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      const scrollTops = [];
+      const deferredScrolls = [];
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        deferredScrolls.push(() => scroller.dispatchEvent(new Event("scroll", { bubbles: true })));
+      };
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      const first = document.querySelector('[data-path="/file-0.txt"]');
+      first.focus();
+      key(first, "End");
+      expect(scrollTops.length).toBeGreaterThan(0);
+      // The first frame runs before the deferred scroll lands, so the last
+      // row is not mounted yet: the handoff must queue its retry instead of
+      // focusing nothing and giving up.
+      for (const frame of frames.splice(0)) frame(0);
+      expect(document.querySelector('[data-path="/file-149.txt"]')).toBeNull();
+      expect(document.activeElement?.getAttribute("data-path")).not.toBe("/file-149.txt");
+      for (const run of deferredScrolls.splice(0)) run();
+      await waitFor(() => expect(document.querySelector('[data-path="/file-149.txt"]')).not.toBeNull());
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/file-149.txt") break;
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
+  it("focuses the last row directly when a long listing has no measured height", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    await mount({ bootstrapData: { ...bootstrap, files: manyFiles } });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    const first = document.querySelector('[data-path="/file-0.txt"]');
+    first.focus();
+    key(first, "End");
+    expect(document.activeElement?.getAttribute("data-path")).toBe("/file-149.txt");
+  });
+
+  it("scrolls a renamed row into the virtual window and focuses it there", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    const renamedFiles = [
+      ...manyFiles.slice(1),
+      { name: "zzz-renamed.txt", path: "/zzz-renamed.txt", kind: "file", size: 1, modified: "2026-08-01T11:00:00Z", editable: false },
+    ];
+    await mount({
+      bootstrapData: { ...bootstrap, files: manyFiles },
+      overrides: { "GET /": () => directoryResponse({ ...bootstrap, files: renamedFiles }) },
+    });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+      expect(document.querySelector('[data-path="/zzz-renamed.txt"]')).toBeNull();
+
+      const first = document.querySelector('[data-path="/file-0.txt"]');
+      first.focus();
+      key(first, "F2");
+      await waitFor(() => expect(document.querySelector(".modal")?.textContent).toContain("Rename file-0.txt"));
+      setInputValue(document.querySelector(".modal input"), "zzz-renamed.txt");
+      // Hold animation frames from here on so the test decides when the
+      // scroll lands, the way a browser's own scroll event would between
+      // the two frames. (Installed late: the dialog's own entrance needs
+      // frames to mount at all.)
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      // Only the application's own requested scroll may move the viewport
+      // (the End-key test's stub): the loop below pumps frames but never
+      // scrolls itself, so removing the app's scrollToIndex request would
+      // leave the renamed row unmounted and unfocused.
+      const scroller = document.querySelector(".file-table");
+      const scrollTops = [];
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
+      click(confirmModal());
+      await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("Renamed to zzz-renamed.txt"));
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/zzz-renamed.txt") break;
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(scrollTops.length).toBeGreaterThan(0);
+      expect(document.querySelector('[data-path="/zzz-renamed.txt"]')).not.toBeNull();
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/zzz-renamed.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
+  it("scrolls the survivor back into the virtual window after a delete refresh", async () => {
+    const manyFiles = Array.from({ length: 150 }, (_, index) => ({
+      name: `file-${index}.txt`,
+      path: `/file-${index}.txt`,
+      kind: "file",
+      size: 1,
+      modified: "2026-08-01T11:00:00Z",
+      editable: false,
+    }));
+    let releaseRefresh;
+    const refreshHeld = new Promise(resolve => {
+      releaseRefresh = () => resolve(directoryResponse({
+        ...bootstrap,
+        files: manyFiles.filter(file => file.path !== "/file-2.txt"),
+      }));
+    });
+    await mount({
+      bootstrapData: { ...bootstrap, files: manyFiles },
+      overrides: { "GET /": () => refreshHeld },
+    });
+    await waitFor(() => expect(document.querySelectorAll(".file-row")).toHaveLength(150));
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() { return this.classList?.contains("file-table") ? 500 : 0; },
+    });
+    try {
+      window.dispatchEvent(new Event("resize"));
+      await waitFor(() => expect(document.querySelector(".virtual-spacer")).not.toBeNull());
+
+      const third = document.querySelector('[data-path="/file-2.txt"]');
+      third.focus();
+      key(third, "Delete");
+      await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+      const frames = [];
+      vi.stubGlobal("requestAnimationFrame", (callback) => {
+        frames.push(callback);
+        return frames.length;
+      });
+      click(confirmModal());
+      await waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("1 item deleted"));
+
+      // While the refresh is held, scroll away so the survivor is unmounted
+      // when the refreshed listing lands.
+      const scroller = document.querySelector(".file-table");
+      scroller.scrollTop = 5800;
+      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await waitFor(() => expect(document.querySelector('[data-path="/file-3.txt"]')).toBeNull());
+      // Only the application's own requested scroll may bring the survivor
+      // back: the loop below pumps frames but never scrolls itself.
+      const scrollTops = [];
+      Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 6300 });
+      scroller.scrollTo = ({ top }) => {
+        scrollTops.push(top);
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
+      };
+      releaseRefresh();
+
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (document.activeElement?.getAttribute("data-path") === "/file-3.txt") break;
+        for (const frame of frames.splice(0)) frame(0);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(scrollTops.length).toBeGreaterThan(0);
+      expect(document.activeElement?.getAttribute("data-path")).toBe("/file-3.txt");
+    } finally {
+      delete HTMLElement.prototype.clientHeight;
+    }
+  });
+
+  it("shows the folder-name validation from the field validator on an empty submit", async () => {
+    await mount();
+    click([...document.querySelectorAll("button")].find(button => button.textContent.includes("New folder")));
+    await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
+    submit(document.querySelector("form.modal"));
+    await waitFor(() =>
+      expect(document.querySelector(".dialog-error")?.textContent).toContain("Enter one valid folder name."),
+    );
   });
 });

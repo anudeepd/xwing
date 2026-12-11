@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const events = [
   { occurred_at: "2026-09-01T10:00:00+00:00", username: "alice", method: "download", path: "/readme.txt", details: null, status_code: 200, duration_ms: 2 },
@@ -48,6 +48,16 @@ describe("admin console announcements and confirm focus", () => {
       <script id="admin-bootstrap" type="application/json">{"user":"admin","ldapConfigured":false}</script>
     `;
     vi.stubGlobal("fetch", fetchMock());
+  });
+
+  // Unmount and flush passive cleanups while the jsdom window still exists:
+  // the confirmation test leaves a Mantine modal open, and its deferred
+  // lock-scroll timer otherwise fires against a torn-down window in CI.
+  afterEach(async () => {
+    window.__xwingAdminRoot?.unmount();
+    window.__xwingAdminRoot = undefined;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    document.body.innerHTML = "";
   });
 
   async function mount() {

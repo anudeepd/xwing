@@ -26,6 +26,7 @@ const adminData = {
 describe("admin trash selection labels", () => {
   beforeEach(() => {
     vi.resetModules();
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.history.replaceState(null, "", "?tab=trash");
     document.body.dataset.authIdleTimeout = "0";
     window.__xwingAdminRoot?.unmount();

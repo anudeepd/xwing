@@ -1175,8 +1175,21 @@ async fn security_boundaries_and_require_auth() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
+    // The stylesheet's hashed name changes with every frontend build, so
+    // resolve it from the build manifest instead of hardcoding a hash.
+    let manifest: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/static/assets/manifest.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let style_asset = manifest["style.css"]
+        .as_str()
+        .expect("manifest lists style.css");
     let response = client
-        .get(format!("{}/static/assets/style-b6e65419.css", server.base))
+        .get(format!("{}/static/assets/{style_asset}", server.base))
         .send()
         .await
         .unwrap();

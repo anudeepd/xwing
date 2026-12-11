@@ -1,0 +1,148 @@
+/* Code Editor (Phase 3) — theme-aware layout for the Mantine editor surface.
+   Imported from src/style.css (the only stylesheet the build packages);
+   every colour below keys off the --xw-* tokens so Light and Dark stay
+   balanced without a second copy of each rule. */
+
+.editor-app {
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+  height: 100%;
+  background: var(--xw-bg);
+  color: var(--xw-text);
+}
+.editor-app-with-notices { grid-template-rows: 56px auto minmax(0, 1fr); }
+.editor-app.page-leaving { pointer-events: none; }
+
+.editor-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 38vw;
+  line-height: 1.3;
+}
+.editor-filename {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--xw-mono);
+  font-size: 12px;
+  font-weight: 500;
+}
+.editor-status {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--xw-mono);
+  font-size: 11px;
+  color: var(--xw-faint);
+}
+.unsaved-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: var(--xw-accent-fill);
+  vertical-align: middle;
+}
+@media (max-width: 700px) {
+  .editor-heading { align-items: flex-start; max-width: 34vw; }
+  /* Icon-only instead of hidden: the label folds away (the button keeps
+     aria-label="Download" and its Tooltip), so a truncated file can
+     still be downloaded on narrow screens. */
+  .editor-download { padding-inline: 8px; }
+  .editor-download .editor-download-label { display: none; }
+  .editor-download [data-position="left"] { margin-inline-end: 0; }
+}
+.editor-lang-badge {
+  font-family: var(--xw-mono);
+  text-transform: none;
+}
+
+/* Inline notices: banners above the canvas, never floating over the code. */
+.editor-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 0;
+  background: var(--xw-bg);
+}
+.editor-notices .readonly-notice { margin: 0; }
+.readonly-notice { font-size: 12px; }
+.readonly-notice .editor-download-link { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+
+.editor-body {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+}
+.editor-canvas {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ── CodeMirror (editor surface + search panel chrome) ───────────────────────
+   CodeMirror's own DOM is not our markup, so its styling lives here and is
+   token-driven for both colour schemes. The editor's CM theme (oneDark in
+   dark, the light theme in light) is switched by the editor itself. */
+.editor-canvas > .cm-editor { height: 100%; font: 13px/1.7 var(--xw-mono); font-variant-ligatures: contextual; }
+.editor-canvas .cm-editor, .editor-canvas .cm-scroller { background: var(--xw-surface); }
+.editor-canvas .cm-scroller { overflow: auto; line-height: 22px; }
+.editor-canvas .cm-gutters { background: var(--xw-surface-subtle); border-right-color: var(--xw-line); color: var(--xw-faint); }
+.editor-canvas .cm-content, .editor-canvas .cm-gutters, .editor-canvas .cm-lineNumbers { font-family: var(--xw-mono); }
+.editor-canvas .cm-content { padding-top: 8px; caret-color: var(--xw-accent-hi); }
+.editor-canvas .cm-line { padding-left: 8px; }
+.editor-canvas .cm-activeLine { background: var(--xw-accent-soft); }
+.editor-canvas .cm-activeLineGutter { background: var(--xw-surface-hover); color: var(--xw-muted); }
+.editor-canvas .cm-panels { background: var(--xw-surface); color: var(--xw-text); font-family: Inter, system-ui, sans-serif; }
+.editor-canvas .cm-panels-top { border-bottom: 1px solid var(--xw-line); }
+.editor-canvas .cm-panels-bottom { border-top: 1px solid var(--xw-line); }
+@keyframes xw-search-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes xw-search-out { to { opacity: 0; transform: translateY(6px); } }
+.editor-canvas .cm-panel.cm-search { animation: xw-search-in 200ms var(--xw-ease); }
+.editor-canvas .cm-panel.cm-search.closing { animation: xw-search-out 160ms ease-in forwards; pointer-events: none; }
+/* CodeMirror scopes its own theme with a three-class selector, so the panel
+   rules below need four classes to outrank it. */
+.editor-canvas .cm-panels .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 32px 8px 8px; }
+.editor-canvas .cm-panels .cm-panel.cm-search input, .editor-canvas .cm-panels .cm-panel.cm-search button, .editor-canvas .cm-panels .cm-panel.cm-search label { margin: 0; }
+.editor-canvas .cm-panels .cm-panel.cm-search br { display: none; }
+.editor-canvas .cm-panels .cm-search [name=close] { position: absolute; top: 7px; right: 7px; width: 24px; height: 24px; min-width: 24px; min-height: 24px; display: grid; place-items: center; border-radius: 5px; color: var(--xw-muted); font-size: 14px; line-height: 1; }
+.editor-canvas .cm-panels .cm-search .cm-textfield { box-sizing: border-box; width: 210px; height: 29px; border: 1px solid var(--xw-line-strong); border-radius: 6px; background: var(--xw-surface-hover); color: var(--xw-text); font: 12px "JetBrains Mono", ui-monospace, monospace; padding: 0 8px; }
+.editor-canvas .cm-textfield::placeholder { color: var(--xw-faint); }
+.editor-canvas .cm-panels .cm-search .cm-textfield:focus { outline: 2px solid var(--xw-accent); outline-offset: 1px; border-color: var(--xw-accent); }
+.editor-canvas .cm-button { height: 29px; border: 1px solid var(--xw-line-strong); border-radius: 6px; background: var(--xw-surface-hover); color: var(--xw-text); font: 500 11px Inter, system-ui, sans-serif; padding: 0 8px; cursor: pointer; }
+.editor-canvas .cm-button:active { background: var(--xw-surface-hover); }
+.editor-canvas .cm-panels .cm-search .cm-button:hover { background: var(--xw-accent-soft); border-color: var(--xw-accent-border); color: var(--xw-text); }
+.editor-canvas .cm-panels .cm-search label { display: inline-flex; align-items: center; gap: 4px; color: var(--xw-muted); font: 500 11px Inter, system-ui, sans-serif; white-space: pre; }
+.editor-canvas .cm-panels .cm-panel.cm-search input[type=checkbox] { width: 13px; height: 13px; margin: 0; accent-color: var(--xw-accent-fill); cursor: pointer; }
+.editor-canvas .cm-searchMatch.cm-searchMatch-selected { background: color-mix(in srgb, var(--xw-accent) 45%, transparent); outline: 1px solid var(--xw-accent); }
+.editor-canvas .cm-searchMatch { background: color-mix(in srgb, var(--xw-accent) 22%, transparent); }
+@media (max-width: 700px) { .editor-canvas .cm-panels .cm-search .cm-textfield { font-size: 16px; } }
+@media (pointer: coarse) {
+  .editor-canvas .cm-panels .cm-search [name=close] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .editor-canvas .cm-panels .cm-search .cm-textfield { min-height: 36px; }
+  .editor-canvas .cm-panels .cm-search .cm-button { min-height: 36px; }
+}
+
+/* The discard form wears the legacy `.modal` shell inside the Mantine
+   content (see admin.css for the shared reset); its danger button keeps
+   both its hook classes and its red. */
+.mantine-Modal-content form.modal {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mantine-Modal-content .button.danger {
+  border-color: transparent;
+  background: var(--mantine-color-red-filled);
+  color: #fff;
+}
+.mantine-Modal-content .button.danger:hover:not(:disabled) {
+  background: var(--mantine-color-red-filled-hover);
+}

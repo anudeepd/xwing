@@ -1,9 +1,11 @@
-// Build X-wing's frontend: Vite (React + the PostCSS chain that runs Tailwind)
-// produces the entries, then this script fingerprints them the way the Rust
-// `asset()` helper expects.
+// Build X-wing's frontend: generate the build-time Mantine CSS variables,
+// then Vite (React + the PostCSS chain with postcss-preset-mantine) produces
+// the entries, and this script fingerprints them the way the Rust `asset()`
+// helper expects.
 //
 // The Rust server owns the HTML, so Vite runs without an index.html: the entries
-// are the three React roots plus the stylesheet the Jinja templates link. The
+// are the three React roots, the colour-scheme bootstrap the templates link
+// from <head>, plus the stylesheet the Jinja templates link. The
 // emitted JS keeps Vite's own hashed names, because its chunk graph references
 // them; only the CSS is renamed here, after the bundled font URLs inside it have
 // been rewritten.
@@ -25,6 +27,14 @@ const outDir = resolve(staticDir, "assets");
 const hash8 = (data) => createHash("sha256").update(data).digest("hex").slice(0, 8);
 
 rmSync(outDir, { recursive: true, force: true });
+
+// Mantine theme variables are generated at build time (CSP: no runtime
+// <style> injection), so `frontend/src/mantine-vars.css` must be fresh before
+// Vite bundles `style.css`, which imports it.
+execFileSync(process.execPath, [resolve(scriptDir, "gen-mantine-vars.mjs")], {
+  cwd: projectRoot,
+  stdio: "inherit",
+});
 
 // Vite empties the output directory itself; keeping the rm above means a failed
 // build cannot leave yesterday's hashed entries behind next to new ones.
@@ -68,6 +78,7 @@ const manifest = {
   "app.js": entryFile("src/app.tsx"),
   "editor.js": entryFile("src/editor.tsx"),
   "admin.js": entryFile("src/admin.tsx"),
+  "color-scheme.js": entryFile("src/color-scheme.ts"),
   "codemirror-bundle.js": codemirrorHashed,
 };
 
@@ -100,7 +111,7 @@ for (const name of readdirSync(outDir)) {
   manifest[key] = hashed;
 }
 
-for (const target of ["app.js", "editor.js", "admin.js", "style.css"]) {
+for (const target of ["app.js", "editor.js", "admin.js", "color-scheme.js", "style.css"]) {
   if (!manifest[target]) throw new Error(`Build produced no file for ${target}`);
 }
 

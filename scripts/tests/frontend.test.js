@@ -146,4 +146,24 @@ describe("responsive file browser styles", () => {
     expect(app).toContain("max-[900px]");
     expect(stylesheet).toContain("@media(max-width:640px)");
   });
+
+  it("scopes the hidden row actions to file rows and keeps virtual arrivals off transform", () => {
+    const filesCss = readFileSync("../frontend/src/features/files/files.css", "utf8");
+    // Admin tables share .row-actions; only file rows hide it until revealed.
+    expect(filesCss).toContain(".file-row .row-actions {\n  opacity: 0;");
+    expect(filesCss).toContain("@keyframes xw-row-arrive-virtual");
+    expect(filesCss).toContain(".file-row.virtual.arriving { animation-name: xw-row-arrive-virtual; }");
+  });
+
+  it("resets the admin modal form by descendant and puts header actions in column three", () => {
+    const adminCss = readFileSync("../frontend/src/features/admin/admin.css", "utf8");
+    const stylesheet = readFileSync("../frontend/src/style.css", "utf8");
+    // Mantine wraps modal children in its body, so a child selector would
+    // never match the confirm form nested inside the content.
+    expect(adminCss).toContain(".mantine-Modal-content form.modal {");
+    expect(adminCss).not.toContain(".mantine-Modal-content > form.modal");
+    expect(stylesheet).toContain(".app-header-right{display:flex;align-items:center;gap:8px;min-width:0;justify-self:end;grid-column:3}");
+    expect(adminCss).toContain(".metric-grid {");
+    expect(adminCss).toContain("repeat(5, minmax(0, 1fr))");
+  });
 });
