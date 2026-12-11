@@ -13,7 +13,7 @@ import {
   Tooltip,
   useComputedColorScheme,
 } from "@mantine/core";
-import { IconAlertTriangle, IconArrowLeft, IconDeviceFloppy } from "@tabler/icons-react";
+import { IconAlertTriangle, IconArrowLeft, IconDeviceFloppy, IconDownload } from "@tabler/icons-react";
 import { AuthOverlay } from "../../auth-overlay";
 import { AppHeader } from "../../components/AppHeader";
 import { formatBytes, prefersReducedMotion } from "../../format";
@@ -482,6 +482,16 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
 
   const shownLeave = confirmLeave ?? lastConfirmLeave.current;
   const hasNotices = !boot.canWrite || boot.truncated;
+  // The visual status keeps the per-chunk `Saving… N%` progress, but the
+  // polite live region below only announces phase changes so screen
+  // readers are not flooded on every 8MB chunk.
+  const announcedStatus = !status
+    ? dirty
+      ? "Unsaved changes"
+      : ""
+    : /^Saving… \d+%$/.test(status)
+      ? "Saving…"
+      : status;
 
   return (
     <m.div
@@ -528,8 +538,11 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
               {boot.filename}
               {dirty ? <span className="unsaved-dot" aria-hidden="true" /> : null}
             </strong>
-            <span className="editor-status" role="status" aria-live="polite">
+            <span className="editor-status">
               {status || (dirty ? "Unsaved changes" : boot.displayPath)}
+            </span>
+            <span className="sr-only" role="status" aria-live="polite">
+              {announcedStatus}
             </span>
           </div>
         }
@@ -538,9 +551,19 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
             <Badge className="editor-lang-badge" variant="light" color="gray">
               {boot.extension || "TXT"}
             </Badge>
-            <Button component="a" href={boot.path} download variant="default" className="editor-download">
-              Download
-            </Button>
+            <Tooltip label="Download" position="bottom" events={{ hover: true, focus: true, touch: false }}>
+              <Button
+                component="a"
+                href={boot.path}
+                download
+                variant="default"
+                className="editor-download"
+                aria-label="Download"
+                leftSection={<IconDownload size={16} stroke={1.8} aria-hidden />}
+              >
+                <span className="editor-download-label">Download</span>
+              </Button>
+            </Tooltip>
             <Tooltip label="Save (Ctrl+S)" position="bottom" events={{ hover: true, focus: true, touch: true }}>
               <Button
                 color="xwing"
@@ -600,7 +623,11 @@ export function EditorWorkspace({ boot }: { boot: EditorBootstrap }): React.JSX.
                 icon={<IconAlertTriangle size={16} stroke={1.8} aria-hidden />}
               >
                 Showing first {formatBytes(boot.previewBytes)} of {formatBytes(boot.totalSize)}. File too large to
-                edit here — use Download for the full file.
+                edit here — use{" "}
+                <a className="editor-download-link" href={boot.path} download>
+                  Download
+                </a>{" "}
+                for the full file.
               </Alert>
             ) : null}
           </m.div>

@@ -592,7 +592,8 @@ test("editor shell keeps CodeMirror and dirty-buffer guard", async ({ page }) =>
   await expect(editor).toBeFocused();
   await editor.press("End");
   await editor.type("\nUpdated");
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  // The sr-only live region repeats this text, so assert on the visible status line.
+  await expect(page.locator(".editor-status").filter({ hasText: "Unsaved changes" })).toBeVisible();
   await page.getByRole("button", { name: "Back to files" }).click();
   await expect(page.getByRole("dialog")).toContainText("Discard unsaved changes?");
   await page.getByRole("button", { name: "Keep editing" }).click();

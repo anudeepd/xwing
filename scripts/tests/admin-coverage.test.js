@@ -277,7 +277,7 @@ describe("admin coverage edges", () => {
       timers.push({ callback, delay });
       return timers.length;
     });
-    click(document.querySelector('[aria-label="Restore deleted items"]'));
+    click(document.querySelector('[aria-label^="Restore deleted items by "]'));
     await vi.waitFor(() =>
       expect(document.querySelector(".toast")?.textContent).toContain("restored"),
     );
@@ -365,13 +365,13 @@ describe("admin coverage edges", () => {
     click(document.querySelector("#select-all-trash"));
     await vi.waitFor(() => expect(document.querySelector("#restore-selected-trash")?.textContent).not.toContain("("));
 
-    click(document.querySelector('[aria-label="Restore deleted items"]'));
+    click(document.querySelector('[aria-label^="Restore deleted items by "]'));
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("restored"));
 
-    click(document.querySelector('[aria-label="Permanently delete items"]'));
+    click(document.querySelector('[aria-label^="Permanently delete items by "]'));
     click((await confirmDialog("delete cancel")).querySelector("button"));
     await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull());
-    click(document.querySelector('[aria-label="Permanently delete items"]'));
+    click(document.querySelector('[aria-label^="Permanently delete items by "]'));
     submit(await confirmDialog("delete confirm"));
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("permanently deleted"));
 
@@ -415,9 +415,9 @@ describe("admin coverage edges", () => {
     });
     await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(2));
 
-    click(document.querySelector('[aria-label="Restore deleted items"]'));
+    click(document.querySelector('[aria-label^="Restore deleted items by "]'));
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("restore failed"));
-    click(document.querySelector('[aria-label="Permanently delete items"]'));
+    click(document.querySelector('[aria-label^="Permanently delete items by "]'));
     submit(await confirmDialog("failed trash delete"));
     await vi.waitFor(() => expect(document.querySelector(".toast")?.textContent).toContain("delete failed"));
 

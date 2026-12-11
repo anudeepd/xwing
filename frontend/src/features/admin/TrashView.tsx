@@ -1,8 +1,15 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Group, Paper, Title } from "@mantine/core";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { formatBytes, formatDate } from "../../format";
 import type { TrashItem, TrashTransaction } from "./api";
+
+function trashSelectionLabel(transaction: TrashTransaction): string {
+  const paths = transaction.items.map((item) => item.path);
+  const shown = paths.slice(0, 3).join(", ");
+  const suffix = paths.length > 3 ? `, +${paths.length - 3} more` : "";
+  return `Select trash transaction for ${shown}${suffix}`;
+}
 
 function TrashPath({ item, first }: { item: TrashItem; first: boolean }): React.JSX.Element {
   return (
@@ -33,20 +40,19 @@ export function TrashView({
   onEmptyTrash,
   onRefresh,
 }: TrashViewProps): React.JSX.Element {
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [selectedState, setSelected] = useState<Set<string>>(() => new Set());
+  // A refresh can drop transactions the selection still points at; derive the
+  // pruned selection during render so the restore button never counts items
+  // that are no longer here (no effect-driven extra render to prune it).
+  const selected = useMemo((): Set<string> => {
+    if (selectedState.size === 0) return selectedState;
+    const present = new Set(trash.map((transaction) => transaction.transaction_id));
+    const kept = [...selectedState].filter((id) => present.has(id));
+    return kept.length === selectedState.size ? selectedState : new Set(kept);
+  }, [selectedState, trash]);
   const hasTrash = trash.length > 0;
   const selectedCount = selected.size;
   const allSelected = hasTrash && trash.every((transaction) => selected.has(transaction.transaction_id));
-
-  // A refresh can drop transactions the selection still points at; prune them
-  // so the restore button never counts items that are no longer here.
-  useEffect(() => {
-    setSelected((current) => {
-      const present = new Set(trash.map((transaction) => transaction.transaction_id));
-      const kept = [...current].filter((id) => present.has(id));
-      return kept.length === current.size ? current : new Set(kept);
-    });
-  }, [trash]);
 
   const toggle = (transactionId: string, checked: boolean): void => {
     setSelected((current) => {
@@ -84,7 +90,7 @@ export function TrashView({
         cell: ({ row }) => (
           <Checkbox
             data-select-trash={row.original.transaction_id}
-            aria-label={`Select trash transaction for ${row.original.items.map((item) => item.path).join(", ")}`}
+            aria-label={trashSelectionLabel(row.original)}
             checked={selected.has(row.original.transaction_id)}
             onChange={(event) => toggle(row.original.transaction_id, event.currentTarget.checked)}
           />
@@ -120,19 +126,19 @@ export function TrashView({
           <Group gap="xs" justify="flex-end" wrap="nowrap" className="row-actions trash-row-actions">
             <Button
               type="button"
-              size="compact-sm"
+              size="xs"
               variant="default"
-              aria-label="Restore deleted items"
+              aria-label={`Restore deleted items by ${row.original.user} (${row.original.items.length})`}
               onClick={() => onRestore(row.original.transaction_id)}
             >
               Restore
             </Button>
             <Button
               type="button"
-              size="compact-sm"
+              size="xs"
               color="red"
               variant="light"
-              aria-label="Permanently delete items"
+              aria-label={`Permanently delete items by ${row.original.user} (${row.original.items.length})`}
               onClick={() => onDelete(row.original.transaction_id)}
             >
               Delete permanently

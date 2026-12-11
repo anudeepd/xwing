@@ -18,6 +18,33 @@ const OPTIONS: ReadonlyArray<{
 ];
 
 /**
+ * Keep `<meta name="theme-color">` on the resolved scheme after a toggle.
+ * Deliberately duplicated from `syncThemeColor` in `color-scheme.ts`: that
+ * module is built as a classic `<script>` entry, so this module must not
+ * runtime-import it (the `import type` above is erased). Keep the two in
+ * sync. The media-scoped template metas remain the JS-off fallback.
+ */
+function syncThemeColor(resolved: string): void {
+  try {
+    const head = document.head;
+    if (!head) return;
+    let meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"][data-xw-active="true"]',
+    );
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.setAttribute("name", "theme-color");
+      meta.setAttribute("data-xw-active", "true");
+      head.insertBefore(meta, head.firstChild);
+    }
+    meta.setAttribute("content", resolved === "dark" ? "#080b12" : "#f7f6fa");
+    meta.removeAttribute("media");
+  } catch {
+    // Cosmetic only; a missing or throwing DOM must not break the toggle.
+  }
+}
+
+/**
  * Colour-theme picker for the app header: one `ActionIcon` trigger opening a
  * Mantine `Menu` with Light / Dark / System. The active mode carries a check
  * on its right; the trigger icon follows the *resolved* scheme (Sun in light,
@@ -55,7 +82,10 @@ export function ThemeToggle(): React.JSX.Element {
                 <IconCheck size={16} stroke={1.8} aria-hidden />
               ) : undefined
             }
-            onClick={() => setColorScheme(value)}
+            onClick={() => {
+              setColorScheme(value);
+              syncThemeColor(value === "auto" ? computedColorScheme : value);
+            }}
             aria-current={colorScheme === value ? "true" : undefined}
           >
             {label}

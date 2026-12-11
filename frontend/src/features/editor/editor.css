@@ -50,7 +50,12 @@
 }
 @media (max-width: 700px) {
   .editor-heading { align-items: flex-start; max-width: 34vw; }
-  .editor-download { display: none; }
+  /* Icon-only instead of hidden: the label folds away (the button keeps
+     aria-label="Download" and its Tooltip), so a truncated file can
+     still be downloaded on narrow screens. */
+  .editor-download { padding-inline: 8px; }
+  .editor-download .editor-download-label { display: none; }
+  .editor-download [data-position="left"] { margin-inline-end: 0; }
 }
 .editor-lang-badge {
   font-family: var(--xw-mono);
@@ -67,6 +72,7 @@
 }
 .editor-notices .readonly-notice { margin: 0; }
 .readonly-notice { font-size: 12px; }
+.readonly-notice .editor-download-link { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 
 .editor-body {
   display: grid;
@@ -104,7 +110,7 @@
 .editor-canvas .cm-panels .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 32px 8px 8px; }
 .editor-canvas .cm-panels .cm-panel.cm-search input, .editor-canvas .cm-panels .cm-panel.cm-search button, .editor-canvas .cm-panels .cm-panel.cm-search label { margin: 0; }
 .editor-canvas .cm-panels .cm-panel.cm-search br { display: none; }
-.editor-canvas .cm-panels .cm-search [name=close] { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: var(--xw-muted); font-size: 14px; line-height: 1; }
+.editor-canvas .cm-panels .cm-search [name=close] { position: absolute; top: 7px; right: 7px; width: 24px; height: 24px; min-width: 24px; min-height: 24px; display: grid; place-items: center; border-radius: 5px; color: var(--xw-muted); font-size: 14px; line-height: 1; }
 .editor-canvas .cm-panels .cm-search .cm-textfield { box-sizing: border-box; width: 210px; height: 29px; border: 1px solid var(--xw-line-strong); border-radius: 6px; background: var(--xw-surface-hover); color: var(--xw-text); font: 12px "JetBrains Mono", ui-monospace, monospace; padding: 0 8px; }
 .editor-canvas .cm-textfield::placeholder { color: var(--xw-faint); }
 .editor-canvas .cm-panels .cm-search .cm-textfield:focus { outline: 2px solid var(--xw-accent); outline-offset: 1px; border-color: var(--xw-accent); }
@@ -116,6 +122,11 @@
 .editor-canvas .cm-searchMatch.cm-searchMatch-selected { background: color-mix(in srgb, var(--xw-accent) 45%, transparent); outline: 1px solid var(--xw-accent); }
 .editor-canvas .cm-searchMatch { background: color-mix(in srgb, var(--xw-accent) 22%, transparent); }
 @media (max-width: 700px) { .editor-canvas .cm-panels .cm-search .cm-textfield { font-size: 16px; } }
+@media (pointer: coarse) {
+  .editor-canvas .cm-panels .cm-search [name=close] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .editor-canvas .cm-panels .cm-search .cm-textfield { min-height: 36px; }
+  .editor-canvas .cm-panels .cm-search .cm-button { min-height: 36px; }
+}
 
 /* The discard form wears the legacy `.modal` shell inside the Mantine
    content (see admin.css for the shared reset); its danger button keeps

@@ -64,6 +64,71 @@ function defaultTarget(): SchemeTarget | undefined {
   return doc?.documentElement;
 }
 
+/** Browser-chrome colours, matching `--xw-bg` in `style.css` and the templates. */
+const THEME_COLORS: Record<ResolvedScheme, string> = {
+  light: "#f7f6fa",
+  dark: "#080b12",
+};
+
+/**
+ * Point the browser chrome (`<meta name="theme-color">`) at the *resolved*
+ * scheme, which may differ from the OS preference when a stored explicit
+ * scheme wins. The media-scoped metas in the templates stay untouched as
+ * the JS-off fallback; a single unconditional meta marked
+ * `data-xw-active="true"` carries the resolved colour instead. It is
+ * inserted as the first child of `<head>` so first-matching-meta user
+ * agents prefer it over the media-scoped fallbacks, and later calls update
+ * it in place rather than adding duplicates. Every failure (no document,
+ * no `<head>`, a DOM that throws) is a safe no-op: this is cosmetic and
+ * must never break bootstrap. `theme-toggle.tsx` carries a small duplicate
+ * of this logic because it must not runtime-import this classic-script
+ * entry; keep the two in sync.
+ */
+export function syncThemeColor(doc: Document | null | undefined, resolved: ResolvedScheme): void {
+  try {
+    const head = doc?.head;
+    if (!doc || !head) return;
+    const content = resolved === "dark" ? THEME_COLORS.dark : THEME_COLORS.light;
+    let existing: Element | null = null;
+    try {
+      existing =
+        typeof doc.querySelector === "function"
+          ? doc.querySelector('meta[name="theme-color"][data-xw-active="true"]')
+          : null;
+    } catch {
+      existing = null;
+    }
+    if (existing) {
+      existing.setAttribute("name", "theme-color");
+      existing.setAttribute("data-xw-active", "true");
+      existing.setAttribute("content", content);
+      try {
+        existing.removeAttribute("media");
+      } catch {
+        // A minimal meta double may not implement removeAttribute; the
+        // content above is already correct, so this stays a no-op.
+      }
+      return;
+    }
+    if (typeof doc.createElement !== "function") return;
+    const meta = doc.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    meta.setAttribute("data-xw-active", "true");
+    meta.setAttribute("content", content);
+    if (typeof head.insertBefore === "function") {
+      try {
+        head.insertBefore(meta, head.firstChild);
+        return;
+      } catch {
+        // Fall through to appendChild below.
+      }
+    }
+    head.appendChild(meta);
+  } catch {
+    // Theme colour is cosmetic; never break page bootstrap over it.
+  }
+}
+
 /**
  * Apply the resolved scheme to `target` (the document element by default) and
  * return the scheme that was applied. Every argument is optional so the
@@ -87,6 +152,7 @@ export function applyStoredScheme(
   } catch {
     // A read-only or exotic target must never break page bootstrap.
   }
+  syncThemeColor((globalThis as { document?: Document }).document, scheme);
   return scheme;
 }
 

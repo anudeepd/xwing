@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6fa"/>
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#080b12"/>
@@ -10,6 +10,7 @@
   <title>{{ filename }} — X-wing</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg"/>
   <link rel="preload" href="{{ asset("fonts/inter-latin-var.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/JetBrainsMono-Regular.woff2") }}" as="font" type="font/woff2" crossorigin/>
   <link rel="stylesheet" href="{{ asset("style.css") }}"/>
 </head>
 <body data-file-path="{{ file_url_path }}" data-file-ext="{{ ext }}" data-can-write="{{ 'true' if perms.write else 'false' }}" data-auth-idle-timeout="{{ auth_idle_timeout }}" data-csp-style-nonce="{{ csp_style_nonce or '' }}">

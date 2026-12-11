@@ -359,21 +359,26 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
       navigationInFlight.current = true;
       const animate = historyMode === "push" && !prefersReducedMotion();
       try {
+        // Start the fetch immediately and run the leave animation
+        // concurrently, so navigation never idles waiting out the delay
+        // before the network request begins.
+        const fetchPromise = queryClient.fetchQuery({
+          queryKey: ["directory", path],
+          queryFn: ({ signal }) => fetchDirectory(path, signal),
+          staleTime: 0,
+          retry: false,
+        });
+        const leavePromise = animate
+          ? new Promise((resolve) => window.setTimeout(resolve, LIST_LEAVE_MS))
+          : Promise.resolve();
         if (animate) {
           setListLeaving(true);
-          await new Promise((resolve) => window.setTimeout(resolve, LIST_LEAVE_MS));
-          if (id !== requestId.current) return;
         } else {
           setListLeaving(false);
         }
         setIsNavigating(true);
         try {
-          const next = await queryClient.fetchQuery({
-            queryKey: ["directory", path],
-            queryFn: ({ signal }) => fetchDirectory(path, signal),
-            staleTime: 0,
-            retry: false,
-          });
+          const [, next] = await Promise.all([leavePromise, fetchPromise]);
           if (id !== requestId.current) return;
           setNavError(null);
           setCurrentPath(next.path);
@@ -977,7 +982,7 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
             {directory.breadcrumbs.map((crumb, index) => {
               const label = crumbLabel(crumb.name);
               return index === directory.breadcrumbs.length - 1 ? (
-                <span key={crumb.path} className="crumb current">
+                <span key={crumb.path} className="crumb current" aria-current="page">
                   {label}
                 </span>
               ) : (
@@ -1017,17 +1022,19 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
             >
               Upload files
             </Button>
-            <Button
-              className="btn-secondary hide-tablet"
-              variant="default"
-              leftSection={<IconFolderUp size={16} stroke={1.8} aria-hidden />}
-              aria-label="Upload folder"
-              disabled={!directory.permissions.write}
-              aria-describedby={policyHint}
-              onClick={() => folderInput.current?.click()}
-            >
-              Upload folder
-            </Button>
+            <Tooltip label="Upload folder" events={{ hover: true, focus: true, touch: true }}>
+              <Button
+                className="btn-secondary"
+                variant="default"
+                leftSection={<IconFolderUp size={16} stroke={1.8} aria-hidden />}
+                aria-label="Upload folder"
+                disabled={!directory.permissions.write}
+                aria-describedby={policyHint}
+                onClick={() => folderInput.current?.click()}
+              >
+                Upload folder
+              </Button>
+            </Tooltip>
             <Button
               className="btn-secondary"
               variant="default"
@@ -1077,6 +1084,8 @@ export function FileBrowser({ initial }: { initial: XwingBootstrapV1 }): React.J
               ref={searchInputRef}
               className="filter-input"
               type="search"
+              enterKeyHint="search"
+              autoComplete="off"
               aria-label="Filter files by name"
               placeholder="Filter files…"
               value={query}

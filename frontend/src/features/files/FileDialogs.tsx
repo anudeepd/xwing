@@ -141,6 +141,20 @@ function TextDialog({ kind, initialName, renamePath, onClose, onPendingChange, o
           return (
             <>
               <TextInput
+                ref={(node) => {
+                  // Mantine's Input overwrites aria-describedby when
+                  // error={true}, so stamp the dialog error contract onto
+                  // the <input> after Mantine's own props land (same
+                  // pattern as UsersView).
+                  if (!node) return;
+                  if (shown) {
+                    node.setAttribute("aria-describedby", "dialog-error");
+                    node.setAttribute("aria-invalid", "true");
+                  } else {
+                    node.removeAttribute("aria-describedby");
+                    node.removeAttribute("aria-invalid");
+                  }
+                }}
                 label={kind === "mkdir" ? "Folder name" : "New name"}
                 value={field.state.value}
                 onChange={(event) => {
@@ -150,7 +164,10 @@ function TextDialog({ kind, initialName, renamePath, onClose, onPendingChange, o
                 onBlur={field.handleBlur}
                 readOnly={submitting}
                 autoFocus
+                autoComplete="off"
+                enterKeyHint="done"
                 error={shown ? true : undefined}
+                aria-invalid={shown ? "true" : undefined}
                 aria-describedby={shown ? "dialog-error" : undefined}
               />
               {shown ? (

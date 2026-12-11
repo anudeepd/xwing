@@ -86,6 +86,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Element {
+  const reduced = prefersReducedMotion();
   const queryClient = useQueryClient();
   const [authSession] = useState(() =>
     createAuthSession({
@@ -502,9 +503,9 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
       if (leaving) return;
       markHandover();
       setLeaving(true);
-      window.setTimeout(() => location.assign(href), prefersReducedMotion() ? 0 : 170);
+      window.setTimeout(() => location.assign(href), reduced ? 0 : 170);
     },
-    [leaving],
+    [leaving, reduced],
   );
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -526,9 +527,11 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
   return (
     <m.div
       className={`admin-shell${dialog ? " modal-open" : ""}`}
-      initial={{ opacity: 0, y: 6 }}
+      initial={reduced ? false : { opacity: 0, y: 6 }}
       animate={leaving ? { opacity: 0, y: -5 } : { opacity: 1, y: 0 }}
-      transition={leaving ? SHELL_LEAVE : handover ? { duration: 0.17, ease: EASE } : SHELL_ENTER}
+      transition={
+        reduced ? { duration: 0 } : leaving ? SHELL_LEAVE : handover ? { duration: 0.17, ease: EASE } : SHELL_ENTER
+      }
     >
       <AppHeader
         context="ADMIN"
@@ -566,9 +569,9 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
           id="admin-view"
           key={tab}
           className="admin-view"
-          initial={viewEntered.current ? VIEW_FROM : false}
+          initial={reduced || !viewEntered.current ? false : VIEW_FROM}
           animate={{ opacity: 1, y: 0 }}
-          transition={VIEW_ENTER}
+          transition={reduced ? { duration: 0 } : VIEW_ENTER}
         >
           {loading ? (
             <LoadingCard />
@@ -626,9 +629,9 @@ export function AdminConsole({ bootstrap }: { bootstrap: AdminBootstrap }): Reac
               key={toast.id}
               className={`toast ${toast.kind}`}
               role={toast.kind === "error" ? "alert" : "status"}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0, transition: TOAST_ENTER }}
-              exit={{ opacity: 0, y: 6, transition: TOAST_EXIT }}
+              initial={reduced ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0, transition: reduced ? { duration: 0 } : TOAST_ENTER }}
+              exit={{ opacity: 0, y: 6, transition: reduced ? { duration: 0 } : TOAST_EXIT }}
             >
               <span className="toast-icon">
                 {toast.kind === "error" ? (

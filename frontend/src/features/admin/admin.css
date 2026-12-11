@@ -37,7 +37,6 @@
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: 0.02em;
   color: var(--xw-accent-hi);
 }
 .admin-view { min-height: 288px; }
@@ -102,6 +101,9 @@
 }
 .permission-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .row-actions { white-space: nowrap; }
+@media (pointer: coarse) {
+  .row-actions button { min-height: 44px; }
+}
 
 /* ── Overview ─────────────────────────────────────────────────────────────── */
 .metric-card { background: var(--xw-surface); }

@@ -28,6 +28,9 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
   const reduced = prefersReducedMotion();
   const dismissing = useRef(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused || detailsOpen;
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
@@ -40,10 +43,10 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
   }, []);
 
   useEffect(() => {
-    if (detailsOpen) return;
+    if (paused) return;
     const timer = window.setTimeout(dismiss, toast.duration);
     return () => window.clearTimeout(timer);
-  }, [toast.id, toast.duration, dismiss, detailsOpen]);
+  }, [toast.id, toast.duration, dismiss, paused]);
 
   // An error gets an alert glyph; the trash can means "deleted" and nothing else.
   const Icon = toast.kind === "error" ? IconAlertCircle : toast.kind === "deleted" ? IconTrash : IconCheck;
@@ -51,6 +54,12 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
     <m.div
       className={`toast ${toast.kind}`}
       role={toast.kind === "error" ? "alert" : "status"}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
       layout
       initial={reduced ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
@@ -64,7 +73,7 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
       {toast.action ? (
         <Button
           className="toast-action"
-          size="compact-xs"
+          size="compact-sm"
           variant="light"
           color="xwing"
           onClick={() => {
@@ -81,12 +90,12 @@ function ToastView({ toast, onDismiss }: { toast: FileToast; onDismiss: () => vo
         </div>
       ) : null}
       <span
-        key={detailsOpen ? "paused" : `running-${toast.id}`}
+        key={paused ? "paused" : `running-${toast.id}`}
         className="toast-timer"
         aria-hidden="true"
         style={{
           animationDuration: `${toast.duration}ms`,
-          animationPlayState: detailsOpen ? "paused" : "running",
+          animationPlayState: paused ? "paused" : "running",
         }}
       />
     </m.div>

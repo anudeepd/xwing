@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { Badge, Button, Group, NativeSelect, Paper, TextInput, Title } from "@mantine/core";
 import { useForm } from "@tanstack/react-form";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
@@ -48,17 +49,34 @@ export function ActivityView({
   purging = false,
 }: ActivityViewProps): React.JSX.Element {
   const [draft, setDraft] = useState<ActivityFilters>(filters);
+  const [prevFilters, setPrevFilters] = useState<ActivityFilters>(filters);
 
   // A purge (or any external reset) replaces the applied filters; the draft
-  // follows so the bar goes back to showing the unfiltered view.
-  useEffect(() => {
+  // follows so the bar goes back to showing the unfiltered view. Syncing
+  // during render (instead of an effect) avoids an extra committed render
+  // with the stale draft.
+  if (filters !== prevFilters) {
+    setPrevFilters(filters);
     setDraft(filters);
-  }, [filters]);
+  }
 
+  const [purgeError, setPurgeError] = useState<string | null>(null);
   const purgeForm = useForm({
-    defaultValues: { older_than_days: 90 },
+    // Keep the raw string so "" stays "" while editing; it is parsed and
+    // range-checked on submit instead of coercing "" to 0.
+    defaultValues: { older_than_days: "90" },
     onSubmit: ({ value }) => {
-      onPurge(String(value.older_than_days));
+      const trimmed = value.older_than_days.trim();
+      const days = Number(trimmed);
+      if (trimmed === "" || !Number.isInteger(days) || days < 1 || days > 36500) {
+        // The message and the field it describes land together, so focus can
+        // move to the field in the same turn the failure arrives.
+        flushSync(() => setPurgeError("Enter a whole number of days between 1 and 36,500."));
+        document.getElementById("audit-retention")?.focus();
+        return;
+      }
+      setPurgeError(null);
+      onPurge(String(days));
     },
   });
 
@@ -190,34 +208,52 @@ export function ActivityView({
             </p>
           </div>
           <div className="purge-controls">
-            <purgeForm.Field name="older_than_days">
-              {(field) => (
-                <div className="input-with-unit">
-                  <TextInput
-                    ref={(node) => {
-                      // Mantine overwrites aria-describedby from its wrapper
-                      // context; the unit span's id is the description here.
-                      node?.setAttribute("aria-describedby", "audit-retention-unit");
-                    }}
-                    id="audit-retention"
-                    name="older_than_days"
-                    type="number"
-                    label="Older than"
-                    min={1}
-                    max={36500}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={String(field.state.value)}
-                    onChange={(event) => field.handleChange(event.target.value === "" ? 0 : Number(event.target.value))}
-                    onBlur={field.handleBlur}
-                    aria-describedby="audit-retention-unit"
-                  />
-                  <span className="unit-label" id="audit-retention-unit">
-                    days
-                  </span>
-                </div>
-              )}
-            </purgeForm.Field>
+            <div>
+              <purgeForm.Field name="older_than_days">
+                {(field) => (
+                  <>
+                    <div className="input-with-unit">
+                      <TextInput
+                        ref={(node) => {
+                          // Mantine's Input owns aria-invalid/aria-describedby from
+                          // its wrapper context; the unit/error ids are the
+                          // contract here, so stamp them once Mantine's props land.
+                          if (!node) return;
+                          node.setAttribute(
+                            "aria-describedby",
+                            purgeError ? "audit-retention-unit audit-retention-error" : "audit-retention-unit",
+                          );
+                          if (purgeError) node.setAttribute("aria-invalid", "true");
+                          else node.removeAttribute("aria-invalid");
+                        }}
+                        id="audit-retention"
+                        name="older_than_days"
+                        type="number"
+                        label="Older than"
+                        min={1}
+                        max={36500}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={field.state.value}
+                        onChange={(event) => {
+                          field.handleChange(event.target.value);
+                          if (purgeError) setPurgeError(null);
+                        }}
+                        onBlur={field.handleBlur}
+                        aria-invalid={purgeError ? "true" : undefined}
+                        aria-describedby={purgeError ? "audit-retention-unit audit-retention-error" : "audit-retention-unit"}
+                      />
+                      <span className="unit-label" id="audit-retention-unit">
+                        days
+                      </span>
+                    </div>
+                    <p className="form-error" id="audit-retention-error" aria-live="polite" hidden={!purgeError}>
+                      {purgeError ?? ""}
+                    </p>
+                  </>
+                )}
+              </purgeForm.Field>
+            </div>
             <Button type="submit" color="red" loading={purging} aria-describedby="audit-purge-help">
               Purge history
             </Button>

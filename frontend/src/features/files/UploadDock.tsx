@@ -123,14 +123,14 @@ export function UploadDock({ snapshot }: { snapshot: UploadSnapshot }): React.JS
                     {item.status === "failed" || item.status === "cancelled" ? (
                       <Button
                         variant="subtle"
-                        size="compact-xs"
+                        size="compact-sm"
                         leftSection={<IconRefresh size={12} stroke={1.8} aria-hidden />}
                         onClick={() => uploadManager.retry(item.id)}
                       >
                         Retry
                       </Button>
                     ) : item.status !== "completed" ? (
-                      <Button variant="subtle" size="compact-xs" onClick={() => uploadManager.cancel(item.id)}>
+                      <Button variant="subtle" size="compact-sm" onClick={() => uploadManager.cancel(item.id)}>
                         Cancel
                       </Button>
                     ) : null}

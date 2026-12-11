@@ -165,7 +165,7 @@ export function UsersView({
           <Group gap="xs" justify="flex-end" wrap="nowrap" className="row-actions">
             <Button
               type="button"
-              size="compact-sm"
+              size="xs"
               variant="default"
               aria-label={`Edit user ${row.original.username}`}
               onClick={() => editUser(row.original.username)}
@@ -174,7 +174,7 @@ export function UsersView({
             </Button>
             <Button
               type="button"
-              size="compact-sm"
+              size="xs"
               color="red"
               variant="light"
               aria-label={`Remove user ${row.original.username}`}

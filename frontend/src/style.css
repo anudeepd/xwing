@@ -39,7 +39,8 @@
 :root[data-mantine-color-scheme="light"] {
  --xw-bg:#f7f6fa;--xw-surface:#ffffff;--xw-surface-hover:#f0ecf8;--xw-surface-subtle:#efeaf7;
  --xw-line:#e3dff0;--xw-line-strong:#c6bfe0;--xw-text:#1b1626;--xw-muted:#5d576e;
- --xw-faint:#8a8499;--xw-accent:#7c3aed;--xw-accent-soft:#ede9fe;--xw-accent-border:#a78bfa;
+ --xw-faint:#69637d;--xw-accent:#7c3aed;--xw-accent-soft:#ede9fe;--xw-accent-border:#a78bfa;
+ --mantine-color-dimmed: var(--mantine-color-gray-7);
  --xw-accent-hi:#6d28d9;--xw-accent-fill:#7c3aed;--xw-accent-fill-hover:#6d28d9;
  --xw-danger:#dc2626;--xw-success:#047857;--xw-warning:#b45309;
  --xw-scrim:rgba(27,22,38,.55);--xw-header-bg:rgba(255,255,255,.94);
@@ -55,7 +56,7 @@
  --admin-accent-hi:var(--xw-accent-hi);--admin-good:var(--xw-success);--admin-warn:var(--xw-warning);
  --admin-danger:var(--xw-danger);--admin-radius:10px;
  --xw-radius:7px;--xw-radius-lg:8px;--xw-micro:180ms;--xw-surface-dur:180ms;--xw-page-in:340ms;
- --z-base:1;--z-raise:10;--z-sticky:30;--z-popover:60;--z-drag:70;--z-rail:80;--z-modal:100;
+ --z-base:1;--z-raise:10;--z-sticky:30;--z-popover:60;--z-drag:70;--z-rail:80;--z-modal:100;--z-menu:300;
  color-scheme:light;
 }
 
@@ -88,6 +89,7 @@
   --xw-scrim:rgba(2,6,23,.72);--xw-header-bg:rgba(13,17,27,.94);
   --xw-logo-tile:#1d1735;--xw-logo-stroke:#a78bfa;--xw-logo-stroke-soft:#c4b5fd;--xw-logo-core:#a78bfa;
   --xw-raised:#121827;--xw-accent-lo:#201a3b;
+  --mantine-color-dimmed: var(--mantine-color-dark-2);
   color-scheme:dark;
  }
 }
@@ -117,7 +119,7 @@ body{background:var(--xw-bg);color:var(--xw-text);min-height:100dvh;font:13px/1.
 body.xw-browser{overflow:hidden}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .xw-app :focus-visible,.editor-app :focus-visible,.admin-body :focus-visible,.app-header :focus-visible,.boot-error :focus-visible,.skip-link:focus-visible{outline:2px solid var(--xw-accent);outline-offset:2px}
-.xw-app h1,.xw-app h2,.xw-app h3,.editor-app h1,.editor-app h2,.modal h2{text-wrap:balance}
+.xw-app h1,.xw-app h2,.xw-app h3,.editor-app h1,.editor-app h2,.editor-app h3,.admin-body h2,.admin-body h3,.modal h2{text-wrap:balance}
 .xw-app p,.editor-app p,.modal p{text-wrap:pretty}
 button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer}
 
@@ -141,7 +143,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
 .boot-error .button{margin-top:8px}
 
 /* ── Skip link ─────────────────────────────────────────────────────────────── */
-.skip-link{position:fixed;top:10px;left:10px;z-index:var(--z-modal);transform:translateY(-160%);display:inline-flex;align-items:center;min-height:36px;padding:8px 12px;border:1px solid var(--xw-accent-border);border-radius:8px;background:var(--xw-surface);color:var(--xw-text);font:500 12px Inter,system-ui,sans-serif;text-decoration:none;transition:transform 120ms var(--xw-ease)}
+.skip-link{position:fixed;top:calc(10px + env(safe-area-inset-top, 0px));left:calc(10px + env(safe-area-inset-left, 0px));z-index:var(--z-modal);transform:translateY(-160%);display:inline-flex;align-items:center;min-height:36px;padding:8px 12px;border:1px solid var(--xw-accent-border);border-radius:8px;background:var(--xw-surface);color:var(--xw-text);font:500 12px Inter,system-ui,sans-serif;text-decoration:none;transition:transform 120ms var(--xw-ease)}
 .skip-link:focus-visible{transform:translateY(0)}
 
 /* ── Boot loading / error (server-rendered chrome) ───────────────────────────
@@ -153,7 +155,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
 .boot-loading{position:fixed;inset:0;z-index:var(--z-modal);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;background:var(--xw-bg);color:var(--xw-muted);font:13px Inter,system-ui,sans-serif;pointer-events:none;opacity:0;animation:xw-boot-in 180ms ease-out 200ms forwards;transition:opacity 180ms ease-out}
 .boot-loading::before{content:"";width:26px;height:26px;flex:none;border-radius:999px;border:2px solid var(--xw-accent-border);border-top-color:var(--xw-accent);animation:xw-spin .8s linear infinite}
 .boot-loading.out{animation:none;opacity:0}
-.boot-error{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--xw-bg);color:var(--xw-muted);font:13px/1.45 Inter,system-ui,sans-serif;text-align:center;padding:24px}
+.boot-error{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--xw-bg);color:var(--xw-muted);font:13px/1.45 Inter,system-ui,sans-serif;text-align:center;padding:calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px))}
 .boot-error strong{color:var(--xw-text);font-size:16px;font-weight:600}
 .boot-error p{color:var(--xw-muted);margin:0}
 .boot-error .button:hover{border-color:var(--xw-accent-border);background:var(--xw-surface-hover)}
@@ -192,7 +194,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
 
 /* ── Auth overlay (React component + admin template markup) ──────────────── */
 @keyframes auth-pulse{0%,100%{opacity:.45;transform:scale(.82)}50%{opacity:1;transform:scale(1)}}
-.auth-overlay{position:fixed;inset:0;z-index:var(--z-modal);display:flex;align-items:center;justify-content:center;padding:16px;background:var(--xw-scrim)}
+.auth-overlay{position:fixed;inset:0;z-index:var(--z-modal);display:flex;align-items:center;justify-content:center;padding:calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));background:var(--xw-scrim)}
 .auth-overlay[hidden]{display:none}
 .auth-overlay-card{display:flex;flex-direction:column;align-items:stretch;gap:16px;width:min(100%,384px);padding:20px;border:1px solid var(--xw-line-strong);border-radius:12px;background:var(--xw-surface);box-shadow:0 24px 70px rgba(0,0,0,.35);color:var(--xw-text)}
 .auth-overlay-row{display:flex;align-items:center;gap:12px}
@@ -209,7 +211,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
    the HTML error page is rendered. */
 .error-details{margin-top:6px;min-width:min(100%,260px);border-top:1px solid var(--xw-line);padding-top:6px;text-align:left;font:10px/1.45 var(--xw-mono);color:var(--xw-muted)}
 .error-details summary{cursor:pointer;color:var(--xw-danger);font:600 10px/1.5 Inter,system-ui,sans-serif;list-style-position:inside}
-.error-details-body{display:grid;gap:6px;margin-top:6px;max-height:min(46vh,360px);overflow:auto;scrollbar-gutter:stable}
+.error-details-body{display:grid;gap:6px;margin-top:6px;max-height:min(46vh, 360px);max-height:min(46dvh, 360px);overflow:auto;scrollbar-gutter:stable}
 .error-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;margin:0}
 .error-details dt{color:var(--xw-faint);white-space:nowrap}
 .error-details dd{margin:0;overflow-wrap:anywhere}
@@ -226,7 +228,7 @@ button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer
 
 /* ── Shared modal shell (the Mantine modal forms wear the legacy `.modal` card) ── */
 @keyframes xw-surface-out{to{opacity:0;transform:translateY(7px) scale(.98)}}
-.modal-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:var(--xw-scrim);z-index:var(--z-modal);overscroll-behavior:contain}
+.modal-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));background:var(--xw-scrim);z-index:var(--z-modal);overscroll-behavior:contain}
 .modal{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;border:1px solid var(--xw-line-strong);border-radius:12px;background:var(--xw-surface);color:var(--xw-text);padding:20px;box-shadow:0 30px 90px rgba(0,0,0,.4)}
 .modal h2{font:600 16px Inter,sans-serif;color:var(--xw-text);margin:0}
 .modal p{color:var(--xw-muted);margin:0}

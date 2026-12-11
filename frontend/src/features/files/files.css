@@ -79,9 +79,6 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
   .actionbar .btn-secondary .mantine-Button-label { display: none; }
   .actionbar .btn-secondary { padding-inline: 8px; }
 }
-@media (max-width: 900px) {
-  .hide-tablet { display: none; }
-}
 .filter-input { width: 190px; }
 .filter-input input[type="search"]::-webkit-search-cancel-button { display: none; }
 @media (max-width: 640px) {
@@ -172,7 +169,7 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 .table-head {
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: var(--z-raise);
   display: grid;
   grid-template-columns: var(--file-cols);
   align-items: stretch;
@@ -239,10 +236,10 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 }
 .file-row.virtual { position: absolute; left: 0; right: 0; top: 0; }
 @keyframes xw-row-arrive {
-  from { background: var(--xw-accent-soft); }
-  to { background: transparent; }
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-.file-row.arriving { animation: xw-row-arrive 420ms var(--xw-ease, ease-out); }
+.file-row.arriving { animation: xw-row-arrive 180ms var(--xw-ease, ease-out); }
 .row-check-cell, .row-check { display: grid; place-items: center; height: 100%; }
 .file-icon-cell { display: grid; place-items: center; min-width: 0; }
 .filename {
@@ -350,7 +347,7 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 300;
+  z-index: var(--z-menu, 300);
   min-width: 180px;
   padding: 4px;
   border: 1px solid var(--xw-line-strong);
@@ -387,7 +384,7 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 .drop-target {
   position: absolute;
   inset: 12px;
-  z-index: 70;
+  z-index: var(--z-drag);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -418,20 +415,23 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 /* ── Notify rail: drop-wait, toasts, upload dock — one stack ──────────── */
 .notify-rail {
   position: fixed;
-  right: 32px;
-  bottom: 62px;
-  z-index: 80;
+  right: calc(32px + env(safe-area-inset-right, 0px));
+  bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+  z-index: var(--z-rail);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
   max-height: calc(100vh - 96px);
-  padding-bottom: env(safe-area-inset-bottom);
+  max-height: calc(100dvh - 96px);
   pointer-events: none;
 }
 .notify-rail > * { pointer-events: auto; }
 @media (max-width: 640px) {
-  .notify-rail { right: 12px; bottom: 16px; }
+  .notify-rail {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
 }
 .drop-wait {
   width: min(420px, calc(100vw - 56px));
@@ -509,6 +509,7 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 .upload-dock {
   width: 360px;
   max-height: min(520px, 70vh);
+  max-height: min(520px, 70dvh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -549,16 +550,23 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Touch targets: compact buttons stay 26px for mouse, 44px for coarse pointers. */
+@media (pointer: coarse) {
+  .toast-action,
+  .upload-meta .mantine-Button-root { min-height: 44px; }
+}
 
 /* ── Zipping overlay + transition veil ──────────────────────────────────── */
 .zip-overlay {
   position: fixed;
   inset: 0;
-  z-index: 300;
+  z-index: var(--z-menu, 300);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
+  padding-right: calc(16px + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   background: var(--xw-scrim);
 }
 .zip-overlay-card {
@@ -572,7 +580,7 @@ a.crumb:hover { background: var(--xw-hover); color: var(--xw-text); }
 .transition-veil {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--z-rail);
   display: flex;
   align-items: center;
   justify-content: center;
