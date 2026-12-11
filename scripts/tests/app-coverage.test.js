@@ -258,24 +258,24 @@ describe("file browser coverage edges", () => {
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("2 selected"));
     beta.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     click(document.querySelector(".selection-actions .button.ghost"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
 
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.body, "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.body, "Delete");
@@ -313,7 +313,7 @@ describe("file browser coverage edges", () => {
     key(alpha, " ");
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(alpha, " ");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     key(alpha, "Escape");
 
     key(alpha, "F2");
@@ -353,7 +353,7 @@ describe("file browser coverage edges", () => {
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     await new Promise(resolve => setTimeout(resolve, 30));
     key(document.body, "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
 
     await mount();
     alpha = document.querySelector('[data-path="/alpha.txt"]');
@@ -379,7 +379,7 @@ describe("file browser coverage edges", () => {
     alpha.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     key(document.querySelector(".file-surface"), "Escape");
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("creates, renames and deletes through every error path", async () => {
@@ -489,8 +489,10 @@ describe("file browser coverage edges", () => {
       [...document.querySelectorAll(".toast")].some(toast => toast.textContent.includes("1 item restored")),
     ).toBe(true));
 
-    click(document.querySelector(".selection-actions .button.ghost"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    // The selection bar only mounts while something is selected, and the
+    // delete above already cleared the selection: there is no Clear button
+    // to click and no pill to read "0 selected" from any more.
+    expect(document.querySelector(".selection-pill")).toBeNull();
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click(document.querySelector('[aria-label="Delete selected"]'));
@@ -618,7 +620,9 @@ describe("file browser coverage edges", () => {
     docs.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("unexpected response"));
     click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
-    await waitFor(() => expect(document.querySelector(".state-panel")).toBeNull());
+    // Retry re-reads the failed folder cleanly: /docs/ loads empty, so the
+    // error panel is replaced by the empty-folder panel (also .state-panel).
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("This folder is empty"));
 
     await mount({ overrides, reduced: false });
     await waitFor(() => expect(document.querySelector('[data-path="/other/"]')).not.toBeNull());
@@ -626,7 +630,7 @@ describe("file browser coverage edges", () => {
     other.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("Request failed (500)"));
     click([...document.querySelectorAll("button")].find(button => button.textContent.includes("Retry")));
-    await waitFor(() => expect(document.querySelector(".state-panel")).toBeNull());
+    await waitFor(() => expect(document.querySelector(".state-panel")?.textContent).toContain("This folder is empty"));
   });
 
   it("drives drag feedback, drop errors and file inputs", async () => {
@@ -726,12 +730,12 @@ describe("file browser coverage edges", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await new Promise(resolve => setTimeout(resolve, 40));
     await waitFor(() => expect(document.querySelector('[data-path="/alpha.txt"]')).toBeNull());
-    expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected");
+    expect(document.querySelector(".selection-pill")).toBeNull();
     for (let index = 0; index < 3; index += 1) {
       document.dispatchEvent(new Event("visibilitychange"));
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    expect(document.body.textContent).toContain("Couldn't refresh");
+    expect(document.body.textContent).toContain("Couldn’t refresh");
   });
 
   it("shows auth on a directory 401 and tolerates a bad saved sort", async () => {
@@ -1461,17 +1465,17 @@ describe("file browser coverage edges", () => {
     click(alpha);
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected"));
     click([...document.querySelectorAll("button")].find(button => button.textContent === "Clear"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     expect(document.activeElement).toBe(alpha);
 
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click(document.querySelector('[aria-label="Deselect all"]'));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     click(document.querySelector('[aria-label="Select all"]'));
     await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("4 selected"));
     click([...document.querySelectorAll("button")].find(button => button.textContent === "Clear"));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("sorts by three columns and keeps the priority labels", async () => {
@@ -1708,12 +1712,19 @@ describe("file browser coverage edges", () => {
     const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}]);
     key(document.activeElement, "Tab");
     await waitFor(() => expect(document.activeElement).toBe(modal.querySelector("input")));
-    document.querySelector('[aria-label="New folder"]').focus();
-    key(modal, "Tab");
-    expect(document.activeElement).toBe(modal.querySelector("input"));
+    // Mantine's FocusTrap only intercepts Tab at the modal's boundaries:
+    // Shift+Tab from the first control (the input) wraps to the last action,
+    // instead of pulling focus in from an outside element as the legacy
+    // custom trap did.
+    modal.querySelector("input").focus();
+    key(document.activeElement, "Tab", { shiftKey: true });
+    await waitFor(() => expect(document.activeElement).toBe(actions[1]));
     actions[0].focus();
     key(actions[0], "Tab", { shiftKey: true });
-    expect(document.activeElement).toBe(actions[0]);
+    // Shift+Tab from Cancel moves to the previous control (the input): the
+    // trap drives sequential movement itself rather than only intervening
+    // at the boundaries as the legacy trap did.
+    expect(document.activeElement).toBe(modal.querySelector("input"));
     rects.mockRestore();
     click(actions[0]);
     await waitFor(() => expect(document.querySelector(".modal")).toBeNull());
@@ -1874,7 +1885,9 @@ describe("file browser coverage edges", () => {
     checkbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true, detail: 1 }));
     betaCheckbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     checkbox().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true, detail: 1 }));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toContain("selected"));
+    // Shift-clicking an already-selected row deselects the range from the
+    // anchor (beta), leaving nothing selected — and no selection bar mounted.
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
     key(document.querySelector('[data-path="/alpha.txt"]'), "Delete");
     await waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
     click(document.querySelector(".modal button"));
@@ -2071,7 +2084,7 @@ describe("file browser coverage edges", () => {
     expect(document.querySelector(".selection-pill")?.textContent).toBe("1 selected");
     document.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => expect(calls).toBe(2));
-    await waitFor(() => expect(document.querySelector(".selection-pill")?.textContent).toBe("0 selected"));
+    await waitFor(() => expect(document.querySelector(".selection-pill")).toBeNull());
   });
 
   it("focuses the confirm control after a text-dialog failure", async () => {

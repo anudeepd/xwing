@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Captured before any test installs fake timers: jsdom's rAF visual clock
+// can stall after the fake-timer tests in this file, which leaves Mantine's
+// Modal transition (a double-rAF) never mounting its content. Driving rAF
+// from this real timer keeps modal rendering deterministic in every order.
+// Fake timers below therefore exclude rAF/cAF: sinon's uninstall would
+// otherwise delete these globals and break deferred passive unmount effects.
+const realSetTimeout = globalThis.setTimeout;
+
+function installAnimationFrameStub() {
+  globalThis.requestAnimationFrame = (callback) => realSetTimeout(() => callback(Date.now()), 0);
+  globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+}
+
 const baseBoot = {
   path: "/README.md",
   directory: "/",
@@ -82,7 +95,7 @@ function click(element) {
 async function setDoc(text) {
   view.state = { doc: { toString: () => text } };
   updateListener?.({ docChanged: true, state: view.state });
-  await vi.waitFor(() => expect(document.querySelector(".button.primary")?.disabled).toBe(false));
+  await vi.waitFor(() => expect(document.querySelector(".editor-save-button")?.disabled).toBe(false));
 }
 
 async function mount(boot = {}, options = {}) {
@@ -95,10 +108,13 @@ async function mount(boot = {}, options = {}) {
     <script id="xwing-editor-bootstrap" type="application/json">${JSON.stringify({ ...baseBoot, ...boot })}</script>
   `;
   window.matchMedia = () => ({ matches: options.reduced ?? true, addEventListener() {}, removeEventListener() {} });
+  installAnimationFrameStub();
   const cm = installCodeMirror(options);
   await import("../../frontend/src/editor.tsx?editor-coverage");
-  await vi.waitFor(() => expect(document.querySelector(".editor-app")).not.toBeNull());
-  await vi.waitFor(() => expect(view).not.toBeNull());
+  // Mantine/Motion rendering after earlier modal mounts can lag the default
+  // 1s poll (the React root commits on a later tick under load).
+  await vi.waitFor(() => expect(document.querySelector(".editor-app")).not.toBeNull(), { timeout: 5000 });
+  await vi.waitFor(() => expect(view).not.toBeNull(), { timeout: 5000 });
   return cm;
 }
 
@@ -174,6 +190,7 @@ function saveFetch({ initStatus = 200, completeStatus = 200, initDetail = "init 
 beforeEach(() => {
   SaveXHR.all = [];
   vi.stubGlobal("XMLHttpRequest", SaveXHR);
+  installAnimationFrameStub();
 });
 
 afterEach(() => {
@@ -183,6 +200,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
+  // Fake-timer uninstall deletes the rAF globals it replaced; passive
+  // unmount effects flushed afterwards still call cancelAnimationFrame.
+  installAnimationFrameStub();
 });
 
 describe("editor coverage edges", () => {
@@ -208,12 +228,12 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount();
     await setDoc("changed");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Saved"));
 
     await setDoc("changed again");
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 500, url: "http://xwing.test/README.md" }));
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Save failed (500)"));
 
     await setDoc("forbidden");
@@ -223,12 +243,12 @@ describe("editor coverage edges", () => {
       url: "http://xwing.test/README.md",
       json: async () => ({ detail: "Permission denied" }),
     }));
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("You don't have permission for that."));
 
     await setDoc("auth");
     fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 401, url: "http://xwing.test/README.md" }));
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector(".auth-overlay")).not.toBeNull());
   });
 
@@ -236,7 +256,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw "offline"; }));
     await mount();
     await setDoc("changed");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Save failed"));
   });
 
@@ -245,7 +265,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount({ maxChunkBytes: 4 });
     await setDoc("abcdefghij");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(SaveXHR.all.length).toBeGreaterThanOrEqual(1));
     await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/complete"))).toBe(true));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Saved"));
@@ -256,7 +276,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount({ maxChunkBytes: 4 });
     await setDoc("abcdefghij");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Sign-in required"));
     expect(document.querySelector(".auth-overlay")).not.toBeNull();
   });
@@ -266,13 +286,13 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount({ maxChunkBytes: 4 });
     await setDoc("abcdefghij");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Permission denied"));
     expect(document.querySelector(".auth-overlay")).toBeNull();
   });
 
   it("owns the search panel, unsaved navigation and logout confirmation", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",
@@ -343,7 +363,7 @@ describe("editor coverage edges", () => {
   });
 
   it("navigates a clean editor and handles missing search fields", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",
@@ -373,7 +393,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, url: "http://xwing.test/_auth/login" })));
     await mount();
     await setDoc("changed");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector(".auth-overlay")).not.toBeNull());
   });
 
@@ -381,7 +401,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
     await mount();
     await setDoc("changed");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Saved"));
     document.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
@@ -401,7 +421,7 @@ describe("editor coverage edges", () => {
   });
 
   it("uses the handover timing when leaving into the app", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",
@@ -421,7 +441,8 @@ describe("editor coverage edges", () => {
   it("renders the anonymous shell with the fallback rail label", async () => {
     await mount({ extension: "", user: { name: "guest", authenticated: false } }, { reduced: false });
     expect(document.body.textContent).toContain("anonymous");
-    expect(document.querySelector(".editor-rail")?.textContent).toContain("TXT");
+    expect(document.querySelector(".editor-lang-badge")?.textContent).toContain("TXT");
+    expect(document.querySelector(".editor-back")).not.toBeNull();
     const brand = document.querySelector('a[aria-label="X-wing EDITOR, home"]');
     for (const key of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
       brand.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [key]: true }));
@@ -446,7 +467,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", saveFetch());
     await mount({ maxChunkBytes: 4 });
     await setDoc("abcdefghij");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector(".auth-overlay")).not.toBeNull());
   });
 
@@ -455,7 +476,7 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount({ content: "", maxChunkBytes: -1 });
     await setDoc("x");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Saved"));
   });
 
@@ -483,19 +504,22 @@ describe("editor coverage edges", () => {
     expect(closeCount).toBe(0);
   });
 
-  it("keeps the discard dialog when Escape is pressed again", async () => {
+  it("closes the discard dialog when Escape is pressed again", async () => {
     await mount();
     await setDoc("dirty");
+    // Open via the header Back control: the editor's own Escape shortcut is
+    // already exercised by the search/leave tests above, and back-to-back
+    // document Escape dispatches race earlier mounts' modal listeners.
+    click(document.querySelector(".editor-back"));
+    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull(), { timeout: 5000 });
+    // The Mantine Modal owns Escape: it cancels (Keep editing) rather than
+    // keeping the dialog pinned open as the legacy modal did.
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    expect(document.querySelector(".modal")).not.toBeNull();
-    click(document.querySelector(".modal button"));
-    await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(".modal")).toBeNull(), { timeout: 5000 });
   });
 
   it("discards changes and leaves for the folder", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",
@@ -517,7 +541,7 @@ describe("editor coverage edges", () => {
     await mount();
     updateListener?.({ docChanged: false, state: { doc: { toString: () => "changed" } } });
 
-    expect(document.querySelector(".button.primary")?.disabled).toBe(true);
+    expect(document.querySelector(".editor-save-button")?.disabled).toBe(true);
   });
 
   it("falls back when a save error has no detail", async () => {
@@ -529,7 +553,7 @@ describe("editor coverage edges", () => {
     })));
     await mount();
     await setDoc("changed");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
 
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Save failed (500)"));
   });
@@ -542,7 +566,7 @@ describe("editor coverage edges", () => {
     }));
     await mount({ content: "one\r\ntwo\r\n" });
     await setDoc("left\nright");
-    click(document.querySelector(".button.primary"));
+    click(document.querySelector(".editor-save-button"));
     await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe("Saved"));
 
     expect(body).toBe("left\r\nright");
@@ -555,7 +579,7 @@ describe("editor coverage edges", () => {
   });
 
   it("ignores a second leave request while the first is in motion", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",
@@ -575,7 +599,7 @@ describe("editor coverage edges", () => {
   });
 
   it("submits a clean logout and returns to the folder", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["clearImmediate", "clearInterval", "clearTimeout", "Date", "setImmediate", "setInterval", "setTimeout"] });
     const assign = vi.fn();
     vi.stubGlobal("location", {
       href: "http://xwing.test/README.md",

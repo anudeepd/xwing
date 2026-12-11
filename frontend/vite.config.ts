@@ -40,6 +40,9 @@ export default defineConfig({
         editor: path.resolve(__dirname, 'src/editor.tsx'),
         admin: path.resolve(__dirname, 'src/admin.tsx'),
         style: path.resolve(__dirname, 'src/style.css'),
+        // CSP bootstrap: linked from <head> before first paint so the stored
+        // colour scheme is on <html> without any inline script.
+        'color-scheme': path.resolve(__dirname, 'src/color-scheme.ts'),
       },
       output: {
         // src/templates.rs serves anything under /static/assets that matches

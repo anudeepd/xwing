@@ -20,6 +20,7 @@ const adminData = {
 describe("admin activity filters", () => {
   beforeEach(() => {
     vi.resetModules();
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.history.replaceState(null, "", "?tab=activity");
     document.body.dataset.authIdleTimeout = "0";
     window.__xwingAdminRoot?.unmount();

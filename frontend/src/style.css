@@ -1,11 +1,10 @@
-@tailwind base;
-@tailwind components;
-
-/* Preflight leaves the pointer alone; every control in this app is clickable. */
-@layer base {
-  button:not(:disabled),
-  [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
-}
+@import "@mantine/core/styles.css";
+@import "@mantine/notifications/styles.css";
+@import "@mantine/dropzone/styles.css";
+@import "./mantine-vars.css";
+@import "./features/files/files.css";
+@import "./features/admin/admin.css";
+@import "./features/editor/editor.css";
 
 /* Inter (latin variable subset) — the UI typeface, self-hosted. */
 @font-face{font-family:Inter;src:url('/static/fonts/inter-latin-var.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
@@ -30,118 +29,214 @@
  font-display: swap;
 }
 
-/* Interaction polish: rows are the selection target; checks are quiet state indicators. */
-
-/* A large directory only pays for the rows on screen; the intrinsic size keeps
-   the scrollbar steady for rows that have never been rendered. */
-
-
-/* Search panel (Ctrl+F) wears workspace chrome instead of CodeMirror defaults. */
-.editor-canvas .cm-panels{background:var(--xw-panel);color:var(--xw-text);font-family:Inter,system-ui,sans-serif}
-.editor-canvas .cm-panels-top{border-bottom:1px solid var(--xw-line)}
-.editor-canvas .cm-panels-bottom{border-top:1px solid var(--xw-line)}
-.editor-canvas .cm-panel.cm-search{animation:xw-search-in 200ms var(--xw-ease)}
-.editor-canvas .cm-panel.cm-search.closing{animation:xw-search-out 160ms ease-in forwards;pointer-events:none}
-/* CodeMirror scopes its own theme as `.ͼ1 .cm-panel.cm-search …` (three classes), so
-   a two-class selector never won: the panel kept CodeMirror's 2px/6px padding and
-   every field its .2em/.6em margin, and the spacing below was never applied.
-   Four classes outrank it, and the descendant rules below match that weight. */
-.editor-canvas .cm-panels .cm-panel.cm-search{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:8px 32px 8px 8px}
-.editor-canvas .cm-panels .cm-panel.cm-search input,.editor-canvas .cm-panels .cm-panel.cm-search button,.editor-canvas .cm-panels .cm-panel.cm-search label{margin:0}
-.editor-canvas .cm-panels .cm-panel.cm-search br{display:none}
-.editor-canvas .cm-panels .cm-search [name=close]{position:absolute;top:7px;right:7px;width:22px;height:22px;display:grid;place-items:center;border-radius:5px;color:var(--xw-muted);font-size:14px;line-height:1}
-.editor-canvas .cm-panels .cm-search .cm-textfield{box-sizing:border-box;width:210px;height:29px;border:1px solid var(--xw-line-hi);border-radius:6px;background:var(--xw-raised);color:var(--xw-text);font:12px "JetBrains Mono",ui-monospace,monospace;padding:0 8px}
-.editor-canvas .cm-textfield::placeholder{color:var(--xw-faint)}
-.editor-canvas .cm-panels .cm-search .cm-textfield:focus{outline:2px solid var(--xw-accent);outline-offset:1px;border-color:var(--xw-accent)}
-.editor-canvas .cm-button{height:29px;border:1px solid var(--xw-line-hi);border-radius:6px;background:var(--xw-raised);color:#c7cede;font:500 11px Inter,system-ui,sans-serif;padding:0 8px;cursor:pointer}
-.editor-canvas .cm-panels .cm-search label{display:inline-flex;align-items:center;gap:4px;color:var(--xw-muted);font:500 11px Inter,system-ui,sans-serif;white-space:pre}
-.editor-canvas .cm-button:active{background:#1b2436}
-.editor-canvas .cm-panels .cm-search .cm-button:hover{background:var(--xw-hover);border-color:#4a5872;color:var(--xw-text)}
-.editor-canvas .cm-panels .cm-panel.cm-search input[type=checkbox]{width:13px;height:13px;margin:0;accent-color:var(--xw-accent-fill);cursor:pointer}
-.editor-canvas .cm-searchMatch.cm-searchMatch-selected{background:rgba(167,139,250,.52);outline:1px solid #c4b5fd}
-.editor-canvas .cm-searchMatch{background:rgba(167,139,250,.26)}
-.editor-app :focus-visible{outline:2px solid var(--xw-accent);outline-offset:2px}
-
-
-/* ── 2026 React workspace ─────────────────────────────────────────────────── */
-:root {
- --xw-bg:#080b12;--xw-panel:#0d111b;--xw-raised:#121827;--xw-hover:#161e2f;
- --xw-line:#232c3d;--xw-line-hi:#344057;--xw-text:#e7eaf0;--xw-muted:#8b95a8;
- --xw-faint:#7c8798;--xw-accent:#a78bfa;--xw-accent-hi:#c4b5fd;
- --xw-accent-lo:#201a3b;--xw-accent-fill:#7c3aed;--xw-accent-fill-hover:#6d28d9;
- --xw-accent-border:#8b5cf6;--xw-danger:#f26d78;--xw-success:#65d3a0;
- --xw-radius:7px;--xw-radius-lg:8px;--xw-micro:180ms;--xw-surface:180ms;--xw-page-in:340ms;
- --xw-warning:#fde68a;
+/* ── Design tokens ───────────────────────────────────────────────────────────
+   Light is the default `:root` value so server-rendered chrome is sane even
+   before `color-scheme.js` runs; the bootstrap then stamps
+   `data-mantine-color-scheme` on <html> before first paint and the matching
+   block below (the same attribute Mantine's generated variables key on)
+   takes over. The no-attribute media query covers JS-disabled visits. */
+:root,
+:root[data-mantine-color-scheme="light"] {
+ --xw-bg:#f7f6fa;--xw-surface:#ffffff;--xw-surface-hover:#f0ecf8;--xw-surface-subtle:#efeaf7;
+ --xw-line:#e3dff0;--xw-line-strong:#c6bfe0;--xw-text:#1b1626;--xw-muted:#5d576e;
+ --xw-faint:#8a8499;--xw-accent:#7c3aed;--xw-accent-soft:#ede9fe;--xw-accent-border:#a78bfa;
+ --xw-accent-hi:#6d28d9;--xw-accent-fill:#7c3aed;--xw-accent-fill-hover:#6d28d9;
+ --xw-danger:#dc2626;--xw-success:#047857;--xw-warning:#b45309;
+ --xw-scrim:rgba(27,22,38,.55);--xw-header-bg:rgba(255,255,255,.94);
+ --xw-logo-tile:#f5f3ff;--xw-logo-stroke:#7c3aed;--xw-logo-stroke-soft:#8b5cf6;--xw-logo-core:#7c3aed;
  --xw-mono:'JetBrains Mono',ui-monospace,monospace;
- --xw-ease:cubic-bezier(.16,1,.3,1);color-scheme:dark;
+ --xw-ease:cubic-bezier(.16,1,.3,1);
+ /* Legacy aliases for surfaces still on the pre-redesign markup (Phase 2/3). */
+ --xw-panel:var(--xw-surface);--xw-raised:#f6f3fc;--xw-hover:var(--xw-surface-hover);
+ --xw-line-hi:var(--xw-line-strong);--xw-accent-lo:#ede9fe;
+ --admin-bg:var(--xw-bg);--admin-panel:var(--xw-surface);--admin-raised:var(--xw-surface-hover);
+ --admin-line:var(--xw-line);--admin-line-hi:var(--xw-line-strong);--admin-text:var(--xw-text);
+ --admin-muted:var(--xw-muted);--admin-faint:var(--xw-faint);--admin-accent:var(--xw-accent);
+ --admin-accent-hi:var(--xw-accent-hi);--admin-good:var(--xw-success);--admin-warn:var(--xw-warning);
+ --admin-danger:var(--xw-danger);--admin-radius:10px;
+ --xw-radius:7px;--xw-radius-lg:8px;--xw-micro:180ms;--xw-surface-dur:180ms;--xw-page-in:340ms;
  --z-base:1;--z-raise:10;--z-sticky:30;--z-popover:60;--z-drag:70;--z-rail:80;--z-modal:100;
- /* The admin console's panel palette: the same accent roles as the app, one
-    step darker for the record tables. Tailwind's `admin-*` colours read these. */
- --admin-bg: #080b12;
- --admin-panel: #111722;
- --admin-raised: #171e2d;
- --admin-line: #2b3548;
- --admin-line-hi: #3b4961;
- --admin-text: #eef0f5;
- --admin-muted: #9ca7ba;
- --admin-faint: #788397;
- --admin-accent: #a78bfa;
- --admin-accent-hi: #c4b5fd;
- --admin-good: #75d6a4;
- --admin-warn: #edc979;
- --admin-danger: #ff9ba3;
- --admin-radius: 10px;
+ color-scheme:light;
 }
 
-/* Typographic wrapping: headings balance, body copy stays pretty. */
+:root[data-mantine-color-scheme="dark"] {
+ --xw-bg:#080b12;--xw-surface:#0d111b;--xw-surface-hover:#161e2f;--xw-surface-subtle:#111722;
+ --xw-line:#232c3d;--xw-line-strong:#344057;--xw-text:#e7eaf0;--xw-muted:#8b95a8;
+ --xw-faint:#7c8798;--xw-accent:#a78bfa;--xw-accent-soft:rgba(167,139,250,.14);--xw-accent-border:#8b5cf6;
+ --xw-accent-hi:#c4b5fd;--xw-accent-fill:#7c3aed;--xw-accent-fill-hover:#8b5cf6;
+ --xw-danger:#f26d78;--xw-success:#65d3a0;--xw-warning:#fde68a;
+ --xw-scrim:rgba(2,6,23,.72);--xw-header-bg:rgba(13,17,27,.94);
+ --xw-logo-tile:#1d1735;--xw-logo-stroke:#a78bfa;--xw-logo-stroke-soft:#c4b5fd;--xw-logo-core:#a78bfa;
+ --xw-panel:var(--xw-surface);--xw-raised:#121827;--xw-hover:var(--xw-surface-hover);
+ --xw-line-hi:var(--xw-line-strong);--xw-accent-lo:#201a3b;
+ --admin-bg:var(--xw-bg);--admin-panel:var(--xw-surface);--admin-raised:var(--xw-surface-hover);
+ --admin-line:var(--xw-line);--admin-line-hi:var(--xw-line-strong);--admin-text:var(--xw-text);
+ --admin-muted:var(--xw-muted);--admin-faint:var(--xw-faint);--admin-accent:var(--xw-accent);
+ --admin-accent-hi:var(--xw-accent-hi);--admin-good:var(--xw-success);--admin-warn:var(--xw-warning);
+ --admin-danger:var(--xw-danger);
+ color-scheme:dark;
+}
+
+/* No bootstrap stamp (JS disabled): follow the OS, for the `--xw-*` chrome. */
+@media (prefers-color-scheme: dark) {
+ :root:not([data-mantine-color-scheme="light"]):not([data-mantine-color-scheme="dark"]) {
+  --xw-bg:#080b12;--xw-surface:#0d111b;--xw-surface-hover:#161e2f;--xw-surface-subtle:#111722;
+  --xw-line:#232c3d;--xw-line-strong:#344057;--xw-text:#e7eaf0;--xw-muted:#8b95a8;
+  --xw-faint:#7c8798;--xw-accent:#a78bfa;--xw-accent-soft:rgba(167,139,250,.14);--xw-accent-border:#8b5cf6;
+  --xw-accent-hi:#c4b5fd;--xw-accent-fill:#7c3aed;--xw-accent-fill-hover:#8b5cf6;
+  --xw-danger:#f26d78;--xw-success:#65d3a0;--xw-warning:#fde68a;
+  --xw-scrim:rgba(2,6,23,.72);--xw-header-bg:rgba(13,17,27,.94);
+  --xw-logo-tile:#1d1735;--xw-logo-stroke:#a78bfa;--xw-logo-stroke-soft:#c4b5fd;--xw-logo-core:#a78bfa;
+  --xw-raised:#121827;--xw-accent-lo:#201a3b;
+  color-scheme:dark;
+ }
+}
+
+/* Mantine `visibleFrom` / `hiddenFrom` utilities, at build time: the provider
+   runs with `withGlobalClasses={false}` (CSP: no runtime <style> tag), so the
+   rules Mantine would inject for its default breakpoints live here instead.
+   `lightHidden` / `darkHidden` already ship in `@mantine/core/styles.css`. */
+@media (max-width: 35.99375em) {.mantine-visible-from-xs{display:none !important}}
+@media (min-width: 36em) {.mantine-hidden-from-xs{display:none !important}}
+@media (max-width: 47.99375em) {.mantine-visible-from-sm{display:none !important}}
+@media (min-width: 48em) {.mantine-hidden-from-sm{display:none !important}}
+@media (max-width: 61.99375em) {.mantine-visible-from-md{display:none !important}}
+@media (min-width: 62em) {.mantine-hidden-from-md{display:none !important}}
+@media (max-width: 74.99375em) {.mantine-visible-from-lg{display:none !important}}
+@media (min-width: 75em) {.mantine-hidden-from-lg{display:none !important}}
+@media (max-width: 87.99375em) {.mantine-visible-from-xl{display:none !important}}
+@media (min-width: 88em) {.mantine-hidden-from-xl{display:none !important}}
+
+/* ── Base ──────────────────────────────────────────────────────────────────── */
+html,body{height:100%;overscroll-behavior:none}
+body{background:var(--xw-bg);color:var(--xw-text);min-height:100dvh;font:13px/1.45 Inter,system-ui,-apple-system,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
+#xwing-root,#admin-root,#xwing-editor-root{height:100%}
+/* The shell's own overflow, keyed on a class the browser template carries
+   rather than on `body:has(.xw-app)`: `:has()` arrived in Gecko 121, and on anything
+   older the rule was dropped whole, so the document could scroll. */
+body.xw-browser{overflow:hidden}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.xw-app :focus-visible,.editor-app :focus-visible,.admin-body :focus-visible,.app-header :focus-visible,.boot-error :focus-visible,.skip-link:focus-visible{outline:2px solid var(--xw-accent);outline-offset:2px}
 .xw-app h1,.xw-app h2,.xw-app h3,.editor-app h1,.editor-app h2,.modal h2{text-wrap:balance}
 .xw-app p,.editor-app p,.modal p{text-wrap:pretty}
+button:not(:disabled),[role="button"]:not([aria-disabled="true"]){cursor:pointer}
 
-/* Visually hidden helper (browser and editor pages load this stylesheet only). */
-.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-html,body,#xwing-root{height:100%}
-/* The shell's own overflow, keyed on a class the browser template carries rather
-   than on `body:has(.xw-app)`: `:has()` arrived in Gecko 121, and on anything
-   older the rule was dropped whole, so the document could scroll and every
-   stray pixel of overflow became a scrollbar along the bottom of the window.
-   The console already scopes itself the same way with `.admin-body`. */
-body.xw-browser{overflow:hidden;background:var(--xw-bg);color:var(--xw-text);font:13px/1.45 Inter,system-ui,sans-serif}
+/* Scrollbar: webkit dialect scoped away from Gecko (see the `scrollbar-width`
+   interaction with `::-webkit-scrollbar` in Blink) — unchanged behaviour. */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--xw-bg); }
+::-webkit-scrollbar-thumb { background: var(--xw-line-strong); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--xw-faint); }
+@supports (-moz-appearance: none) {
+ * { scrollbar-width: thin; scrollbar-color: var(--xw-line-strong) var(--xw-bg); }
+}
 
-/* Zero specificity on purpose, so a utility on the control always wins.
-   A plain `.xw-app button{color:inherit}` used to follow this rule: at (0,1,1)
-   it outranked every single-class `text-*` utility, so a primary label, the
-   danger red and the icon-button grey all collapsed to the parent's colour (an
-   empty folder's "Upload files" came out muted grey on violet). Preflight
-   already makes a button inherit its colour; nothing more is needed. */
-:where(.xw-app) :where(button, input){font:inherit}
+/* iOS Safari zooms the page when a focused field is under 16px. */
+@media(max-width:640px){.xw-app input:not([type="checkbox"]):not([type="radio"]),.editor-app input:not([type="checkbox"]):not([type="radio"]){font-size:16px}}
 
-.brand-mark{width:30px;height:30px;flex:0 0 auto}.brand-mark>rect{fill:#f5f3ff}.brand-mark polygon{stroke:#7c3aed;stroke-width:3}.brand-mark polyline{stroke:#8b5cf6;stroke-width:1.5}.brand-mark path{stroke:#7c3aed;stroke-width:2.5}.brand-mark circle:not(.brand-core){stroke:#7c3aed;stroke-width:3}.brand-mark circle:nth-last-of-type(1):not(.brand-core){stroke:#8b5cf6;stroke-width:2.5}.brand-core{fill:#a78bfa}
+/* ── Shared button (server chrome + the auth overlay action) ─────────────── */
+.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:0 14px;border:1px solid var(--xw-line-strong);border-radius:8px;background:var(--xw-surface-hover);color:var(--xw-text);font:500 12px Inter,system-ui,sans-serif;text-decoration:none;white-space:nowrap;cursor:pointer}
+.button:hover{border-color:var(--xw-accent-border);background:var(--xw-accent-soft)}
+.button:disabled{opacity:.42;cursor:not-allowed}
+.boot-error .button{margin-top:8px}
 
+/* ── Skip link ─────────────────────────────────────────────────────────────── */
+.skip-link{position:fixed;top:10px;left:10px;z-index:var(--z-modal);transform:translateY(-160%);display:inline-flex;align-items:center;min-height:36px;padding:8px 12px;border:1px solid var(--xw-accent-border);border-radius:8px;background:var(--xw-surface);color:var(--xw-text);font:500 12px Inter,system-ui,sans-serif;text-decoration:none;transition:transform 120ms var(--xw-ease)}
+.skip-link:focus-visible{transform:translateY(0)}
+
+/* ── Boot loading / error (server-rendered chrome) ───────────────────────────
+   The boot card stays invisible for the first 200ms — the bundle beats that
+   inside the app every time — and only then fades in, so no panel switch paints
+   a spinner over the arriving shell. */
+@keyframes xw-boot-in{to{opacity:1}}
+@keyframes xw-spin{to{transform:rotate(360deg)}}
+.boot-loading{position:fixed;inset:0;z-index:var(--z-modal);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;background:var(--xw-bg);color:var(--xw-muted);font:13px Inter,system-ui,sans-serif;pointer-events:none;opacity:0;animation:xw-boot-in 180ms ease-out 200ms forwards;transition:opacity 180ms ease-out}
+.boot-loading::before{content:"";width:26px;height:26px;flex:none;border-radius:999px;border:2px solid var(--xw-accent-border);border-top-color:var(--xw-accent);animation:xw-spin .8s linear infinite}
+.boot-loading.out{animation:none;opacity:0}
+.boot-error{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--xw-bg);color:var(--xw-muted);font:13px/1.45 Inter,system-ui,sans-serif;text-align:center;padding:24px}
+.boot-error strong{color:var(--xw-text);font-size:16px;font-weight:600}
+.boot-error p{color:var(--xw-muted);margin:0}
+.boot-error .button:hover{border-color:var(--xw-accent-border);background:var(--xw-surface-hover)}
+
+/* ── Brand mark + app header ───────────────────────────────────────────────── */
+.brand-mark{width:30px;height:30px;flex:0 0 auto}
+.brand-mark>rect{fill:var(--xw-logo-tile);stroke:var(--xw-logo-stroke-soft);stroke-width:2}
+.brand-mark polygon{fill:none;stroke:var(--xw-logo-stroke);stroke-width:3}
+.brand-mark polyline{fill:none;stroke:var(--xw-logo-stroke-soft);stroke-width:1.5}
+.brand-mark path{fill:none;stroke:var(--xw-logo-stroke);stroke-width:2.5}
+.brand-mark circle:not(.brand-core){fill:none;stroke:var(--xw-logo-stroke);stroke-width:3}
+.brand-mark circle:nth-last-of-type(1):not(.brand-core){stroke:var(--xw-logo-stroke-soft);stroke-width:2.5}
+.brand-core{fill:var(--xw-logo-core)}
 .ui-icon{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
 
-.menu-item.active { background:var(--xw-hover); color:var(--xw-text); }
+.app-header{height:56px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--xw-line);background:var(--xw-header-bg);position:relative;z-index:var(--z-sticky)}
+.app-header-left{display:flex;align-items:center;gap:8px;min-width:0;justify-self:start}
+.app-header-center{display:flex;align-items:center;justify-content:center;min-width:0}
+.app-header-right{display:flex;align-items:center;gap:8px;min-width:0;justify-self:end}
+.app-header form{margin:0}
+.brand{display:flex;align-items:center;gap:8px;min-height:44px;color:inherit;text-decoration:none;border-radius:8px}
+.brand-name{font:600 13px/1 Inter,system-ui,sans-serif;color:var(--xw-text)}
+.brand-context{display:inline-flex;align-items:center;font-family:var(--xw-mono);font-size:11px;font-weight:500;line-height:1;color:var(--xw-faint)}
+.account-inline{display:flex;align-items:center;gap:8px;color:var(--xw-muted);font-size:12px;font-weight:500}
+.account{position:relative}
+.account-trigger{height:32px;min-height:32px;display:inline-flex;align-items:center;gap:8px;padding:0 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--xw-muted);font:500 12px Inter,system-ui,sans-serif}
+.account-trigger:hover,.account-trigger[aria-expanded="true"]{border-color:var(--xw-line-strong);background:var(--xw-surface-hover);color:var(--xw-text)}
+.account-menu{position:absolute;right:0;top:38px;min-width:152px;z-index:var(--z-popover);padding:4px;border:1px solid var(--xw-line-strong);border-radius:8px;background:var(--xw-surface);box-shadow:0 18px 45px rgba(0,0,0,.28)}
+.menu-item{display:flex;align-items:center;width:100%;min-height:32px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--xw-muted);font-size:12px;text-decoration:none;cursor:pointer}
+.menu-item:hover:not(:disabled),.menu-item.active{background:var(--xw-surface-hover);color:var(--xw-text)}
+.menu-item:disabled{opacity:.42;cursor:not-allowed}
+.signout-button{height:32px;min-height:32px;padding:0 8px;border:1px solid var(--xw-line-strong);border-radius:8px;background:transparent;color:var(--xw-muted);font:500 12px Inter,system-ui,sans-serif}
+.signout-button:hover{border-color:var(--xw-danger);background:color-mix(in srgb,var(--xw-danger) 10%,transparent);color:var(--xw-danger)}
+.anonymous-label{padding:0 8px;color:var(--xw-muted);font-size:12px;font-weight:500}
+@media(max-width:640px){.app-header{padding:0 12px}.brand-context{display:none}}
 
-/* iOS Safari zooms the whole page when a focused field is under 16px, so every
-   single-line input is 16px at the mobile breakpoints. Desktop keeps the
-   type scale. */
-/* Keep a focused row clear of the sticky header above and the notification
-   rail below. The rail publishes its measured height as --xw-rail-clearance,
-   and .rail-clearance reserves that much scrollable space so the last rows can
-   still be scrolled above the rail. */
+/* ── Auth overlay (React component + admin template markup) ──────────────── */
+@keyframes auth-pulse{0%,100%{opacity:.45;transform:scale(.82)}50%{opacity:1;transform:scale(1)}}
+.auth-overlay{position:fixed;inset:0;z-index:var(--z-modal);display:flex;align-items:center;justify-content:center;padding:16px;background:var(--xw-scrim)}
+.auth-overlay[hidden]{display:none}
+.auth-overlay-card{display:flex;flex-direction:column;align-items:stretch;gap:16px;width:min(100%,384px);padding:20px;border:1px solid var(--xw-line-strong);border-radius:12px;background:var(--xw-surface);box-shadow:0 24px 70px rgba(0,0,0,.35);color:var(--xw-text)}
+.auth-overlay-row{display:flex;align-items:center;gap:12px}
+.auth-pulse{width:36px;height:36px;flex:0 0 auto;border-radius:999px;border:1px solid var(--xw-accent-border);background:var(--xw-accent-soft);padding:8px}
+.auth-pulse>span{display:block;width:100%;height:100%;border-radius:999px;background:var(--xw-accent);animation:auth-pulse 1.2s ease-in-out infinite}
+.auth-overlay-title{margin:0 0 4px;font:600 14px Inter,system-ui,sans-serif;color:var(--xw-text)}
+.auth-overlay-message{margin:0;color:var(--xw-muted);font-size:12px;line-height:1.35}
+.auth-overlay .button,.auth-overlay button.button{width:100%;height:36px;min-height:36px;border-color:var(--xw-accent-fill);background:var(--xw-accent-fill);color:#fff}
+.auth-overlay .button:hover:not(:disabled){background:var(--xw-accent-fill-hover)}
+.auth-overlay .button[hidden]{display:none}
 
-/* content-visibility:auto on .file-row was tried for large directories and
- reverted: Chromium will not focus a row inside skipped content, so entering a
- directory left focus on the list container instead of the first row. */
+/* ── Permission diagnostics ──────────────────────────────────────────────────
+   Closed until asked for. The server sends them only to the browser or when
+   the HTML error page is rendered. */
+.error-details{margin-top:6px;min-width:min(100%,260px);border-top:1px solid var(--xw-line);padding-top:6px;text-align:left;font:10px/1.45 var(--xw-mono);color:var(--xw-muted)}
+.error-details summary{cursor:pointer;color:var(--xw-danger);font:600 10px/1.5 Inter,system-ui,sans-serif;list-style-position:inside}
+.error-details-body{display:grid;gap:6px;margin-top:6px;max-height:min(46vh,360px);overflow:auto;scrollbar-gutter:stable}
+.error-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;margin:0}
+.error-details dt{color:var(--xw-faint);white-space:nowrap}
+.error-details dd{margin:0;overflow-wrap:anywhere}
+.error-details code{color:var(--xw-text);font-family:var(--xw-mono)}
+.error-detail-node{border-top:1px solid var(--xw-line);padding-top:6px;display:grid;gap:4px}
+.error-detail-node>strong{color:var(--xw-danger);font:600 10px/1.45 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+.toast .error-details{grid-column:1/-1;width:100%;margin-top:0}
+.modal .error-details{width:100%;margin-top:2px}
+.boot-error .error-details{width:min(100%,560px);margin-top:10px;border:1px solid var(--xw-line-strong);border-radius:8px;background:var(--xw-surface);padding:10px 12px}
 
-/* ── Transition veil ─────────────────────────────────────────────────────── */
-@keyframes xw-veil-in{from{opacity:0}to{opacity:1}}@keyframes xw-veil-out{to{opacity:0}}@keyframes xw-pill-in{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}@keyframes xw-pill-out{to{opacity:0;transform:scale(.94)}}
+/* CodeMirror chrome lives in features/editor/editor.css. */
+#xwing-editor-root{height:100%}
 
-.drop-wait .button{height:30px}
-.upload-line strong{font-size:11px;font-weight:600;color:var(--xw-accent-hi)}
-/* The native progress element carries the same status colours as the rest of
-   the dock. Its engine-specific fill pseudo-elements cannot be reached by
-   utilities, so the track and fill live here; `appearance:none` enables the
-   custom styling in every engine. */
+
+/* ── Shared modal shell (the Mantine modal forms wear the legacy `.modal` card) ── */
+@keyframes xw-surface-out{to{opacity:0;transform:translateY(7px) scale(.98)}}
+.modal-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:var(--xw-scrim);z-index:var(--z-modal);overscroll-behavior:contain}
+.modal{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;border:1px solid var(--xw-line-strong);border-radius:12px;background:var(--xw-surface);color:var(--xw-text);padding:20px;box-shadow:0 30px 90px rgba(0,0,0,.4)}
+.modal h2{font:600 16px Inter,sans-serif;color:var(--xw-text);margin:0}
+.modal p{color:var(--xw-muted);margin:0}
+.modal label{display:flex;flex-direction:column;gap:4px;color:var(--xw-muted);font-size:11px}
+.modal input{height:36px;border:1px solid var(--xw-line-strong);border-radius:8px;background:var(--xw-surface-subtle);color:var(--xw-text);padding:0 12px;font:13px Inter,system-ui,sans-serif}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.dialog-error{border:1px solid var(--xw-danger);border-radius:8px;background:color-mix(in srgb,var(--xw-danger) 10%,var(--xw-surface));color:var(--xw-danger);padding:8px 12px;font-size:11px}
+.modal-backdrop.closing .modal{animation:xw-surface-out 160ms ease-in forwards}
+.file-table.modal-open,.admin-shell.modal-open{overflow:hidden}
+
 .progress-track{appearance:none;border:0 solid;overflow:clip}
 .progress-track::-webkit-progress-bar{background:transparent}
 .progress-track::-webkit-progress-value{background:var(--progress-fill,var(--xw-accent));border-radius:3px;transition:inline-size var(--xw-micro)}
@@ -150,227 +245,22 @@ body.xw-browser{overflow:hidden;background:var(--xw-bg);color:var(--xw-text);fon
 .progress-track[data-status="failed"]{--progress-fill:var(--xw-danger)}
 .progress-track[data-status="cancelled"]{--progress-fill:var(--xw-muted)}
 
-.modal-backdrop{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(5,8,14,.72);z-index:var(--z-modal);overscroll-behavior:contain}.modal{width:min(420px,100%);display:flex;flex-direction:column;gap:12px;border:1px solid #3b465c;border-radius:9px;background:#111722;padding:20px;box-shadow:0 30px 90px rgba(0,0,0,.58);}.modal h2{font:600 16px Inter,sans-serif;color:var(--xw-text)}.modal p{color:var(--xw-muted)}.modal label{display:flex;flex-direction:column;gap:4px;color:#aeb7c7;font-size:11px}.modal input{height:36px;border:1px solid var(--xw-line-hi);border-radius:6px;background:#0b1019;color:var(--xw-text);padding:0 12px;font:13px Inter,system-ui,sans-serif}.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}.dialog-error{border:1px solid #a65260;border-radius:6px;background:#24161d;color:#ff9ba3;padding:8px 12px;font-size:11px}
-.modal-backdrop.closing .modal{animation:xw-surface-out 160ms ease-in forwards}
-/* A dialog owns the page while it is open: the scroll container behind it stops
-   moving, so a wheel or trackpad flick cannot drift the listing under the card.
-   The class sits on the container itself rather than on the body through
-   `:has(.modal-backdrop)` — the console already has `.admin-body`, and a rule
-   that a browser without `:has()` drops whole is a rule that stops existing. */
-.file-table.modal-open,.admin-shell.modal-open{overflow:hidden}
+@keyframes zip-overlay-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@keyframes zip-overlay-out{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(.96)}}
+@keyframes zip-spin{to{transform:rotate(360deg)}}
+.zip-overlay{position:fixed;inset:0;z-index:var(--z-popover);display:flex;align-items:center;justify-content:center;padding:16px;background:var(--xw-scrim);animation:zip-overlay-in 150ms ease-out}
+.zip-overlay[hidden]{display:none}
+.zip-overlay-card{display:flex;align-items:center;gap:12px;width:min(100%,384px);border:1px solid var(--xw-line-strong);border-radius:8px;background:var(--xw-surface);box-shadow:0 24px 70px rgba(0,0,0,.35);padding:20px;color:var(--xw-text)}
+.zip-spinner{width:28px;height:28px;border:3px solid color-mix(in srgb,var(--xw-accent) 25%,transparent);border-top-color:var(--xw-accent);border-radius:999px;animation:zip-spin .8s linear infinite;flex:0 0 auto}
+.zip-overlay-text{font-family:Inter,system-ui,sans-serif;font-size:14px;font-weight:600;color:var(--xw-text)}
 
-/* The boot card sits over the app and fades out under it, so the handover has no
-   frame where neither the card nor the shell is on screen. */
-
-/* The row menu is portalled to <body>, outside `.xw-app`, so the shared ring has to
-   name popovers too — otherwise its entries fall back to the browser's own ring. */
-.xw-app :focus-visible,.popover :focus-visible{outline:2px solid var(--xw-accent);outline-offset:2px}
-@keyframes xw-page-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes xw-view-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-/* Opacity, rise and scale only. A blur ramping in on a menu made its text read
-   soft for the first hundred milliseconds of every open, and a filter animation
-   is repainted on the main thread where opacity and transform are not. */
-@keyframes xw-surface-in{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
-/* A hint sits next to its control and only rises a few pixels. */
-@keyframes xw-tip-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-@keyframes xw-toast-in{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}@keyframes xw-toast-timer{from{transform:scaleX(1)}to{transform:scaleX(0)}}@keyframes xw-row-arrive{from{opacity:0;transform:translateY(5px);background:#241d42}55%{background:#1c1732}to{opacity:1;transform:none;background:transparent}}
-@keyframes xw-search-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes xw-search-out{to{opacity:0;transform:translateY(6px)}}
-@keyframes xw-surface-out{to{opacity:0;transform:translateY(7px) scale(.98)}}@keyframes xw-backdrop-in{from{opacity:0}to{opacity:1}}@keyframes xw-backdrop-out{to{opacity:0}}@keyframes xw-drop-in{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
-@keyframes xw-toast-out{to{opacity:0;transform:translateY(6px) scale(.97)}}
-@media(max-width:640px){.xw-app input:not([type="checkbox"]):not([type="radio"]){font-size:16px}.xw-app{grid-template-rows:48px minmax(0,1fr)}}
-@media(prefers-reduced-motion:reduce){.xw-app,.editor-app,.xw-app *,.editor-app *,.xw-app *::before,.editor-app *::before,.xw-app *::after,.editor-app *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
-@keyframes xw-spin{to{transform:rotate(360deg)}}
-/* CodeMirror's own DOM keeps its styling here: the editor surface and its
-   search panel are not our markup, so no utility can reach them. */
-.editor-canvas>.cm-editor{height:100%}.editor-canvas .cm-gutters{background:#0b1019;border-right-color:var(--xw-line)}.editor-canvas .cm-editor,.editor-canvas .cm-scroller{background:#0d111b}
-@media(max-width:700px){.editor-canvas .cm-panels .cm-search .cm-textfield{font-size:16px}}
-#xwing-editor-root{height:100%}
-/* JetBrains Mono Bold ships (see the @font-face above) so mono emphasis is drawn
-   from a real face; Inter's variable face covers bold UI text. */
-
-/* The card is for a load that is actually slow. It stays invisible for the
-   first 200ms — the bundle beats that inside the app every time — and only then
-   fades in, so no panel switch paints a spinner over the arriving shell. The
-   templates cannot decide this themselves: the app's Content-Security-Policy is
-   `script-src 'self'`, which drops any inline script they would use to ask. */
-@keyframes xw-boot-in{to{opacity:1}}
-.boot-loading { opacity: 0; animation: xw-boot-in 180ms ease-out 200ms forwards; }
-.boot-loading.out { animation: none; opacity: 0; }
-
-/* The HTML error page (templates/error.html) carries no utilities — Tailwind
-   never scans it — so its centred treatment lives here in plain CSS. */
-.boot-error{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--xw-bg);color:var(--xw-muted);font:13px/1.45 Inter,system-ui,sans-serif;text-align:center;padding:24px}
-.boot-error strong{color:var(--xw-text);font-size:16px;font-weight:600}
-.boot-error p{color:var(--xw-muted)}
-.boot-error .button{margin-top:8px;padding:8px 12px;border:1px solid var(--xw-line-hi);border-radius:6px;background:var(--xw-raised);color:var(--xw-text);text-decoration:none;font-size:12px;font-weight:500}
-.boot-error .button:hover{border-color:var(--xw-accent-border);background:var(--xw-hover)}
-.boot-error :focus-visible{outline:2px solid var(--xw-accent);outline-offset:2px}
-
-/* Permission diagnostics stay closed until asked for. The server sends them
-   only to the browser or when the HTML error page is rendered. */
-.error-details{margin-top:6px;min-width:min(100%,260px);border-top:1px solid rgba(255,255,255,.10);padding-top:6px;text-align:left;font:10px/1.45 var(--xw-mono);color:#c8ceda}
-.error-details summary{cursor:pointer;color:#ffc1c7;font:600 10px/1.5 Inter,system-ui,sans-serif;list-style-position:inside}
-.error-details-body{display:grid;gap:6px;margin-top:6px;max-height:min(46vh,360px);overflow:auto;scrollbar-gutter:stable}
-.error-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;margin:0}
-.error-details dt{color:#9ca6b8;white-space:nowrap}
-.error-details dd{margin:0;overflow-wrap:anywhere}
-.error-details code{color:#eef0f5;font-family:var(--xw-mono)}
-.error-detail-node{border-top:1px solid rgba(255,255,255,.08);padding-top:6px;display:grid;gap:4px}
-.error-detail-node>strong{color:#ffd0d5;font:600 10px/1.45 Inter,system-ui,sans-serif;overflow-wrap:anywhere}
-.toast .error-details{grid-column:1/-1;width:100%;margin-top:0}
-.modal .error-details{width:100%;margin-top:2px}
-.boot-error .error-details{width:min(100%,560px);margin-top:10px;border:1px solid #3b465c;border-radius:7px;background:rgba(13,17,27,.72);padding:10px 12px}
-
-/* ── Design tokens ─────────────────────────────────────────────────────────── */
-
-/* ── Reset ──────────────────────────────────────────────────────────────────── */
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding:0; }
-html, body {
- height: 100%;
- overscroll-behavior: none;
-}
-body {
- background: var(--xw-bg);
- color: var(--xw-text);
- min-height: 100dvh;
- font-size: 13px;
- -webkit-font-smoothing: antialiased;
-}
-
-/* ── Scrollbar ──────────────────────────────────────────────────────────────── */
-/* Two dialects, one look, and they must not both be active.
-   `::-webkit-scrollbar` is the only one Blink reads, and it is what makes the
-   bar 6px, app-coloured, and always drawn. Gecko ignores it and draws the
-   desktop's own bar instead: twice as wide and themed by the GTK theme.
-   The standard properties fix that in Gecko — but in Blink, naming
-   `scrollbar-width` hands the scrollbar back to the platform, which ignores
-   `::-webkit-scrollbar` from then on and paints an overlay bar that only
-   appears while hovering or scrolling. So they are scoped to Gecko, by a
-   feature only Gecko answers true: `(-moz-appearance: none)`.
-   It is not `not selector(::-webkit-scrollbar)`. Gecko 153 (Waterfox) parses
-   that selector as valid — it just never matches — so the `not` was false
-   there and the bar stayed the GTK one, while Playwright's older Firefox
-   answers false and passed. Check a scrollbar change in the real browser. */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--xw-bg); }
-::-webkit-scrollbar-thumb { background: var(--xw-line-hi); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #475569; }
-@supports (-moz-appearance: none) {
-  * { scrollbar-width: thin; scrollbar-color: var(--xw-line-hi) var(--xw-bg); }
-}
-
-main:focus-visible {
- outline: 2px solid #c4b5fd;
- outline-offset: 4px;
-}
-
-/* The expired state offers the same escape hatch lagun and torrus do; the
-   logout state has no action, so the row is the whole card. */
-
-@keyframes auth-pulse {
- 0%, 100% { opacity: 0.45; transform: scale(0.82); }
- 50% { opacity: 1; transform: scale(1); }
-}
-
-/* ── Zip download spinner overlay ────────────────────────────────────────────── */
-.zip-overlay {
- position: fixed;
- inset: 0;
- z-index: var(--z-popover);
- display: flex;
- align-items: center;
- justify-content: center;
- padding:16px;
- background: rgba(2, 6, 23, 0.72);
- animation: zip-overlay-in 150ms ease-out;
-}
-.zip-overlay[hidden] { display: none; }
-
-.zip-overlay-card {
- display: flex;
- align-items: center;
- gap:12px;
- width: min(100%, 384px);
- border: 1px solid var(--xw-line-hi);
- border-radius: 8px;
- background: rgba(15, 23, 42, 0.96);
- box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
- padding:20px;
-}
-.zip-spinner {
- width: 28px;
- height: 28px;
- border: 3px solid rgba(124, 58, 237, 0.25);
- border-top-color: #a78bfa;
- border-radius: 999px;
- animation: zip-spin 0.8s linear infinite;
- flex: 0 0 auto;
-}
-.zip-overlay-text {
- font-family: Inter, system-ui, sans-serif;
- font-size: 14px;
- font-weight: 600;
- color: #f8fafc;
-}
-@keyframes zip-overlay-in {
- from { opacity: 0; transform: scale(0.96); }
- to { opacity: 1; transform: none; }
-}
-@keyframes zip-overlay-out {
- from { opacity: 1; transform: none; }
- to { opacity: 0; transform: scale(0.96); }
-}
-@keyframes zip-spin {
- to { transform: rotate(360deg); }
-}
-
-.readonly-notice {
- margin-bottom: 12px;
- border: 1px solid rgba(251,191,36,0.45);
- border-radius: var(--xw-radius-lg);
- background: rgba(251,191,36,0.10);
- color: var(--xw-warning);
- padding:8px 12px;
- font-size: 12px;
-}
-
-.toolbar-group {
- display: flex;
- align-items: center;
- gap:8px;
- min-width: 0;
-}
-
-/* ── Admin console ───────────────────────────────────────────────────────────
-   The console itself is styled with utilities (see src/admin.tsx); only what
-   the utilities cannot express lives here: the page surface it is mounted on,
-   the focus ring it shares with the other surfaces, and the two rules that have
-   to outrank the file browser's own class rules. */
-.admin-body {
- min-height: 100dvh;
- margin: 0;
- background: var(--admin-bg);
- color: var(--admin-text);
- font-family: Inter, system-ui, sans-serif;
-}
-.admin-body :focus-visible { outline: 2px solid var(--admin-accent); outline-offset: 2px; }
-/* The app caps toast width inside `.toast-stack`; the console's rail holds the
-   bare toast, so the toast takes the cap itself. */
-
-/* ── File table ─────────────────────────────────────────────────────────────── */
-.table-wrap {
- overflow-x: auto;
- border: 1px solid var(--xw-line-hi);
- border-radius: var(--xw-radius-lg);
- background: var(--xw-panel);
- transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-/* A narrow table-wrap scrolls, but touch gives no scrollbar to see: fade the
-   right edge at phone widths so overflow reads as scrollable. */
+.toolbar-group{display:flex;align-items:center;gap:8px;min-width:0}
+.table-wrap{overflow-x:auto;border:1px solid var(--xw-line-strong);border-radius:var(--xw-radius-lg);background:var(--xw-surface);transition:border-color .15s,box-shadow .15s}
 @media(max-width:620px){.table-wrap{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}}
-
-.cm-scroller { overflow: auto; }
+@media(max-width:640px){.cell.date,.table-head .date{display:none}}
+.admin-body{min-height:100dvh;margin:0;background:var(--admin-bg);color:var(--admin-text);font-family:Inter,system-ui,sans-serif}
+.xw-select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%239ca7ba' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center;background-size:14px 14px;padding-right:32px;cursor:pointer}
+main:focus-visible{outline:2px solid var(--xw-accent);outline-offset:4px}
 
 @media (prefers-reduced-motion: reduce) {
  *,
@@ -381,39 +271,4 @@ main:focus-visible {
  scroll-behavior: auto !important;
  transition-duration: 0.01ms !important;
  }
-}
-
-/* The editor gets a dedicated, roomier coding face instead of UI typography. */
-.editor-canvas>.cm-editor{font:13px/1.7 var(--xw-mono);font-variant-ligatures:contextual}
-/* CodeMirror's own `.cm-scroller{line-height:1.4}` sits between `.cm-editor` and the
-   lines, so the 1.7 above never reached them and rows came out 18.1875px apart:
-   a fractional pitch puts every other baseline between device pixels, which is
-   what made the editor's text look soft. A whole-pixel line height keeps them level. */
-.editor-canvas .cm-scroller{line-height:22px}
-.editor-canvas .cm-content,.editor-canvas .cm-gutters,.editor-canvas .cm-lineNumbers{font-family:var(--xw-mono)}.editor-canvas .cm-content{padding-top:8px;caret-color:var(--xw-accent-hi)}
-.editor-canvas .cm-line{padding-left:8px}
-.editor-canvas .cm-gutters{color:#4f5c72}
-.editor-canvas .cm-activeLine{background:rgba(124,106,210,.07)}
-.editor-canvas .cm-activeLineGutter{background:#111827;color:#8995aa}
-
-/* ── Still CSS on purpose ────────────────────────────────────────────────────
-   The file table's date column, which the row drops by class at the mobile
-   breakpoint: a rule the utilities cannot express for a descendant. */
-@media(max-width:640px){.cell.date,.table-head .date{display:none}}
-
-/* Utilities come last, on purpose: a converted element must be able to
-   override the rule it replaced while both are still in the file. */
-@tailwind utilities;
-
-/* The activity filter's chevron. In CSS rather than a `bg-*` utility because
-   tailwind-merge groups every `bg-*` class together and dropped the field's
-   own background when the two met in one cn() call. */
-.xw-select {
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%239ca7ba' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 14px 14px;
-  padding-right: 32px;
-  cursor: pointer;
 }

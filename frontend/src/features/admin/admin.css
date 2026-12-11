@@ -1,0 +1,305 @@
+/* Admin Console (Phase 3) — theme-aware layout for the Mantine surfaces.
+   Imported from src/style.css (the only stylesheet the build packages);
+   every colour below keys off the --xw-* tokens so Light and Dark stay
+   balanced without a second copy of each rule. */
+
+/* The shell owns the scroll: long tables scroll it and never the document,
+   and `relative` keeps #admin-status inside it (see AdminConsole). */
+.admin-shell {
+  position: relative;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  background: var(--xw-bg);
+  color: var(--xw-text);
+}
+.admin-shell.modal-open { overflow: hidden; }
+.admin-main {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+}
+@media (min-width: 768px) {
+  .admin-main { padding: 56px 48px 64px; }
+}
+.admin-heading { margin-bottom: 24px; }
+.admin-heading h1 { text-wrap: balance; }
+.lede {
+  margin-top: 8px;
+  max-width: 620px;
+  font-size: 14px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.eyebrow {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  color: var(--xw-accent-hi);
+}
+.admin-view { min-height: 288px; }
+
+/* ── Tab strip ────────────────────────────────────────────────────────────── */
+.admin-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--xw-line);
+}
+.admin-tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-bottom: 2px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--xw-muted);
+  transition: color 180ms var(--xw-ease), background-color 180ms var(--xw-ease), border-color 180ms var(--xw-ease);
+}
+.admin-tab:hover { background: var(--xw-surface-hover); color: var(--xw-text); }
+.admin-tab.active { border-bottom-color: var(--xw-accent); color: var(--xw-accent-hi); }
+
+/* ── Cards & tables ───────────────────────────────────────────────────────── */
+.admin-card { background: var(--xw-surface); }
+.card-heading { margin-bottom: 16px; }
+.count-badge { font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; }
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+.admin-table th {
+  padding: 12px;
+  border-bottom: 1px solid var(--xw-line-strong);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--xw-faint);
+}
+.admin-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--xw-line);
+  font-variant-numeric: tabular-nums;
+  color: var(--xw-muted);
+  vertical-align: top;
+}
+.admin-table tbody tr:last-child td { border-bottom: 0; }
+.admin-table td strong { color: var(--xw-text); font-weight: 500; }
+.empty-cell {
+  padding: 32px 16px !important;
+  text-align: center;
+  color: var(--xw-faint);
+}
+.permission-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.row-actions { white-space: nowrap; }
+
+/* ── Overview ─────────────────────────────────────────────────────────────── */
+.metric-card { background: var(--xw-surface); }
+.metric-value { font-variant-numeric: tabular-nums; }
+.loading-card { background: var(--xw-surface); }
+
+/* ── Users ────────────────────────────────────────────────────────────────── */
+.section-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 0.6fr);
+  align-items: start;
+  gap: 16px;
+}
+@media (max-width: 980px) {
+  .section-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.default-access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px dashed var(--xw-line-strong);
+  border-radius: var(--xw-radius-lg);
+  font-size: 12px;
+  color: var(--xw-muted);
+}
+.default-access strong { color: var(--xw-text); font-weight: 600; }
+.default-access-note { flex-basis: 100%; font-size: 11px; color: var(--xw-faint); }
+.field-help { margin: 8px 0 0; font-size: 11px; color: var(--xw-faint); }
+.form-error {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--xw-danger);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--xw-danger) 10%, var(--xw-surface));
+  color: var(--xw-danger);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.permission-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--xw-line);
+  border-radius: var(--xw-radius-lg);
+  background: var(--xw-surface-subtle);
+}
+@media (max-width: 620px) {
+  .permission-grid { grid-template-columns: minmax(0, 1fr); }
+}
+#user-form .mantine-TextInput-wrapper { margin-top: 4px; }
+
+/* ── Activity ─────────────────────────────────────────────────────────────── */
+.activity-tools { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.activity-filter-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px minmax(130px, 0.75fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.activity-filter-form .mantine-Button-root { margin-bottom: 1px; }
+@media (max-width: 620px) {
+  .activity-filter-form { grid-template-columns: minmax(0, 1fr); }
+}
+.purge-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 24px;
+  row-gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--xw-line);
+}
+@media (max-width: 620px) {
+  .purge-form { grid-template-columns: minmax(0, 1fr); }
+}
+.purge-copy { min-width: 0; }
+.purge-title { margin: 0; font-size: 13px; font-weight: 500; color: var(--xw-text); }
+.purge-help { margin: 4px 0 0; font-size: 11px; line-height: 1.5; color: var(--xw-faint); text-wrap: pretty; }
+.purge-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 620px) {
+  .purge-controls { justify-content: flex-start; }
+}
+.input-with-unit { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.input-with-unit .mantine-TextInput-root { min-width: 0; }
+.input-with-unit input { width: 96px; }
+.unit-label {
+  display: inline-flex;
+  align-items: center;
+  padding-bottom: 9px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--xw-faint);
+}
+.activity-action { display: block; }
+.activity-detail { display: block; margin-top: 4px; font-family: var(--xw-mono); font-size: 11px; color: var(--xw-faint); }
+.activity-detail-list {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--xw-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--xw-faint);
+}
+.activity-detail-list summary { cursor: pointer; overflow-wrap: anywhere; }
+.activity-detail-list ul {
+  max-height: 176px;
+  margin: 4px 0 0;
+  padding: 0 8px 0 20px;
+  list-style: none;
+  overflow-y: auto;
+  border-left: 1px solid var(--xw-line);
+}
+.activity-detail-list li { margin-top: 4px; }
+.activity-detail-list li:first-child { margin-top: 0; }
+.activity-detail-list code { overflow-wrap: anywhere; color: var(--xw-text); }
+.activity-path {
+  font-family: var(--xw-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  color: var(--xw-text);
+}
+.status-code { font-variant-numeric: tabular-nums; }
+
+/* ── Trash ────────────────────────────────────────────────────────────────── */
+.trash-heading .trash-card-actions { margin-top: 0; }
+@media (max-width: 620px) {
+  .trash-heading { display: block; }
+  .trash-card-actions { margin-top: 16px; }
+}
+.trash-help { margin: 0 0 16px; }
+.trash-select-cell { text-align: center; }
+.trash-path {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--xw-text);
+}
+.trash-path-not-first {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--xw-line);
+}
+.trash-path code { min-width: 0; overflow-wrap: anywhere; font-family: var(--xw-mono); }
+.trash-kind { text-transform: uppercase; }
+
+/* ── Toasts, fatal fallback, confirm dialog ──────────────────────────────── */
+.admin-toast-rail { pointer-events: none; }
+.admin-toast-rail > * { pointer-events: auto; }
+@keyframes xw-admin-toast-timer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.toast-timer {
+  animation-name: xw-admin-toast-timer;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+.admin-fatal {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--xw-muted);
+  background: var(--xw-bg);
+}
+.admin-fatal strong { font-size: 20px; color: var(--xw-text); }
+/* The confirm form wears the legacy `.modal` shell inside the Mantine
+   content, so the content's own surface carries the card and the form resets
+   to plain flow. The danger button keeps both its hook classes and its red. */
+.mantine-Modal-content > form.modal {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.mantine-Modal-content .button.danger {
+  border-color: transparent;
+  background: var(--mantine-color-red-filled);
+  color: #fff;
+}
+.mantine-Modal-content .button.danger:hover:not(:disabled) {
+  background: var(--mantine-color-red-filled-hover);
+}

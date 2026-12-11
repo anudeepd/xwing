@@ -1,13 +1,18 @@
 // Build a self-contained CodeMirror 6 bundle for X-wing's in-browser editor.
-// Run with: node bundle-editor.mjs
+// Run with: node bundle-editor.mjs   (from this folder or the repo root)
 // Output:   ../assets/static/codemirror-bundle.js
 
 import { build } from "esbuild";
+import { dirname, resolve } from "path";
+import { fileURLToPath } from "url";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const projectRoot = resolve(scriptDir, "..");
 
 // Entry point — everything the editor needs, exposed as window.CM
 const entry = `
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { keymap as cmKeymap } from "@codemirror/view";
 import { closeSearchPanel as cmCloseSearchPanel, searchPanelOpen as cmSearchPanelOpen } from "@codemirror/search";
 import { indentWithTab as cmIndentWithTab } from "@codemirror/commands";
@@ -29,7 +34,7 @@ import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
 import { nginx }      from "@codemirror/legacy-modes/mode/nginx";
 
 window.CM = {
-  EditorView, EditorState, basicSetup, keymap: cmKeymap, indentWithTab: cmIndentWithTab, oneDark,
+  EditorView, EditorState, Compartment, basicSetup, keymap: cmKeymap, indentWithTab: cmIndentWithTab, oneDark,
   searchPanelOpen: cmSearchPanelOpen, closeSearchPanel: cmCloseSearchPanel,
   langs: {
     python, javascript, html, css, json, yaml, markdown, xml, sql,
@@ -42,12 +47,12 @@ window.CM = {
 `;
 
 await build({
-  stdin: { contents: entry, resolveDir: "./node_modules/.bin/../.." },
+  stdin: { contents: entry, resolveDir: scriptDir },
   bundle: true,
   minify: true,
   format: "iife",
   target: ["es2020"],
-  outfile: "../assets/static/codemirror-bundle.js",
+  outfile: resolve(projectRoot, "assets/static/codemirror-bundle.js"),
   logLevel: "info",
 });
 

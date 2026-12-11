@@ -3,8 +3,6 @@ import { createRoot } from "../../frontend/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthOverlay } from "../../frontend/src/auth-overlay";
-import { trapFocus } from "../../frontend/src/focus-trap";
-import { useModalFocus } from "../../frontend/src/keyboard";
 import { formatBytes, formatDate, prefersReducedMotion } from "../../frontend/src/format";
 import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 import {
@@ -23,7 +21,6 @@ import {
   startAuthIdleTimer,
 } from "../../frontend/src/shared.js";
 import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src/sort";
-import { Tooltip } from "../../frontend/src/tooltip";
 import { encodePath, parseBootstrap } from "../../frontend/src/types";
 import type { XwingBootstrapV1, XwingFile } from "../../frontend/src/types";
 
@@ -171,142 +168,6 @@ describe("sort and selection edges", () => {
     expect(selectionRange(files, "/a", 9)).toEqual(["/a", "/b"]);
     expect(nearestSurvivor(files, [])).toBeNull();
     expect(nearestSurvivor(files, ["/a", "/b"])).toBeNull();
-  });
-});
-
-describe("modal focus trap", () => {
-  beforeEach(() => {
-    vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function () {
-      return [{ width: 10, height: 10 } as DOMRect] as unknown as DOMRectList;
-    });
-  });
-
-  it("moves focus inside, wraps Tab in both directions and restores the opener", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root">
-        <button id="first">First</button>
-        <button id="auto" data-autofocus>Auto</button>
-        <a id="last" href="#last">Last</a>
-      </div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    const first = document.getElementById("first")!;
-    const auto = document.getElementById("auto")!;
-    const last = document.getElementById("last")!;
-    const onEscape = vi.fn();
-    opener.focus();
-
-    const teardown = trapFocus(root, { onEscape });
-    expect(document.activeElement).toBe(auto);
-
-    last.focus();
-    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(forward);
-    expect(forward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(first);
-
-    first.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
-    root.dispatchEvent(backward);
-    expect(backward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(last);
-
-    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    root.dispatchEvent(escape);
-    expect(escape.defaultPrevented).toBe(true);
-    expect(onEscape).toHaveBeenCalledOnce();
-
-    teardown();
-    expect(document.activeElement).toBe(opener);
-  });
-
-  it("keeps focus contained for an empty modal and honors shouldRestore", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root"><button disabled>Disabled</button></div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    opener.focus();
-    const shouldRestore = vi.fn(() => false);
-    const teardown = trapFocus(root, { shouldRestore });
-
-    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(tab);
-    expect(tab.defaultPrevented).toBe(true);
-    (document.activeElement as HTMLElement | null)?.blur();
-    teardown();
-    expect(shouldRestore).toHaveBeenCalledOnce();
-    expect(document.activeElement).not.toBe(opener);
-  });
-
-  it("ignores other keys and pulls focus back in from outside", () => {
-    document.body.innerHTML = `
-      <button id="opener">Open</button>
-      <div id="root"><button id="first">First</button><button id="last">Last</button></div>
-    `;
-    const opener = document.getElementById("opener")!;
-    const root = document.getElementById("root")!;
-    const first = document.getElementById("first")!;
-    const last = document.getElementById("last")!;
-    const teardown = trapFocus(root);
-
-    const ignored = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
-    root.dispatchEvent(ignored);
-    expect(ignored.defaultPrevented).toBe(false);
-
-    opener.focus();
-    const forward = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
-    root.dispatchEvent(forward);
-    expect(forward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(first);
-
-    opener.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
-    root.dispatchEvent(backward);
-    expect(backward.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(last);
-    teardown();
-  });
-
-  it("opens without a previously focused element", () => {
-    document.body.innerHTML = '<div id="root"><button>Only</button></div>';
-    const root = document.getElementById("root")!;
-    Object.defineProperty(document, "activeElement", { configurable: true, get: () => null });
-    try {
-      const teardown = trapFocus(root);
-      teardown();
-    } finally {
-      delete (document as unknown as { activeElement?: unknown }).activeElement;
-    }
-  });
-});
-
-describe("modal focus hook", () => {
-  it("covers a detached root and a non-dismissible Escape", async () => {
-    const onDismiss = vi.fn();
-    function Detached() {
-      useModalFocus(onDismiss);
-      return createElement("span", null, "nothing");
-    }
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(createElement(Detached)));
-    expect(container.textContent).toBe("nothing");
-
-    function Locked() {
-      const ref = useModalFocus<HTMLDivElement>(onDismiss, false);
-      return createElement("div", { ref }, createElement("button", null, "OK"));
-    }
-    await act(async () => root.render(createElement(Locked)));
-    await act(async () => {
-      container.querySelector("div")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(onDismiss).not.toHaveBeenCalled();
-    await act(async () => root.unmount());
   });
 });
 
@@ -514,42 +375,9 @@ describe("shared session and handover helpers", () => {
   });
 });
 
-describe("tooltip and auth overlay", () => {
+describe("auth overlay", () => {
   beforeEach(() => {
     window.matchMedia = vi.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
-  });
-
-  it("positions a top and bottom hint, follows the viewport and dismisses with Escape", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    const render = async (side: "top" | "bottom") => {
-      await act(async () => {
-        root.render(createElement(Tooltip, { label: "Hint", side }, createElement("button", null, "Open")));
-      });
-    };
-    await render("top");
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => ({ left: 100, top: 100, width: 20, height: 20, right: 120, bottom: 120, x: 100, y: 100, toJSON() {} });
-    const button = container.querySelector("button")!;
-    await act(async () => button.focus());
-    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
-    Object.defineProperty(tip, "offsetWidth", { configurable: true, value: 40 });
-    Object.defineProperty(tip, "offsetHeight", { configurable: true, value: 18 });
-    window.dispatchEvent(new Event("scroll"));
-    window.dispatchEvent(new Event("resize"));
-    await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    });
-    expect(document.querySelector("[role=tooltip]")).toBeNull();
-
-    button.blur();
-    await render("bottom");
-    const bottomAnchor = container.querySelector(".inline-flex") as HTMLElement;
-    bottomAnchor.getBoundingClientRect = () => ({ left: 100, top: 100, width: 20, height: 20, right: 120, bottom: 120, x: 100, y: 100, toJSON() {} });
-    await act(async () => container.querySelector("button")!.focus());
-    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
-    await act(async () => root.unmount());
   });
 
   it("renders the expired action and the logout message without an action", async () => {
@@ -563,34 +391,6 @@ describe("tooltip and auth overlay", () => {
     await act(async () => root.render(createElement(AuthOverlay, { kind: "logout" })));
     expect(container.textContent).toContain("Signing out");
     expect(container.querySelector("button")).toBeNull();
-    await act(async () => root.unmount());
-  });
-
-  it("snaps tooltip pixels when the device ratio is unavailable", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(createElement(Tooltip, { label: "Hint" }, createElement("button", null, "Open"))));
-    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 0 });
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => ({ left: 10, top: 10, width: 20, height: 20, right: 30, bottom: 30, x: 10, y: 10, toJSON() {} });
-    await act(async () => container.querySelector("button")!.focus());
-    const tip = document.querySelector<HTMLElement>("[role=tooltip]")!;
-    Object.defineProperty(tip, "offsetWidth", { configurable: true, value: 40 });
-    Object.defineProperty(tip, "offsetHeight", { configurable: true, value: 18 });
-    window.dispatchEvent(new Event("resize"));
-    await act(async () => root.unmount());
-  });
-
-  it("skips positioning when the anchor has no box", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(createElement(Tooltip, { label: "Hint" }, createElement("button", null, "Open"))));
-    const anchor = container.querySelector(".inline-flex") as HTMLElement;
-    anchor.getBoundingClientRect = () => null as unknown as DOMRect;
-    await act(async () => container.querySelector("button")!.focus());
-    expect(document.querySelector("[role=tooltip]")).not.toBeNull();
     await act(async () => root.unmount());
   });
 });

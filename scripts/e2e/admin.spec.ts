@@ -28,12 +28,14 @@ test("the console mounts and is painted, not merely present", async ({ page }) =
 test("console controls are styled, not just present", async ({ page }) => {
   await page.goto("/admin?tab=users");
   const save = page.getByRole("button", { name: "Save user" });
-  await expect(save).toHaveCSS("background-color", "rgb(124, 58, 237)");
-  await expect(save).toHaveCSS("border-radius", "6px");
+  // Dark scheme (the suite emulates it): Mantine's filled xwing token
+  // resolves to the lighter #8b5cf6 face and the default radius is 8px.
+  await expect(save).toHaveCSS("background-color", "rgb(139, 92, 246)");
+  await expect(save).toHaveCSS("border-radius", "8px");
   await expect(save).not.toHaveClass(/\[object/);
 
   const clear = page.getByRole("button", { name: "Clear" });
-  await expect(clear).toHaveCSS("background-color", "rgb(18, 24, 39)");
+  await expect(clear).toHaveCSS("background-color", "rgb(19, 26, 42)");
 });
 
 test("every tab loads, announces one line and owns its URL", async ({ page }) => {
@@ -133,8 +135,8 @@ test("the date filter keeps its calendar button at the edge of the field", async
   const since = page.getByLabel("Since");
   await expect(since).toHaveCSS("padding-right", "12px");
   await expect(since).toHaveCSS("padding-left", "12px");
-  // The select still reserves its chevron's room.
-  await expect(page.getByLabel("Show")).toHaveCSS("padding-right", "32px");
+  // The select still reserves its chevron's room (Mantine's default size).
+  await expect(page.getByLabel("Show")).toHaveCSS("padding-right", "34px");
 });
 
 // The console's only scroll surface is `.admin-shell`. The visually hidden
@@ -206,6 +208,47 @@ test("an error toast stays until it is dismissed", async ({ page }) => {
   await expect(toast.locator(".toast-timer")).toHaveCount(0);
   await toast.getByRole("button", { name: "Dismiss" }).click();
   await expect(toast).toHaveCount(0);
+});
+
+// Theme switching must survive the admin shell too, and opening a dialog
+// must never cost a CSP violation: Mantine's scroll lock used to inject a
+// nonce-less <style> that `style-src 'self'` refused on every dialog.
+test("theme switching works without CSP console errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto("/admin?tab=activity");
+  const html = page.locator("html");
+  // Auto follows the suite's emulated dark OS preference.
+  await expect(html).toHaveAttribute("data-mantine-color-scheme", "dark");
+
+  await page.getByRole("button", { name: "Color theme" }).click();
+  await page.getByRole("menuitem", { name: "Light" }).click();
+  await expect(html).toHaveAttribute("data-mantine-color-scheme", "light");
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("mantine-color-scheme-value")))
+    .toBe("light");
+
+  await page.reload();
+  await expect(html).toHaveAttribute("data-mantine-color-scheme", "light");
+
+  await page.getByRole("button", { name: "Color theme" }).click();
+  await page.getByRole("menuitem", { name: "Dark" }).click();
+  await expect(html).toHaveAttribute("data-mantine-color-scheme", "dark");
+
+  // A dialog open/close cycle (the scroll-lock path) stays CSP-clean and
+  // injects no <style> element into the document.
+  await page.getByLabel("Older than").fill("36500");
+  await page.getByRole("button", { name: "Purge history" }).click();
+  const dialog = page.getByRole("dialog", { name: "Purge audit history?" });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.querySelectorAll("style").length)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  expect(errors.filter(text => text.includes("Content Security Policy"))).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 // The sign-out overlay's action is `hidden` until a session actually expires.

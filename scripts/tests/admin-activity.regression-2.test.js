@@ -42,6 +42,7 @@ const adminData = {
 describe("admin bulk activity details", () => {
   beforeEach(() => {
     vi.resetModules();
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.history.replaceState(null, "", "?tab=activity");
     document.body.dataset.authIdleTimeout = "0";
     window.__xwingAdminRoot?.unmount();
