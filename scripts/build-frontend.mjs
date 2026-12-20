@@ -1,4 +1,4 @@
-// Build X-wing's frontend: Vite (React + the PostCSS chain that runs Tailwind)
+// Build X-wing's frontend: Vite (React + Mantine PostCSS chain)
 // produces the entries, then this script fingerprints them the way the Rust
 // `asset()` helper expects.
 //
@@ -13,7 +13,7 @@
 import { execFileSync } from "child_process";
 import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
-import { mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, copyFileSync, existsSync } from "fs";
+import { rmSync, readdirSync, readFileSync, writeFileSync, copyFileSync, existsSync } from "fs";
 import { createHash } from "crypto";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -33,21 +33,15 @@ execFileSync(process.execPath, [resolve(projectRoot, "frontend/node_modules/vite
   stdio: "inherit",
 });
 
-// Fonts live in the source tree under static/fonts. They are referenced from CSS
-// by absolute URL, so Vite leaves them alone: copy each one to a
-// content-addressed name under assets/fonts and rewrite the built CSS below.
-const fontDir = resolve(staticDir, "fonts");
+// Vite emits the fontsource faces it finds in the stylesheet into outDir/fonts.
+// The Rust server only serves /static/assets, so the built CSS below rewrites
+// Vite's bare /assets/fonts URLs; the files themselves are already where the
+// server expects them.
 const outFontDir = resolve(outDir, "fonts");
-mkdirSync(outFontDir, { recursive: true });
 const fontMap = new Map();
-for (const name of readdirSync(fontDir)) {
+for (const name of readdirSync(outFontDir)) {
   if (!name.endsWith(".woff2") && !name.endsWith(".woff")) continue;
-  const bytes = readFileSync(resolve(fontDir, name));
-  const stem = name.replace(/\.(woff2?)$/, "");
-  const ext = name.endsWith(".woff2") ? "woff2" : "woff";
-  const hashed = `${stem}-${hash8(bytes)}.${ext}`;
-  copyFileSync(resolve(fontDir, name), resolve(outFontDir, hashed));
-  fontMap.set(`/static/fonts/${name}`, `/static/assets/fonts/${hashed}`);
+  fontMap.set(name, `/static/assets/fonts/${name}`);
 }
 
 // The editor bundle is prebuilt and committed under static/, not produced above.
@@ -71,13 +65,15 @@ const manifest = {
   "codemirror-bundle.js": codemirrorHashed,
 };
 
-// Fonts: expose the content-addressed names so templates can preload the
-// faces each page needs instead of discovering them after the CSS parses. The
-// value keeps its `fonts/` directory: `asset()` only prefixes
-// `/static/assets/`, so a bare file name would resolve one directory too high
-// and every preload would 404.
-for (const [from, to] of fontMap) {
-  manifest[`fonts/${from.split("/").pop()}`] = to.replace("/static/assets/", "");
+// Fonts: expose a stable logical key per emitted face (subset stem without
+// Vite's content hash) so templates can preload the exact hashed URL each page
+// needs instead of guessing. The value keeps its `fonts/` directory: `asset()`
+// only prefixes `/static/assets/`, so a bare file name would resolve one
+// directory too high and every preload would 404.
+for (const [name, to] of fontMap) {
+  if (!name.endsWith(".woff2")) continue;
+  const stem = name.replace(/-[0-9a-f]{8}\.woff2$/, "");
+  manifest[`fonts/${stem}.woff2`] = to.replace("/static/assets/", "");
 }
 
 // Stylesheets: rewrite the font URLs, then name each file after its final
@@ -91,12 +87,16 @@ for (const name of readdirSync(outDir)) {
   if (!logical) continue;
   const { key, stem } = logical;
   let text = readFileSync(resolve(outDir, name), "utf8");
-  for (const [from, to] of fontMap) {
-    if (text.includes(from)) text = text.split(from).join(to);
-  }
+  // Vite resolves an assetFileNames subdirectory to a root-relative URL
+  // (`/fonts/x.woff2`); older layouts used `/assets/...`. Match both in one
+  // pass so a rewritten target cannot be rewritten again.
+  text = text.replace(/url\((?:\/assets)?\/fonts\/([^)]+)\)/g, (match, file) => {
+    const target = fontMap.get(file);
+    return target ? `url(${target})` : match;
+  });
   const hashed = `${stem}-${hash8(text)}.css`;
   writeFileSync(resolve(outDir, hashed), text);
-  rmSync(resolve(outDir, name));
+  if (hashed !== name) rmSync(resolve(outDir, name));
   manifest[key] = hashed;
 }
 

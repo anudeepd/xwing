@@ -8,24 +8,23 @@
     ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "baseUrl": ".",
     "paths": {
       "react": [
-        "frontend/node_modules/@types/react/index.d.ts"
+        "./frontend/node_modules/@types/react/index.d.ts"
       ],
       "react/jsx-runtime": [
-        "frontend/node_modules/@types/react/jsx-runtime.d.ts"
+        "./frontend/node_modules/@types/react/jsx-runtime.d.ts"
       ],
       "react/jsx-dev-runtime": [
-        "frontend/node_modules/@types/react/jsx-dev-runtime.d.ts"
+        "./frontend/node_modules/@types/react/jsx-dev-runtime.d.ts"
       ],
       "react-dom/*": [
-        "frontend/node_modules/@types/react-dom/*"
+        "./frontend/node_modules/@types/react-dom/*"
       ]
     },
     "typeRoots": [
-      "frontend/node_modules/@types",
-      "scripts/node_modules/@types"
+      "./frontend/node_modules/@types",
+      "./scripts/node_modules/@types"
     ],
     "jsx": "react-jsx",
     "strict": true,

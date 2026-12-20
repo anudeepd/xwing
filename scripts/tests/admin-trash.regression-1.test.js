@@ -1,4 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "../../frontend/node_modules/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(async () => {
+  await act(async () => {
+    window.__xwingAdminRoot?.unmount();
+  });
+  window.__xwingAdminRoot = undefined;
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const transactions = [
   { transaction_id: "tx-third", user: "admin", created: "2026-08-01T12:02:00+00:00", size: 10, items: [{ path: "/third.txt", kind: "file", size: 10 }] },
@@ -25,9 +36,15 @@ const adminData = {
 
 describe("admin trash selection labels", () => {
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
     window.history.replaceState(null, "", "?tab=trash");
     document.body.dataset.authIdleTimeout = "0";
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.__xwingAdminRoot?.unmount();
     window.__xwingAdminRoot = undefined;
     document.body.innerHTML = `
@@ -41,10 +58,7 @@ describe("admin trash selection labels", () => {
   });
 
   it("identifies each trash selection by deleted path", async () => {
-    // Regression: ISSUE-001 — trash selections used duplicate accessible labels.
-    // Found by /qa on 2026-08-01
-    // Report: .gstack/qa-reports/qa-report-localhost-2026-08-01.md
-    const fetchMock = vi.fn(async input => {
+    const fetchMock = vi.fn(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;
       return {
         ok: true,
@@ -56,9 +70,15 @@ describe("admin trash selection labels", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await import("../../frontend/src/admin.tsx?admin-trash-labels-regression");
-    await vi.waitFor(() => expect(document.querySelectorAll("[data-select-trash]")).toHaveLength(3));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('input[aria-label^="Select trash transaction for"]')).toHaveLength(3),
+    );
 
-    expect([...document.querySelectorAll("[data-select-trash]")].map(input => input.getAttribute("aria-label"))).toEqual([
+    expect(
+      [...document.querySelectorAll('input[aria-label^="Select trash transaction for"]')].map((input) =>
+        input.getAttribute("aria-label"),
+      ),
+    ).toEqual([
       "Select trash transaction for /third.txt",
       "Select trash transaction for /second.txt",
       "Select trash transaction for /first.txt",

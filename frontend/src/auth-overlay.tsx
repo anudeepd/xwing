@@ -1,33 +1,51 @@
-import React from "react";
-import * as m from "motion/react-m";
+import { Button, Loader, Overlay, Paper, Stack, Text, Title } from "@mantine/core";
+import { IconLock } from "@tabler/icons-react";
+import { m } from "motion/react";
 import { AUTH_OVERLAY_COPY, redirectToLoginNow } from "./shared.js";
-import { prefersReducedMotion } from "./format";
 
 /**
- * The session overlay: one set of words for expiry and sign-out, shared by the
- * file browser and the editor. The admin console renders the same markup from
- * its template (that page has to show the overlay before the bundle loads), so
- * the classes here and the ones in `templates/admin.html` have to stay in step.
+ * Session overlay shared by the file browser and editor. The admin template
+ * carries the same copy in DOM form so it can paint before the bundle loads.
  */
-const OVERLAY = "auth-overlay fixed inset-0 z-modal flex items-center justify-center p-4 bg-[rgba(2,6,23,.7)] [&[hidden]]:hidden";
-const CARD = "auth-overlay-card flex flex-col items-stretch gap-4 w-[min(100%,384px)] p-5 border border-solid border-xw-line-hi rounded-lg bg-[rgba(15,23,42,.96)] shadow-[0_24px_70px_rgba(0,0,0,.45)]";
-const ROW = "auth-overlay-row flex items-center gap-3";
-const PULSE = "auth-pulse w-9 h-9 flex-none rounded-full border border-solid border-[rgba(124,58,237,.48)] bg-[rgba(124,58,237,.14)] p-2 [&>span]:block [&>span]:w-full [&>span]:h-full [&>span]:rounded-full [&>span]:bg-xw-accent [&>span]:animate-[auth-pulse_1.2s_ease-in-out_infinite]";
-const TITLE = "mb-1 font-sans text-sm font-semibold text-[#f8fafc]";
-const MESSAGE = "text-xw-muted text-xs leading-tight";
-const ACTION = "button inline-flex items-center justify-center gap-2 w-full h-9 min-h-9 px-3 border border-solid border-xw-accent-border rounded-md bg-xw-accent-fill text-white text-xs font-medium no-underline whitespace-nowrap cursor-pointer [&:hover:not(:disabled)]:bg-xw-accent-fill-hover";
-
 export function AuthOverlay({ kind }: { kind: keyof typeof AUTH_OVERLAY_COPY }): React.JSX.Element {
   const copy = AUTH_OVERLAY_COPY[kind];
-  const reduced = prefersReducedMotion();
-  return <m.div className={OVERLAY} role="status" aria-live="polite"
-    initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }}>
-    <div className={CARD}>
-      <div className={ROW}>
-        <span className={PULSE}><span/></span>
-        <div><h2 className={TITLE}>{copy.title}</h2><p className={MESSAGE}>{copy.message}</p></div>
-      </div>
-      {copy.action && <button className={ACTION} type="button" onClick={() => redirectToLoginNow()}>{copy.action}</button>}
+  return (
+    <div className="auth-overlay" role="status" aria-live="polite">
+      <Overlay fixed center backgroundOpacity={0.7} zIndex={600} p="md">
+        <m.div
+          initial={{ opacity: 0, y: 4, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
+          style={{ width: "min(100%, 384px)" }}
+        >
+          <Paper
+            radius="xl"
+            p="lg"
+            w="100%"
+            className="xw-modal-surface"
+            styles={{ root: { boxShadow: "var(--xw-shadow-float)" } }}
+          >
+            <Stack gap="md">
+              <Stack gap={4}>
+                <span className="xw-auth-icon" aria-hidden="true">
+                  {copy.action ? <IconLock size={17} stroke={1.6} /> : <Loader size="xs" color="var(--xw-accent)" />}
+                </span>
+                <Title order={2} fz={16} fw={700} lh={1.25}>
+                  {copy.title}
+                </Title>
+                <Text fz={13} c="var(--xw-text-muted)">
+                  {copy.message}
+                </Text>
+              </Stack>
+              {copy.action ? (
+                <Button fullWidth h={38} onClick={() => redirectToLoginNow()}>
+                  {copy.action}
+                </Button>
+              ) : null}
+            </Stack>
+          </Paper>
+        </m.div>
+      </Overlay>
     </div>
-  </m.div>;
+  );
 }

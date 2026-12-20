@@ -187,10 +187,19 @@ pub async fn handle_put(
     .await;
     match result {
         Ok(written) => {
+            let action = if headers
+                .get("x-xwing-action")
+                .and_then(|value| value.to_str().ok())
+                == Some("edit")
+            {
+                "edit"
+            } else {
+                "upload"
+            };
             semantic_audit(
                 state,
                 meta,
-                "upload",
+                action,
                 &resolved.rel,
                 Some(json!({"bytes": written})),
                 204,
@@ -1031,6 +1040,74 @@ mod tests {
             .unwrap();
             assert_eq!(mode(&fx.root.join("mode.txt")), 0o600);
         }
+    }
+
+    #[tokio::test]
+    async fn put_records_edit_action_separately_from_upload() {
+        let fx = audited_fixture();
+        let edit_path = resolve_path(&fx.state, "/edited.txt");
+        let response = handle_put(
+            &fx.state,
+            &admin(),
+            &edit_path,
+            &headers(&[
+                ("content-length", "6"),
+                ("x-xwing-action", "edit"),
+            ]),
+            Body::from("edited"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let upload_path = resolve_path(&fx.state, "/uploaded.txt");
+        let response = handle_put(
+            &fx.state,
+            &admin(),
+            &upload_path,
+            &headers(&[("content-length", "8")]),
+            Body::from("uploaded"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let db = fx.state.settings.audit_db.clone().expect("audit database");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let events = loop {
+            let events = crate::audit::list_events(
+                db.clone(),
+                crate::audit::ActivityQuery {
+                    username: None,
+                    since: None,
+                    scope: "file",
+                    limit: 20,
+                },
+            )
+            .await
+            .unwrap();
+            let found = events.as_array().is_some_and(|items| {
+                items.iter().any(|event| {
+                    event["method"] == "edit" && event["path"] == "/edited.txt"
+                }) && items.iter().any(|event| {
+                    event["method"] == "upload" && event["path"] == "/uploaded.txt"
+                })
+            });
+            if found || std::time::Instant::now() >= deadline {
+                break events;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let items = events.as_array().unwrap();
+        assert!(items.iter().any(|event| {
+            event["method"] == "edit" && event["path"] == "/edited.txt"
+        }));
+        assert!(items.iter().any(|event| {
+            event["method"] == "upload" && event["path"] == "/uploaded.txt"
+        }));
+        assert!(!items.iter().any(|event| {
+            event["method"] == "upload" && event["path"] == "/edited.txt"
+        }));
     }
 
     #[cfg(unix)]

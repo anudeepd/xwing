@@ -20,6 +20,30 @@ pub struct Metrics {
     pub auth_denied: AtomicU64,
 }
 
+/// Resident set size of the current process in bytes (peak RSS from getrusage).
+/// Linux reports kilobytes; macOS reports bytes.
+#[cfg(unix)]
+pub fn memory_rss_bytes() -> u64 {
+    use nix::sys::resource::{UsageWho, getrusage};
+    let Ok(usage) = getrusage(UsageWho::RUSAGE_SELF) else {
+        return 0;
+    };
+    let raw = u64::try_from(usage.max_rss()).unwrap_or(0);
+    #[cfg(target_os = "macos")]
+    {
+        raw
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        raw.saturating_mul(1024)
+    }
+}
+
+#[cfg(not(unix))]
+pub fn memory_rss_bytes() -> u64 {
+    0
+}
+
 impl Metrics {
     pub fn observe_status(&self, status: u16) {
         match status {

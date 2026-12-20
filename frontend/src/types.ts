@@ -16,6 +16,13 @@ export interface XwingFile {
   editable: boolean;
 }
 
+export interface XwingStorage {
+  files: number;
+  bytes: number;
+  capacityBytes?: number;
+  availableBytes?: number;
+}
+
 export interface XwingBootstrapV1 {
   version: 1;
   path: string;
@@ -25,6 +32,7 @@ export interface XwingBootstrapV1 {
   permissions: { read: boolean; write: boolean; delete: boolean };
   files: XwingFile[];
   upload: { chunkSize: number; parallelDefault: Parallelism };
+  storage?: XwingStorage;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

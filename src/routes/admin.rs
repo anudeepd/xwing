@@ -27,6 +27,7 @@ pub async fn page(
         &state.templates,
         &meta.identity.user,
         crate::ldap_admin::enabled(&state),
+        meta.csp_nonce.as_deref().unwrap_or(""),
         state.settings.auth_idle_timeout,
     )?;
     Ok(Html(html).into_response())
@@ -380,6 +381,12 @@ pub async fn metrics(
     };
     let storage = storage_metrics(&state).await?;
     let trash = state.trash.payload_async().await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(state.started_unix);
+    let uptime_seconds = now.saturating_sub(state.started_unix);
+    let (total_bytes, available_bytes) = volume_stats(&state.settings.root_dir);
     Ok(Json(json!({
         "configured_users": configured_users,
         "active_users": summary["active_users"],
@@ -389,6 +396,20 @@ pub async fn metrics(
         "trash": {
             "items": trash["count"],
             "bytes": trash["size"],
+        },
+        "system": {
+            "healthy": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "uptime_seconds": uptime_seconds,
+            "memory_rss_bytes": crate::metrics::memory_rss_bytes(),
+            "memory_budget_bytes": 512_u64 * 1024 * 1024,
+            "active_connections": state.metrics.active.load(std::sync::atomic::Ordering::Relaxed),
+            "max_connections": crate::server::MAX_CONNECTIONS,
+        },
+        "volume": {
+            "total_bytes": total_bytes,
+            "available_bytes": available_bytes,
+            "root": state.settings.root_dir.display().to_string(),
         },
     }))
     .into_response())
@@ -623,7 +644,7 @@ fn normalize_username(value: &str) -> AppResult<String> {
     Ok(username)
 }
 
-async fn storage_metrics(state: &AppState) -> AppResult<Value> {
+pub(crate) async fn storage_metrics(state: &AppState) -> AppResult<Value> {
     if let Some((at, value)) = state.storage_cache.lock().as_ref()
         && at.elapsed() < Duration::from_secs(30)
     {
@@ -648,6 +669,26 @@ async fn storage_metrics(state: &AppState) -> AppResult<Value> {
     })?;
     *state.storage_cache.lock() = Some((Instant::now(), value.clone()));
     Ok(value)
+}
+
+/// Filesystem capacity and available bytes for the volume holding `root`.
+/// Returns zeros on platforms without POSIX statvfs.
+pub(crate) fn volume_stats(root: &std::path::Path) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        if let Ok(stat) = nix::sys::statvfs::statvfs(root) {
+            let fragment = stat.fragment_size() as u64;
+            let total = u64::try_from(stat.blocks())
+                .unwrap_or(0)
+                .saturating_mul(fragment);
+            let available = u64::try_from(stat.blocks_available())
+                .unwrap_or(0)
+                .saturating_mul(fragment);
+            return (total, available);
+        }
+    }
+    let _ = root;
+    (0, 0)
 }
 
 fn scan_storage(settings: &crate::config::Settings) -> Value {

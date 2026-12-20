@@ -1,4 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "../../frontend/node_modules/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(async () => {
+  await act(async () => {
+    window.__xwingAdminRoot?.unmount();
+  });
+  window.__xwingAdminRoot = undefined;
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const adminData = {
   "/api/admin/users": { users: [], default: null },
@@ -17,11 +28,22 @@ const adminData = {
   },
 };
 
+function setInputValue(input, value) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 describe("admin activity filters", () => {
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
     window.history.replaceState(null, "", "?tab=activity");
     document.body.dataset.authIdleTimeout = "0";
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.__xwingAdminRoot?.unmount();
     window.__xwingAdminRoot = undefined;
     document.body.innerHTML = `
@@ -35,8 +57,7 @@ describe("admin activity filters", () => {
   });
 
   it("preserves username and date filters after refresh", async () => {
-    // Regression test for ISSUE-002: .gstack/qa-reports/screenshots/activity-filter-result-beforefix.png
-    const fetchMock = vi.fn(async input => {
+    const fetchMock = vi.fn(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;
       return {
         ok: true,
@@ -52,15 +73,24 @@ describe("admin activity filters", () => {
 
     const username = document.getElementById("activity-user");
     const since = document.getElementById("activity-since");
-    username.value = "admin";
-    since.value = "2026-08-01";
-    document.getElementById("activity-filter").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => {
+      setInputValue(username, "admin");
+      setInputValue(since, "2026-08-01");
+    });
+    await act(async () => {
+      document
+        .getElementById("activity-filter")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
 
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("username=admin"),
-      expect.objectContaining({ credentials: "same-origin" }),
-    ));
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("username=admin"),
+        expect.objectContaining({ credentials: "same-origin" }),
+      ),
+    );
     await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("since=2026-08-01"))).toBe(true);
       expect(document.getElementById("activity-user").value).toBe("admin");
       expect(document.getElementById("activity-since").value).toBe("2026-08-01");
     });

@@ -70,11 +70,13 @@ fn escape_script_json(text: String) -> String {
         .replace('&', "\\u0026")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_index<T: Serialize>(
     env: &Environment<'static>,
     bootstrap: &T,
     current_path: &str,
     user: &str,
+    csp_nonce: &str,
     auth_idle_timeout: u64,
 ) -> AppResult<String> {
     let bootstrap_json = script_json(bootstrap)?;
@@ -85,6 +87,7 @@ pub fn render_index<T: Serialize>(
             bootstrap_json,
             current_path,
             user,
+            csp_style_nonce => csp_nonce,
             auth_idle_timeout,
         },
     )
@@ -120,10 +123,12 @@ pub fn render_editor(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_admin(
     env: &Environment<'static>,
     user: &str,
     ldap_configured: bool,
+    csp_nonce: &str,
     auth_idle_timeout: u64,
 ) -> AppResult<String> {
     let admin_bootstrap_json = script_json_value(&serde_json::json!({
@@ -137,6 +142,7 @@ pub fn render_admin(
             admin_bootstrap_json,
             user,
             ldap_configured,
+            csp_style_nonce => csp_nonce,
             auth_idle_timeout,
         },
     )
@@ -172,17 +178,37 @@ pub fn render_error(
     message: &str,
     technical: Option<&JsonValue>,
 ) -> AppResult<String> {
+    render_error_with_status(env, None, title, message, technical, "")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_error_with_status(
+    env: &Environment<'static>,
+    status: Option<u16>,
+    title: &str,
+    message: &str,
+    technical: Option<&JsonValue>,
+    csp_nonce: &str,
+) -> AppResult<String> {
     let technical_value: Value = technical
         .cloned()
         .map(|value| Value::from_serialize(&value))
         .unwrap_or(Value::from(()));
+    let status_label = status
+        .and_then(|code| axum::http::StatusCode::from_u16(code).ok())
+        .and_then(|code| code.canonical_reason())
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_default();
     render(
         env,
         "error.html",
         context! {
             title,
             message,
+            status_code => status,
+            status_label,
             technical => technical_value,
+            csp_nonce,
         },
     )
 }
@@ -223,10 +249,19 @@ mod tests {
     #[test]
     fn every_embedded_template_renders() {
         let env = environment();
-        let index =
-            render_index(&env, &serde_json::json!({"version": 1}), "/", "alice", 60).unwrap();
+        let index = render_index(
+            &env,
+            &serde_json::json!({"version": 1}),
+            "/",
+            "alice",
+            "nonce",
+            60,
+        )
+        .unwrap();
         assert!(index.contains("xwing-bootstrap"));
         assert!(index.contains("alice"));
+        assert!(index.contains("nonce=\"nonce\""));
+        assert!(index.contains("data-csp-style-nonce=\"nonce\""));
         let editor = render_editor(
             &env,
             &serde_json::json!({"version": 1}),
@@ -240,9 +275,11 @@ mod tests {
         )
         .unwrap();
         assert!(editor.contains("xwing-editor-bootstrap"));
-        let admin = render_admin(&env, "alice", true, 60).unwrap();
+        let admin = render_admin(&env, "alice", true, "nonce", 60).unwrap();
         assert!(admin.contains("admin-bootstrap"));
         assert!(admin.contains("ldapConfigured"));
+        assert!(admin.contains("nonce=\"nonce\""));
+        assert!(admin.contains("data-csp-style-nonce=\"nonce\""));
         let login = render_login(
             &env,
             "X-wing",
@@ -323,7 +360,7 @@ mod tests {
             axum::http::StatusCode::INTERNAL_SERVER_ERROR
         );
         assert_eq!(
-            render_index(&environment(), &FailingSerialize, "/", "alice", 60)
+            render_index(&environment(), &FailingSerialize, "/", "alice", "nonce", 60)
                 .unwrap_err()
                 .status,
             axum::http::StatusCode::INTERNAL_SERVER_ERROR

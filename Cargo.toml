@@ -67,7 +67,7 @@ walkdir = "2"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.29", features = ["zerocopy", "user"] }
+nix = { version = "0.29", features = ["zerocopy", "user", "resource"] }
 
 [dev-dependencies]
 async-trait = "0.1"

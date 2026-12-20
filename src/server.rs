@@ -23,7 +23,7 @@ use tracing::{debug, warn};
 
 use crate::sendfile::{SendfileSlot, SendfileStream};
 
-const MAX_CONNECTIONS: usize = 16_384;
+pub(crate) const MAX_CONNECTIONS: usize = 16_384;
 const GRACEFUL_DRAIN: Duration = Duration::from_secs(60);
 
 pub async fn serve(listener: TcpListener, router: Router, shutdown: watch::Receiver<bool>) {

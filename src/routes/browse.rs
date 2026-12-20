@@ -34,6 +34,7 @@ struct Bootstrap {
     permissions: PermissionsPayload,
     files: Vec<files::FilePayload>,
     upload: UploadPayload,
+    storage: StoragePayload,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,6 +62,16 @@ struct UploadPayload {
     chunk_size: u64,
     #[serde(rename = "parallelDefault")]
     parallel_default: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StoragePayload {
+    files: u64,
+    bytes: u64,
+    #[serde(rename = "capacityBytes")]
+    capacity_bytes: u64,
+    #[serde(rename = "availableBytes")]
+    available_bytes: u64,
 }
 
 pub fn query_has(query: Option<&str>, key: &str) -> bool {
@@ -173,6 +184,11 @@ pub async fn serve_directory(
     } else {
         format!("/{}", resolved.rel.trim_matches('/'))
     };
+    let storage_snapshot = crate::routes::admin::storage_metrics(state).await?;
+    let storage_bytes = storage_snapshot["bytes"].as_u64().unwrap_or(0);
+    let storage_files = storage_snapshot["files"].as_u64().unwrap_or(0);
+    let (capacity_bytes, available_bytes) =
+        crate::routes::admin::volume_stats(&state.settings.root_dir);
     let bootstrap = Bootstrap {
         version: 1,
         path: normalized_path,
@@ -191,6 +207,12 @@ pub async fn serve_directory(
         upload: UploadPayload {
             chunk_size: state.settings.max_chunk_bytes,
             parallel_default: state.settings.upload_concurrency as u8,
+        },
+        storage: StoragePayload {
+            files: storage_files,
+            bytes: storage_bytes,
+            capacity_bytes,
+            available_bytes,
         },
     };
 
@@ -212,6 +234,7 @@ pub async fn serve_directory(
                 format!("{}/", resolved.rel)
             },
             &meta.identity.user,
+            meta.csp_nonce.as_deref().unwrap_or(""),
             state.settings.auth_idle_timeout,
         )?;
         Html(html).into_response()

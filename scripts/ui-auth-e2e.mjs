@@ -188,12 +188,12 @@ try {
   await alice.page.fill("#password", "alice-secret");
   await alice.page.getByRole("button", { name: "Sign in" }).click();
   await alice.page.waitForURL(`${base}/`);
-  await alice.page.getByText("Upload files").waitFor();
+  await alice.page.getByRole("button", { name: "Upload", exact: true }).waitFor();
   results.push("alice logged in and the listing rendered");
 
   await alice.page.goto(`${base}/admin`, { waitUntil: "networkidle" });
-  await alice.page.getByRole("heading", { name: "Workspace administration" }).waitFor();
-  await alice.page.getByRole("link", { name: "Users" }).click();
+  await alice.page.getByRole("heading", { name: "Admin Console" }).waitFor();
+  await alice.page.getByRole("tab", { name: "Users" }).click();
 
   const bobDenied = await newPage();
   await login(bobDenied.page, "bob", "bob-secret");
@@ -201,7 +201,7 @@ try {
   results.push("bob was denied before the allowlist change");
   await bobDenied.context.close();
 
-  await alice.page.getByLabel("Username", { exact: true }).fill("bob");
+  await alice.page.getByLabel("Username").fill("bob");
   await alice.page.getByRole("button", { name: "Save user" }).click();
   await alice.page.getByText("Saved bob. Access updated live.").waitFor();
   results.push("admin saved bob");
@@ -213,14 +213,14 @@ try {
   const bobAllowed = await newPage();
   await login(bobAllowed.page, "bob", "bob-secret");
   await bobAllowed.page.waitForURL(`${base}/`);
-  await bobAllowed.page.getByText("Upload files").waitFor();
+  await bobAllowed.page.getByRole("button", { name: "Upload", exact: true }).waitFor();
   results.push("bob logged in after the allowlist change");
   await bobAllowed.context.close();
 
   await alice.page.goto(`${base}/admin?tab=users`, { waitUntil: "networkidle" });
   const row = alice.page.getByRole("row").filter({ hasText: "bob" });
   await row.getByRole("button", { name: "Remove" }).click();
-  const dialog = alice.page.getByRole("dialog", { name: "Remove bob?" });
+  const dialog = alice.page.getByRole("alertdialog", { name: /Remove bob\?/ });
   await dialog.getByRole("button", { name: "Remove user" }).click();
   await alice.page.getByText("Deleted bob. Access updated live.").waitFor();
   if (fs.readFileSync(ldapYaml, "utf8").includes("bob")) {

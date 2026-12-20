@@ -684,7 +684,7 @@ async fn state_renders_error_pages_and_login_fallbacks() {
     let ok = xwing::error::AppError::message(axum::http::StatusCode::OK, "detail");
     assert!(
         state
-            .render_error_page(axum::http::StatusCode::OK, &ok)
+            .render_error_page(axum::http::StatusCode::OK, &ok, "")
             .unwrap()
             .contains("X-wing")
     );
@@ -695,7 +695,7 @@ async fn state_renders_error_pages_and_login_fallbacks() {
         let error = xwing::error::AppError::message(status, "specific detail");
         assert!(
             state
-                .render_error_page(status, &error)
+                .render_error_page(status, &error, "")
                 .unwrap()
                 .contains("specific detail")
         );

@@ -1,4 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "../../frontend/node_modules/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(async () => {
+  await act(async () => {
+    window.__xwingAdminRoot?.unmount();
+  });
+  window.__xwingAdminRoot = undefined;
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const selectedPaths = Array.from({ length: 50 }, (_, index) => `/selected-${index + 1}.txt`);
 const events = [
@@ -41,9 +52,15 @@ const adminData = {
 
 describe("admin bulk activity details", () => {
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
     window.history.replaceState(null, "", "?tab=activity");
     document.body.dataset.authIdleTimeout = "0";
+    window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     window.__xwingAdminRoot?.unmount();
     window.__xwingAdminRoot = undefined;
     document.body.innerHTML = `
@@ -57,7 +74,7 @@ describe("admin bulk activity details", () => {
   });
 
   it("labels bulk operations and exposes all selected paths", async () => {
-    const fetchMock = vi.fn(async input => {
+    const fetchMock = vi.fn(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;
       return {
         ok: true,
@@ -69,20 +86,21 @@ describe("admin bulk activity details", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await import("../../frontend/src/admin.tsx?admin-activity-details-regression");
-    await vi.waitFor(() => expect(document.querySelectorAll(".activity-action")).toHaveLength(2));
+    await vi.waitFor(() => expect(document.querySelectorAll(".xw-action-chip")).toHaveLength(2));
 
-    expect([...document.querySelectorAll(".activity-action")].map(element => element.textContent)).toEqual([
+    expect([...document.querySelectorAll(".xw-action-chip")].map((element) => element.textContent)).toEqual([
       "Moved selected items to trash",
       "Downloaded selected items",
     ]);
-    const detailLists = [...document.querySelectorAll(".activity-detail-list")];
-    expect(detailLists).toHaveLength(2);
-    expect(detailLists.every(details => !details.open)).toBe(true);
-    expect(detailLists.map(details => details.querySelector("summary")?.textContent)).toEqual([
-      "50 items: /selected-1.txt, /selected-2.txt, /selected-3.txt, +47 more",
-      "50 items: /selected-1.txt, /selected-2.txt, /selected-3.txt, +47 more",
-    ]);
-    expect(detailLists.every(details => details.querySelectorAll("li").length === 50)).toBe(true);
-    expect(detailLists[0].textContent).toContain("/selected-50.txt");
+    const detailButtons = [...document.querySelectorAll('button[aria-label^="Show 50 paths for"]')];
+    expect(detailButtons).toHaveLength(2);
+    await act(async () => {
+      detailButtons[0].click();
+    });
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("/selected-50.txt"),
+    );
+    expect(document.body.textContent).toContain("/selected-1.txt");
+    expect(document.querySelectorAll(".mantine-Popover-dropdown p")).toHaveLength(50);
   });
 });

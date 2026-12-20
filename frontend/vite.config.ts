@@ -31,9 +31,10 @@ export default defineConfig({
     manifest: true,
     // Every page links its own entry; nothing is preloaded by hand.
     modulePreload: false,
-    // The four bundled font faces are referenced by absolute URL and copied by
-    // the post-build step, so there is nothing for Vite to inline here.
-    assetsInlineLimit: 4096,
+    // Every fontsource face is a real file: the CSS entry points at several
+    // subset woff2 files, and inlining any of them would hide it from the
+    // post-build URL rewrite that serves them under /static/assets/fonts.
+    assetsInlineLimit: 0,
     rollupOptions: {
       input: {
         app: path.resolve(__dirname, 'src/app.tsx'),
@@ -49,7 +50,14 @@ export default defineConfig({
         hashCharacters: 'hex',
         entryFileNames: '[name]-[hash].js',
         chunkFileNames: 'chunk-[name]-[hash].js',
-        assetFileNames: '[name]-[hash][extname]',
+        // Fonts live under fonts/ so the post-build step can rewrite their
+        // URLs to /static/assets/fonts (a bare /assets URL 404s in Rust).
+        // The stylesheet entry stays at the output root where the build
+        // script fingerprints it.
+        assetFileNames: (assetInfo) =>
+          assetInfo.name && /\.(woff2?|ttf|otf)$/i.test(assetInfo.name)
+            ? 'fonts/[name]-[hash][extname]'
+            : '[name]-[hash][extname]',
       },
     },
   },

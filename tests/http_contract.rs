@@ -1175,8 +1175,9 @@ async fn security_boundaries_and_require_auth() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
+    let style_url = xwing::templates::asset("style.css");
     let response = client
-        .get(format!("{}/static/assets/style-b6e65419.css", server.base))
+        .get(format!("{}{}", server.base, style_url))
         .send()
         .await
         .unwrap();

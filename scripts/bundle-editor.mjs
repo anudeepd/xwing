@@ -9,9 +9,14 @@ const entry = `
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState } from "@codemirror/state";
 import { keymap as cmKeymap } from "@codemirror/view";
-import { closeSearchPanel as cmCloseSearchPanel, searchPanelOpen as cmSearchPanelOpen } from "@codemirror/search";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags as cmTags } from "@lezer/highlight";
+import {
+  closeSearchPanel as cmCloseSearchPanel,
+  openSearchPanel as cmOpenSearchPanel,
+  searchPanelOpen as cmSearchPanelOpen,
+} from "@codemirror/search";
 import { indentWithTab as cmIndentWithTab } from "@codemirror/commands";
-import { oneDark } from "@codemirror/theme-one-dark";
 
 import { python }     from "@codemirror/lang-python";
 import { javascript } from "@codemirror/lang-javascript";
@@ -29,7 +34,9 @@ import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
 import { nginx }      from "@codemirror/legacy-modes/mode/nginx";
 
 window.CM = {
-  EditorView, EditorState, basicSetup, keymap: cmKeymap, indentWithTab: cmIndentWithTab, oneDark,
+  EditorView, EditorState, basicSetup, keymap: cmKeymap, indentWithTab: cmIndentWithTab,
+  HighlightStyle, syntaxHighlighting, tags: cmTags,
+  openSearchPanel: cmOpenSearchPanel,
   searchPanelOpen: cmSearchPanelOpen, closeSearchPanel: cmCloseSearchPanel,
   langs: {
     python, javascript, html, css, json, yaml, markdown, xml, sql,

@@ -94,6 +94,7 @@ impl AppState {
         &self,
         status: axum::http::StatusCode,
         error: &crate::error::AppError,
+        csp_nonce: &str,
     ) -> AppResult<String> {
         let (title, message) = crate::error::error_copy(status);
         let message = if error.status.is_client_error() || error.status.is_server_error() {
@@ -101,7 +102,14 @@ impl AppState {
         } else {
             message.to_string()
         };
-        crate::templates::render_error(&self.templates, title, &message, error.technical.as_ref())
+        crate::templates::render_error_with_status(
+            &self.templates,
+            Some(status.as_u16()),
+            title,
+            &message,
+            error.technical.as_ref(),
+            csp_nonce,
+        )
     }
 }
 
@@ -165,7 +173,7 @@ mod tests {
         settings.validate().unwrap();
         let state = AppState::new(settings).unwrap();
         let error = crate::error::AppError::message(StatusCode::OK, "detail");
-        let page = state.render_error_page(StatusCode::OK, &error).unwrap();
+        let page = state.render_error_page(StatusCode::OK, &error, "").unwrap();
         assert!(page.contains("X-wing"));
     }
 
@@ -179,7 +187,7 @@ mod tests {
         let state = AppState::new(settings).unwrap();
         for status in [StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR] {
             let error = crate::error::AppError::message(status, "specific detail");
-            let page = state.render_error_page(status, &error).unwrap();
+            let page = state.render_error_page(status, &error, "").unwrap();
             assert!(page.contains("specific detail"));
         }
     }

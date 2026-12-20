@@ -1,4 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "../../frontend/node_modules/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(async () => {
+  await act(async () => {
+    window.__xwingAdminRoot?.unmount();
+  });
+  window.__xwingAdminRoot = undefined;
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const events = [
   { occurred_at: "2026-09-01T10:00:00+00:00", username: "alice", method: "download", path: "/readme.txt", details: null, status_code: 200, duration_ms: 2 },
@@ -16,11 +27,14 @@ const adminData = {
     trash: { items: 0, bytes: 0 },
   },
   "/api/admin/trash": { transactions: [] },
-  "/api/admin/activity": { events, summary: { event_count: events.length, active_users: 1, by_user: [{ username: "alice", event_count: events.length }] } },
+  "/api/admin/activity": {
+    events,
+    summary: { event_count: events.length, active_users: 1, by_user: [{ username: "alice", event_count: events.length }] },
+  },
 };
 
 function fetchMock() {
-  return async input => {
+  return async (input) => {
     const path = new URL(String(input), window.location.origin).pathname;
     return {
       ok: true,
@@ -33,6 +47,11 @@ function fetchMock() {
 
 describe("admin console announcements and confirm focus", () => {
   beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
+    globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
     window.history.replaceState(null, "", "?tab=activity");
     document.body.dataset.authIdleTimeout = "0";
@@ -52,37 +71,53 @@ describe("admin console announcements and confirm focus", () => {
 
   async function mount() {
     await import("../../frontend/src/admin.tsx?admin-a11y-regression");
-    await vi.waitFor(() => expect(document.querySelector("#audit-purge-form")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector("#activity-filter")).not.toBeNull());
   }
 
-  // The view holds the audit table, so as a live region it re-read the whole
-  // panel (up to 200 rows) on every tab switch and refresh.
+  async function openPurge() {
+    const button = [...document.querySelectorAll("button")].find(
+      (item) => item.textContent?.trim() === "Purge history",
+    );
+    await act(async () => {
+      button.click();
+    });
+    await vi.waitFor(() => expect(document.querySelector(".mantine-Modal-content")).not.toBeNull());
+  }
+
   it("announces the loaded view from one status line instead of the whole view", async () => {
     await mount();
 
     expect(document.querySelector("#admin-view").getAttribute("aria-live")).toBeNull();
-    const status = document.querySelector("#admin-status");
-    expect(status.getAttribute("role")).toBe("status");
-    expect(status.textContent).toBe("Activity loaded: 2 events.");
+    await vi.waitFor(() => {
+      const status = document.querySelector("#admin-status");
+      expect(status.getAttribute("role")).toBe("status");
+      expect(status.textContent).toBe("Activity loaded: 2 events.");
+    });
   });
 
   it("marks the current tab and describes the retention unit", async () => {
     await mount();
 
-    expect(document.querySelector(".admin-tab.active").getAttribute("aria-current")).toBe("page");
+    const activeTab = document.querySelector('[role="tab"][aria-selected="true"]');
+    expect(activeTab.textContent).toBe("Activity");
+    await openPurge();
     const retention = document.querySelector("#audit-retention");
     expect(retention.getAttribute("aria-describedby")).toBe("audit-retention-unit");
-    expect(document.querySelector("#audit-retention-unit").textContent).toBe("days");
+    expect(document.querySelector("#audit-retention-unit").textContent.trim()).toBe("days");
   });
 
-  // Enter on the dialog's initial focus must not trigger the purge.
   it("opens the destructive confirmation on Cancel", async () => {
     await mount();
+    await openPurge();
 
-    document.querySelector("#audit-purge-form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-    await vi.waitFor(() => expect(document.querySelector(".modal")).not.toBeNull());
-
-    expect(document.activeElement.textContent).toBe("Cancel");
-    expect(document.querySelector(".modal .button.danger").dataset.autofocus).toBeUndefined();
+    await vi.waitFor(() => {
+      const dialog = document.querySelector(".mantine-Modal-content");
+      expect(dialog.getAttribute("role")).toBe("alertdialog");
+    });
+    await vi.waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe("Cancel"));
+    const confirm = [...document.querySelectorAll(".mantine-Modal-content button")].find(
+      (button) => button.textContent?.trim() === "Purge history",
+    );
+    expect(confirm.dataset.autofocus).toBeUndefined();
   });
 });
