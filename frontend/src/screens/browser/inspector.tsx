@@ -1,4 +1,15 @@
-import { ActionIcon, Box, Button, Group, Image, Loader, Stack, Text, ThemeIcon, Tooltip } from "@mantine/core";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Group,
+  Image,
+  Loader,
+  Stack,
+  Text,
+  ThemeIcon,
+  Tooltip,
+} from "@mantine/core";
 import {
   IconCheck,
   IconCopy,
@@ -162,9 +173,7 @@ function Details({
       <span className="xw-eyebrow">Details</span>
       <div className="xw-kv-row">
         <span>Modified</span>
-        <span className="xw-numeric">
-          {file.modified ? formatDate(file.modified) : "—"}
-        </span>
+        <span className="xw-numeric">{file.modified ? formatDate(file.modified) : "—"}</span>
       </div>
       <div className="xw-kv-row">
         <span>Access</span>
@@ -337,7 +346,12 @@ export function InspectorActions({
           {file.kind === "directory" ? "Download ZIP" : "Download file"}
         </Button>
       </MotionPress>
-      <Tooltip label={copied ? "Copied!" : "Copy WebDAV endpoint"} withArrow openDelay={400} closeDelay={100}>
+      <Tooltip
+        label={copied ? "Copied!" : "Copy WebDAV endpoint"}
+        withArrow
+        openDelay={400}
+        closeDelay={100}
+      >
         <MotionPress fill={!compact}>
           <Button
             variant="default"
@@ -442,4 +456,3 @@ export function InspectorPane({
     </Stack>
   );
 }
-

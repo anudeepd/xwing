@@ -208,13 +208,23 @@ export function UploadBar({
 
   if (variant === "mobile") {
     return (
-      <div className="xw-mobile-upload-bar" role="region" aria-label="Upload progress" aria-live="polite">
+      <div
+        className="xw-mobile-upload-bar"
+        role="region"
+        aria-label="Upload progress"
+        aria-live="polite"
+      >
         <Group justify="space-between" wrap="nowrap" gap="sm" mb={4}>
           <Text fz={12} ff="monospace" fw={600} c="var(--xw-text)" truncate>
             {meta}
           </Text>
           <Group gap={4} wrap="nowrap">
-            <Text fz={12} ff="monospace" c="var(--xw-text-muted)" style={{ fontVariantNumeric: "tabular-nums" }}>
+            <Text
+              fz={12}
+              ff="monospace"
+              c="var(--xw-text-muted)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
               {formatBytes(item.uploaded)} / {formatBytes(item.size)}
             </Text>
             {failed ? (
@@ -316,7 +326,12 @@ function UploadRow({
           {item.relativePath}
         </Text>
         <Group gap={4} wrap="nowrap">
-          <Text fz={11} ff="monospace" c="var(--xw-text-muted)" style={{ fontVariantNumeric: "tabular-nums" }}>
+          <Text
+            fz={11}
+            ff="monospace"
+            c="var(--xw-text-muted)"
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             {item.status === "completed" ? "Done" : `${percent}%`}
           </Text>
           {item.status === "failed" || item.status === "cancelled" ? (
@@ -349,7 +364,9 @@ function UploadRow({
       </Group>
       <AnimatedProgress value={percent} label={`${item.relativePath}: ${percent}%`} height={5} />
       <Text fz={11} c={item.status === "failed" ? "var(--xw-danger-text)" : "var(--xw-text-muted)"}>
-        {item.status === "completed" ? `${formatBytes(item.size)} · SHA-256 verified` : uploadItemLabel(item)}
+        {item.status === "completed"
+          ? `${formatBytes(item.size)} · SHA-256 verified`
+          : uploadItemLabel(item)}
       </Text>
     </Stack>
   );
@@ -409,12 +426,7 @@ export function UploadsDrawer({
           </Drawer.Title>
           <Group gap="xs">
             {dismissible ? (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                color="gray"
-                onClick={onClearFinished}
-              >
+              <Button size="compact-xs" variant="subtle" color="gray" onClick={onClearFinished}>
                 Clear finished
               </Button>
             ) : null}
@@ -433,7 +445,14 @@ export function UploadsDrawer({
             ) : null}
             {onParallelChange ? (
               <div>
-                <Text fz={11} fw={700} tt="uppercase" c="var(--xw-text-muted)" mb={6} style={{ letterSpacing: "var(--xw-tracking-eyebrow)" }}>
+                <Text
+                  fz={11}
+                  fw={700}
+                  tt="uppercase"
+                  c="var(--xw-text-muted)"
+                  mb={6}
+                  style={{ letterSpacing: "var(--xw-tracking-eyebrow)" }}
+                >
                   Parallel uploads
                 </Text>
                 <SegmentedControl
@@ -446,7 +465,10 @@ export function UploadsDrawer({
                       onParallelChange(parsed as Parallelism);
                     }
                   }}
-                  data={PARALLEL_VALUES.map((value) => ({ label: String(value), value: String(value) }))}
+                  data={PARALLEL_VALUES.map((value) => ({
+                    label: String(value),
+                    value: String(value),
+                  }))}
                   aria-label="Parallel uploads"
                 />
               </div>
@@ -469,4 +491,3 @@ export function UploadsDrawer({
     </Drawer.Root>
   );
 }
-

@@ -19,15 +19,10 @@ export const test = base.extend({
       try {
         const entries = await page.coverage.stopJSCoverage();
         mkdirSync(outputDir, { recursive: true });
-        const id = `${testInfo.workerIndex}-${testInfo.testId}`.replace(
-          /[^a-z0-9_-]/gi,
-          "_",
-        );
+        const id = `${testInfo.workerIndex}-${testInfo.testId}`.replace(/[^a-z0-9_-]/gi, "_");
         writeFileSync(
           path.join(outputDir, `${id}.json`),
-          JSON.stringify(
-            entries.map(({ url, functions }) => ({ url, functions })),
-          ),
+          JSON.stringify(entries.map(({ url, functions }) => ({ url, functions }))),
         );
       } catch {
         // A failed test can close its page before the fixture stops coverage.

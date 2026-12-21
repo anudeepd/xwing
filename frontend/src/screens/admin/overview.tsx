@@ -1,4 +1,13 @@
-import { Box, Group, NumberFormatter, Paper, SimpleGrid, Skeleton, Stack, Text } from "@mantine/core";
+import {
+  Box,
+  Group,
+  NumberFormatter,
+  Paper,
+  SimpleGrid,
+  Skeleton,
+  Stack,
+  Text,
+} from "@mantine/core";
 import * as m from "motion/react-m";
 import { formatBytes } from "../../format";
 import { AnimatedProgress } from "../../components/ui";
@@ -52,7 +61,14 @@ function HealthCard({ metrics }: { metrics: Metrics }): React.JSX.Element {
     <Paper className="xw-console-card" radius={12} p={{ base: 14, sm: 18 }}>
       <Stack gap={8}>
         <Group justify="space-between" align="center" gap="xs" wrap="wrap">
-          <Text component="h2" m={0} fz={{ base: 14, sm: 15 }} fw={600} lh={1.35} c="var(--xw-text)">
+          <Text
+            component="h2"
+            m={0}
+            fz={{ base: 14, sm: 15 }}
+            fw={600}
+            lh={1.35}
+            c="var(--xw-text)"
+          >
             System Health
           </Text>
           <span className={`xw-pill xw-pill--${pillTone}`}>{pillText}</span>
@@ -92,7 +108,8 @@ function VolumeCard({ metrics }: { metrics: Metrics }): React.JSX.Element {
   const trash = metrics.trash.bytes;
   const denominator = total > 0 ? total : active + trash;
   const other = total > 0 ? Math.max(0, total - available - active - trash) : 0;
-  const pct = (bytes: number): number => (denominator > 0 ? Math.min(100, (bytes / denominator) * 100) : 0);
+  const pct = (bytes: number): number =>
+    denominator > 0 ? Math.min(100, (bytes / denominator) * 100) : 0;
   const segments = [
     { key: "active", value: active, color: "var(--xw-accent)", label: "Active" },
     { key: "trash", value: trash, color: "var(--xw-warning-solid)", label: "Trash" },
@@ -104,7 +121,14 @@ function VolumeCard({ metrics }: { metrics: Metrics }): React.JSX.Element {
     <Paper className="xw-console-card" radius={12} p={{ base: 14, sm: 18 }}>
       <Stack gap={8}>
         <Group justify="space-between" align="center" gap="xs" wrap="wrap">
-          <Text component="h2" m={0} fz={{ base: 14, sm: 15 }} fw={600} lh={1.35} c="var(--xw-text)">
+          <Text
+            component="h2"
+            m={0}
+            fz={{ base: 14, sm: 15 }}
+            fw={600}
+            lh={1.35}
+            c="var(--xw-text)"
+          >
             Volume Allocation{total > 0 ? ` (${formatBytes(total)})` : ""}
           </Text>
           <Text className="xw-mono-meta">
@@ -116,7 +140,12 @@ function VolumeCard({ metrics }: { metrics: Metrics }): React.JSX.Element {
           aria-label={summary}
           className="xw-volume-bar"
           h={8}
-          style={{ display: "flex", overflow: "hidden", borderRadius: 999, background: "var(--xw-divider)" }}
+          style={{
+            display: "flex",
+            overflow: "hidden",
+            borderRadius: 999,
+            background: "var(--xw-divider)",
+          }}
         >
           {segments.map((segment) => (
             <m.div

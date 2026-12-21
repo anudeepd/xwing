@@ -1,6 +1,6 @@
 import { act, createElement } from "../../frontend/node_modules/react";
 import { createRoot } from "../../frontend/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 import { AuthOverlay } from "../../frontend/src/auth-overlay";
 import { trapFocus } from "../../frontend/src/focus-trap";
@@ -27,7 +27,8 @@ import { nextSort, normalizeSortPreference, sortFiles } from "../../frontend/src
 import { encodePath, parseBootstrap } from "../../frontend/src/types";
 import type { XwingBootstrapV1, XwingFile } from "../../frontend/src/types";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
 
 const bootstrap: XwingBootstrapV1 = {
   version: 1,
@@ -39,10 +40,7 @@ const bootstrap: XwingBootstrapV1 = {
   upload: { chunkSize: 1024, parallelDefault: 4 },
 };
 
-const file = (
-  name: string,
-  options: Partial<XwingFile> = {},
-): XwingFile => ({
+const file = (name: string, options: Partial<XwingFile> = {}): XwingFile => ({
   name,
   path: `/${name}`,
   kind: "file",
@@ -91,19 +89,37 @@ describe("directory response parsing", () => {
     expect(() => parseBootstrap([])).toThrow("Unsupported");
     expect(() => parseBootstrap({ ...bootstrap, version: 2 })).toThrow("Unsupported");
     expect(() => parseBootstrap({ ...bootstrap, path: 1 })).toThrow("Unsupported");
-    expect(() => parseBootstrap({ ...bootstrap, breadcrumbs: null })).toThrow("Invalid X-wing directory response");
-    expect(() => parseBootstrap({ ...bootstrap, files: null })).toThrow("Invalid X-wing directory response");
-    expect(() => parseBootstrap({ ...bootstrap, user: null })).toThrow("Invalid X-wing directory response");
-    expect(() => parseBootstrap({ ...bootstrap, permissions: null })).toThrow("Invalid X-wing directory response");
-    expect(() => parseBootstrap({ ...bootstrap, upload: null })).toThrow("Invalid X-wing directory response");
+    expect(() => parseBootstrap({ ...bootstrap, breadcrumbs: null })).toThrow(
+      "Invalid X-wing directory response",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, files: null })).toThrow(
+      "Invalid X-wing directory response",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, user: null })).toThrow(
+      "Invalid X-wing directory response",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, permissions: null })).toThrow(
+      "Invalid X-wing directory response",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, upload: null })).toThrow(
+      "Invalid X-wing directory response",
+    );
   });
 
   it("rejects malformed file entries", () => {
     expect(() => parseBootstrap({ ...bootstrap, files: [null] })).toThrow("Invalid file entry");
-    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), name: 1 }] })).toThrow("Invalid file entry");
-    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), path: 1 }] })).toThrow("Invalid file entry");
-    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), kind: "link" }] })).toThrow("Invalid file entry");
-    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), editable: "yes" }] })).toThrow("Invalid file entry");
+    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), name: 1 }] })).toThrow(
+      "Invalid file entry",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), path: 1 }] })).toThrow(
+      "Invalid file entry",
+    );
+    expect(() => parseBootstrap({ ...bootstrap, files: [{ ...file("a"), kind: "link" }] })).toThrow(
+      "Invalid file entry",
+    );
+    expect(() =>
+      parseBootstrap({ ...bootstrap, files: [{ ...file("a"), editable: "yes" }] }),
+    ).toThrow("Invalid file entry");
   });
 
   it("encodes path segments while preserving a directory slash", () => {
@@ -118,9 +134,9 @@ describe("directory response parsing", () => {
 describe("sort and selection edges", () => {
   it("normalizes mixed legacy, invalid and empty preferences", () => {
     expect(normalizeSortPreference("name")).toEqual([{ key: "modified", direction: "desc" }]);
-    expect(normalizeSortPreference([null, 1, { key: "name" }, { key: "name", direction: "up" }])).toEqual([
-      { key: "modified", direction: "desc" },
-    ]);
+    expect(
+      normalizeSortPreference([null, 1, { key: "name" }, { key: "name", direction: "up" }]),
+    ).toEqual([{ key: "modified", direction: "desc" }]);
     expect(normalizeSortPreference({ key: "mtime", dir: "asc" })).toEqual([
       { key: "modified", direction: "asc" },
     ]);
@@ -141,27 +157,26 @@ describe("sort and selection edges", () => {
     const directory = file("dir", { kind: "directory", size: null, modified: null });
     const small = file("small", { size: 1, modified: "2026-01-01" });
     const large = file("large", { size: 2, modified: "2026-02-01" });
-    expect(sortFiles([large, small, directory], [{ key: "name", direction: "asc" }]).map(item => item.name)).toEqual([
-      "dir",
-      "large",
-      "small",
-    ]);
-    expect(sortFiles([large, small], [{ key: "size", direction: "desc" }]).map(item => item.name)).toEqual([
-      "large",
-      "small",
-    ]);
-    expect(sortFiles([large, small], [{ key: "modified", direction: "asc" }]).map(item => item.name)).toEqual([
-      "small",
-      "large",
-    ]);
-    expect(sortFiles([large, small], [{ key: "size", direction: "asc" }]).map(item => item.name)).toEqual([
-      "small",
-      "large",
-    ]);
-    expect(sortFiles(
-      [file("same", { size: null }), file("other", { size: null })],
-      [{ key: "size", direction: "desc" }],
-    ).map(item => item.name)).toEqual(["other", "same"]);
+    expect(
+      sortFiles([large, small, directory], [{ key: "name", direction: "asc" }]).map(
+        (item) => item.name,
+      ),
+    ).toEqual(["dir", "large", "small"]);
+    expect(
+      sortFiles([large, small], [{ key: "size", direction: "desc" }]).map((item) => item.name),
+    ).toEqual(["large", "small"]);
+    expect(
+      sortFiles([large, small], [{ key: "modified", direction: "asc" }]).map((item) => item.name),
+    ).toEqual(["small", "large"]);
+    expect(
+      sortFiles([large, small], [{ key: "size", direction: "asc" }]).map((item) => item.name),
+    ).toEqual(["small", "large"]);
+    expect(
+      sortFiles(
+        [file("same", { size: null }), file("other", { size: null })],
+        [{ key: "size", direction: "desc" }],
+      ).map((item) => item.name),
+    ).toEqual(["other", "same"]);
   });
 
   it("returns the target or nothing when a range has no anchor", () => {
@@ -208,7 +223,12 @@ describe("modal focus trap", () => {
     expect(document.activeElement).toBe(first);
 
     first.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    const backward = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     root.dispatchEvent(backward);
     expect(backward.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(last);
@@ -264,7 +284,12 @@ describe("modal focus trap", () => {
     expect(document.activeElement).toBe(first);
 
     opener.focus();
-    const backward = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    const backward = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     root.dispatchEvent(backward);
     expect(backward.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(last);
@@ -303,7 +328,9 @@ describe("modal focus hook", () => {
     }
     await act(async () => root.render(createElement(Locked)));
     await act(async () => {
-      container.querySelector("div")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      container
+        .querySelector("div")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(onDismiss).not.toHaveBeenCalled();
     await act(async () => root.unmount());
@@ -417,16 +444,22 @@ describe("shared session and handover helpers", () => {
   it("survives denied session storage and builds login targets", () => {
     const denied = {
       sessionStorage: {
-        setItem: () => { throw new Error("denied"); },
-        getItem: () => { throw new Error("denied"); },
+        setItem: () => {
+          throw new Error("denied");
+        },
+        getItem: () => {
+          throw new Error("denied");
+        },
       },
     };
     expect(() => markHandover(denied as unknown as Window)).not.toThrow();
     expect(consumeHandover(denied as unknown as Window)).toBe(false);
-    expect(currentAuthRedirectTarget({ pathname: "", search: "?q", hash: "#x" } as Location)).toBe("/?q#x");
-    expect(loginUrlForCurrentPage({ pathname: "/a b", search: "?q=1", hash: "#x" } as Location)).toBe(
-      "/_auth/login?redirect=%2Fa%20b%3Fq%3D1%23x",
+    expect(currentAuthRedirectTarget({ pathname: "", search: "?q", hash: "#x" } as Location)).toBe(
+      "/?q#x",
     );
+    expect(
+      loginUrlForCurrentPage({ pathname: "/a b", search: "?q=1", hash: "#x" } as Location),
+    ).toBe("/_auth/login?redirect=%2Fa%20b%3Fq%3D1%23x");
     expect(isLoginResponseUrl("")).toBe(false);
     expect(isLoginResponseUrl("http://[")).toBe(false);
     expect(isLoginResponseUrl("https://xwing.test/_auth/login?x=1")).toBe(true);
@@ -450,7 +483,10 @@ describe("shared session and handover helpers", () => {
     const assign = vi.fn();
     const windowRef = {
       location: { pathname: "/private", search: "", hash: "", href: "", assign },
-      setTimeout: vi.fn((callback: () => void) => { callback(); return 1; }),
+      setTimeout: vi.fn((callback: () => void) => {
+        callback();
+        return 1;
+      }),
       clearTimeout: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -481,7 +517,10 @@ describe("shared session and handover helpers", () => {
     form.submit = submit;
     const windowRef = {
       location: { pathname: "/", search: "", hash: "", href: "", assign: vi.fn() },
-      setTimeout: vi.fn((callback: () => void) => { callback(); return 1; }),
+      setTimeout: vi.fn((callback: () => void) => {
+        callback();
+        return 1;
+      }),
       clearTimeout: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -510,7 +549,9 @@ describe("shared session and handover helpers", () => {
     const dispatch = vi.spyOn(window, "dispatchEvent");
     beginAuthRedirect(1);
     beginAuthRedirect(1);
-    expect(dispatch.mock.calls.filter(([event]) => event.type === "xwing:auth-redirect")).toHaveLength(1);
+    expect(
+      dispatch.mock.calls.filter(([event]) => event.type === "xwing:auth-redirect"),
+    ).toHaveLength(1);
   });
 });
 
@@ -535,17 +576,20 @@ describe("auth overlay", () => {
     document.body.append(container);
     const root = createRoot(container);
     await act(async () =>
-      root.render(createElement(AppProviders, null, createElement(AuthOverlay, { kind: "expired" }))),
+      root.render(
+        createElement(AppProviders, null, createElement(AuthOverlay, { kind: "expired" })),
+      ),
     );
     expect(container.textContent).toContain("Session expired");
     expect(container.querySelector("button")?.textContent).toBe("Sign in now");
 
     await act(async () =>
-      root.render(createElement(AppProviders, null, createElement(AuthOverlay, { kind: "logout" }))),
+      root.render(
+        createElement(AppProviders, null, createElement(AuthOverlay, { kind: "logout" })),
+      ),
     );
     expect(container.textContent).toContain("Signing out");
     expect(container.querySelector("button")).toBeNull();
     await act(async () => root.unmount());
   });
-
 });

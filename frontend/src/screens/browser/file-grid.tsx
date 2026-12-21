@@ -97,7 +97,14 @@ export function FileGrid({
               <Box className="xw-tile-glyph">
                 <FileGlyph file={file} size={30} />
               </Box>
-              <Text fz={13} fw={600} lineClamp={2} ta="left" w="100%" style={{ overflowWrap: "anywhere" }}>
+              <Text
+                fz={13}
+                fw={600}
+                lineClamp={2}
+                ta="left"
+                w="100%"
+                style={{ overflowWrap: "anywhere" }}
+              >
                 {file.name}
                 {file.kind === "directory" ? "/" : ""}
               </Text>

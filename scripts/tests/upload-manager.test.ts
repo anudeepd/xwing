@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { UploadManager } from "../../frontend/src/upload-manager";
 import { saveResumeSession } from "../../frontend/src/upload-resume";
 import { AUTH_ACTIVITY_EVENT, resetAuthActivityForTests } from "../../frontend/src/shared.js";
@@ -80,7 +80,7 @@ function okResponse(body: unknown = {}) {
 function managerWith(fetcher = vi.fn(async () => okResponse())) {
   const manager = new UploadManager(
     fetcher as unknown as typeof fetch,
-    callback => {
+    (callback) => {
       queueMicrotask(() => callback(0));
       return 1;
     },
@@ -183,9 +183,7 @@ describe("UploadManager scheduling", () => {
     resetAuthActivityForTests();
     call.options.callbacks.onProgress(3, 5);
 
-    expect(dispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ type: AUTH_ACTIVITY_EVENT }),
-    );
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: AUTH_ACTIVITY_EVENT }));
   });
 
   it("reports a DLP wait as a processing phase rather than a stall", async () => {
@@ -210,7 +208,7 @@ describe("UploadManager scheduling", () => {
     manager.add([file], "/root", 1024);
     await pendingCall(0);
 
-    const created = fetcher.mock.calls.map(call => String(call[0]));
+    const created = fetcher.mock.calls.map((call) => String(call[0]));
     expect(created).toContain("/root/trip/");
     expect(created).toContain("/root/trip/photos/");
     expect(engine.calls[0]!.options.destDir).toBe("/root/trip/photos");
@@ -266,13 +264,18 @@ describe("UploadManager scheduling", () => {
     const { manager } = managerWith();
     manager.setParallel(4);
     manager.add(
-      [new File(["a"], "a.txt"), new File(["b"], "b.txt"), new File(["c"], "c.txt"), new File(["d"], "d.txt")],
+      [
+        new File(["a"], "a.txt"),
+        new File(["b"], "b.txt"),
+        new File(["c"], "c.txt"),
+        new File(["d"], "d.txt"),
+      ],
       "/",
       1024,
     );
 
     await vi.waitFor(() => expect(engine.calls).toHaveLength(4));
-    expect(engine.calls.map(call => call.options.concurrency)).toEqual([1, 1, 1, 1]);
+    expect(engine.calls.map((call) => call.options.concurrency)).toEqual([1, 1, 1, 1]);
   });
 
   it("gives a lone file the whole parallel budget", async () => {
@@ -325,7 +328,9 @@ describe("UploadManager scheduling", () => {
         protocol: "h2",
       }),
     );
-    const diagnostic = fetcher.mock.calls.find(call => String(call[0]) === "/_upload/diagnostics");
+    const diagnostic = fetcher.mock.calls.find(
+      (call) => String(call[0]) === "/_upload/diagnostics",
+    );
     expect(JSON.parse(String(diagnostic?.[1]?.body))).toMatchObject({
       upload_id: null,
       protocol: "h2",
@@ -376,7 +381,7 @@ describe("UploadManager scheduling", () => {
     );
     const manager = new UploadManager(
       vi.fn(async () => okResponse()) as unknown as typeof fetch,
-      callback => {
+      (callback) => {
         queueMicrotask(() => callback(0));
         return 1;
       },
@@ -440,10 +445,12 @@ describe("UploadManager scheduling", () => {
     manager.add([new File(["hello"], "a.txt")], "/", 1024);
     const call = await pendingCall(0);
     call.reject("network is down");
-    await vi.waitFor(() => expect(manager.getSnapshot().items[0]).toMatchObject({
-      status: "failed",
-      error: "Upload failed",
-    }));
+    await vi.waitFor(() =>
+      expect(manager.getSnapshot().items[0]).toMatchObject({
+        status: "failed",
+        error: "Upload failed",
+      }),
+    );
   });
 
   it("ignores cancel and retry requests for missing or ineligible items", async () => {
@@ -465,14 +472,16 @@ describe("UploadManager scheduling", () => {
     engine.calls[0]!.resolve({ ok: true });
     engine.calls[1]!.reject(new Error("nope"));
     await vi.waitFor(() =>
-      expect(manager.getSnapshot().items.map(item => item.status).sort()).toEqual([
-        "completed",
-        "failed",
-      ]),
+      expect(
+        manager
+          .getSnapshot()
+          .items.map((item) => item.status)
+          .sort(),
+      ).toEqual(["completed", "failed"]),
     );
 
     manager.dismissSuccessful();
-    expect(manager.getSnapshot().items.map(item => item.status)).toEqual(["failed"]);
+    expect(manager.getSnapshot().items.map((item) => item.status)).toEqual(["failed"]);
   });
 
   it("dismisses both completed and cancelled items when the dock is cleared", async () => {
@@ -481,12 +490,16 @@ describe("UploadManager scheduling", () => {
     await vi.waitFor(() => expect(engine.calls).toHaveLength(2));
     engine.calls[0]!.resolve({ ok: true });
     engine.calls[1]!.reject(new Error("stop"));
-    await vi.waitFor(() => expect(manager.getSnapshot().items.map(item => item.status).sort()).toEqual([
-      "completed",
-      "failed",
-    ]));
+    await vi.waitFor(() =>
+      expect(
+        manager
+          .getSnapshot()
+          .items.map((item) => item.status)
+          .sort(),
+      ).toEqual(["completed", "failed"]),
+    );
     manager.dismissCompleted();
-    expect(manager.getSnapshot().items.map(item => item.status)).toEqual(["failed"]);
+    expect(manager.getSnapshot().items.map((item) => item.status)).toEqual(["failed"]);
   });
 
   it("uploads dropped entries under the folder they came from", async () => {
@@ -505,7 +518,7 @@ describe("UploadManager scheduling", () => {
     );
 
     await vi.waitFor(() => expect(engine.calls).toHaveLength(3));
-    expect(engine.calls.map(call => call.options.destDir).sort()).toEqual([
+    expect(engine.calls.map((call) => call.options.destDir).sort()).toEqual([
       "/root",
       "/root/picked",
       "/root/trip/photos",
@@ -537,10 +550,12 @@ describe("UploadManager scheduling", () => {
     manager.add([new File(["x"], "x.txt")], "/", 1024);
     const call = await pendingCall(0);
     call.options.callbacks.onState("finalizing");
-    await vi.waitFor(() => expect(manager.getSnapshot().items[0]).toMatchObject({
-      status: "preparing",
-      phase: "finalizing",
-    }));
+    await vi.waitFor(() =>
+      expect(manager.getSnapshot().items[0]).toMatchObject({
+        status: "preparing",
+        phase: "finalizing",
+      }),
+    );
   });
 
   it("fails the item when an ancestor folder cannot be created", async () => {
@@ -549,10 +564,12 @@ describe("UploadManager scheduling", () => {
     const file = new File(["x"], "x.txt");
     Object.defineProperty(file, "webkitRelativePath", { value: "parent/x.txt" });
     manager.add([file], "/root", 1024);
-    await vi.waitFor(() => expect(manager.getSnapshot().items[0]).toMatchObject({
-      status: "failed",
-      error: "Could not create folder (500)",
-    }));
+    await vi.waitFor(() =>
+      expect(manager.getSnapshot().items[0]).toMatchObject({
+        status: "failed",
+        error: "Could not create folder (500)",
+      }),
+    );
   });
 
   it("accepts an existing ancestor folder as success", async () => {
@@ -571,7 +588,7 @@ describe("UploadManager scheduling", () => {
     const cancelFrame = vi.fn();
     const manager = new UploadManager(
       vi.fn(async () => okResponse()) as unknown as typeof fetch,
-      callback => {
+      (callback) => {
         frame = callback;
         return 4;
       },
@@ -605,13 +622,9 @@ describe("upload ids", () => {
     vi.stubGlobal("crypto", undefined);
 
     const { manager } = managerWith();
-    manager.add(
-      [new File(["a"], "a.txt"), new File(["b"], "b.txt")],
-      "/",
-      1024,
-    );
+    manager.add([new File(["a"], "a.txt"), new File(["b"], "b.txt")], "/", 1024);
 
-    const ids = manager.getSnapshot().items.map(item => item.id);
+    const ids = manager.getSnapshot().items.map((item) => item.id);
     expect(new Set(ids).size).toBe(2);
   });
 });

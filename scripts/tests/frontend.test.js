@@ -1,7 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 import { readFileSync } from "node:fs";
 
-import { consumeHandover, createAuthSession, dismissBootCard, loginUrlForCurrentPage, markHandover } from "../../frontend/src/shared.js";
+import {
+  consumeHandover,
+  createAuthSession,
+  dismissBootCard,
+  loginUrlForCurrentPage,
+  markHandover,
+} from "../../frontend/src/shared.js";
 
 describe("shared auth helpers", () => {
   beforeEach(() => {
@@ -36,7 +42,7 @@ describe("shared auth helpers", () => {
           href: "http://xwing.local/private",
           assign,
         },
-        setTimeout: fn => fn(),
+        setTimeout: (fn) => fn(),
         clearTimeout: vi.fn(),
         addEventListener: vi.fn(),
       },

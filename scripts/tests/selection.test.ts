@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
 import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 
@@ -20,6 +20,11 @@ describe("file selection transitions", () => {
 
     expect(nearestSurvivor(files, ["/b.txt", "/c.txt"])).toBe("/d.txt");
     expect(nearestSurvivor(files, ["/d.txt"])).toBe("/c.txt");
-    expect(nearestSurvivor(files, files.map(file => file.path))).toBeNull();
+    expect(
+      nearestSurvivor(
+        files,
+        files.map((file) => file.path),
+      ),
+    ).toBeNull();
   });
 });

@@ -13,15 +13,16 @@ import {
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useMediaQuery } from "@mantine/hooks";
-import {
-  IconHistory,
-  IconListDetails,
-  IconRefresh,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconHistory, IconListDetails, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ConfirmModal, DataTable, EmptyState, MotionPress, type DataTableColumn } from "../../components/ui";
+import {
+  ConfirmModal,
+  DataTable,
+  EmptyState,
+  MotionPress,
+  type DataTableColumn,
+} from "../../components/ui";
 import { adminApi, invalidateAdmin, notifyError, notifySuccess } from "./api";
 import {
   activityDetails,
@@ -103,7 +104,13 @@ function MobileActivityRow({ event }: { event: ActivityEvent }): React.JSX.Eleme
       </div>
       <div className="xw-mobile-activity-bottom">
         <ActivityActionCell event={event} />
-        <Text fz={12} ff="monospace" c="var(--xw-text-sec)" className="xw-mobile-activity-path" title={event.path}>
+        <Text
+          fz={12}
+          ff="monospace"
+          c="var(--xw-text-sec)"
+          className="xw-mobile-activity-path"
+          title={event.path}
+        >
           {event.path}
         </Text>
       </div>
@@ -118,7 +125,12 @@ const ACTIVITY_COLUMNS: DataTableColumn<ActivityEvent>[] = [
     width: 176,
     hideMobile: true,
     cell: (event) => (
-      <Text fz={11} ff="monospace" c="var(--xw-text-sec)" style={{ fontVariantNumeric: "tabular-nums" }}>
+      <Text
+        fz={11}
+        ff="monospace"
+        c="var(--xw-text-sec)"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
         {formatTimestamp(event.occurred_at)}
       </Text>
     ),
@@ -299,7 +311,12 @@ export function ActivityView({
         </Group>
         {!mobile ? (
           <Group gap="sm" align="center" justify="flex-end" className="xw-filter-meta">
-            <Text fz={12} ff="monospace" c="var(--xw-text-muted)" style={{ fontVariantNumeric: "tabular-nums" }}>
+            <Text
+              fz={12}
+              ff="monospace"
+              c="var(--xw-text-muted)"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
               {count(summary.event_count, "event")}
             </Text>
             <MotionPress>

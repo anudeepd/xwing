@@ -6,7 +6,7 @@ that matter to browser uploads.
 Run it directly:
 
 ```bash
-node scripts/upload-lab/fault-proxy.mjs
+bun scripts/upload-lab/fault-proxy.mjs
 ```
 
 It listens on `127.0.0.1:8995` and forwards to `127.0.0.1:8990`.
@@ -51,11 +51,11 @@ worker per browser project, otherwise one test can change the fault mode while
 another test is using it.
 
 ```bash
-XWING_E2E_QUIET=1 npm --prefix scripts run test:e2e -- \
+XWING_E2E_QUIET=1 bun run --cwd scripts test:e2e -- \
   --project=chromium-upload upload-fault.spec.ts \
   --repeat-each=100 --workers=1 --reporter=dot
 
-XWING_E2E_QUIET=1 npm --prefix scripts run test:e2e -- \
+XWING_E2E_QUIET=1 bun run --cwd scripts test:e2e -- \
   --project=webkit-upload upload-fault.spec.ts \
   --repeat-each=100 --workers=1 --reporter=dot
 ```
@@ -68,7 +68,7 @@ XWING_E2E_QUIET=1 \
 XWING_FAULT_CAP_BYTES=1073741824 \
 XWING_FAULT_BODY_CAP=1048576 \
 XWING_FAULT_CAP_HOLD_MS=0 \
-npm --prefix scripts run test:e2e -- \
+bun run --cwd scripts test:e2e -- \
   --project=chromium-upload upload-fault.spec.ts \
   -g "body cap shrinks" --repeat-each=5 --workers=1 --reporter=line
 ```

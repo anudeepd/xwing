@@ -55,4 +55,3 @@ export function ThemeToggle({ size = 36 }: { size?: number }): React.JSX.Element
     </Tooltip>
   );
 }
-

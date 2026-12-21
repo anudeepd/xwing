@@ -12,7 +12,12 @@ export interface EmptyStateProps {
  * One clear next step. Quiet icon disc above the headline, at most one short
  * explanation, and the view's single primary action when the user can act.
  */
-export function EmptyState({ title, description, action, icon }: EmptyStateProps): React.JSX.Element {
+export function EmptyState({
+  title,
+  description,
+  action,
+  icon,
+}: EmptyStateProps): React.JSX.Element {
   return (
     <Stack
       className="xw-empty-state"

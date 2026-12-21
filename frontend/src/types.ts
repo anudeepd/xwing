@@ -68,7 +68,7 @@ export function encodePath(path: string): string {
   const encoded = path
     .split("/")
     .filter(Boolean)
-    .map(segment => encodeURIComponent(decodeURIComponent(segment)))
+    .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
     .join("/");
   return `/${encoded}${trailing && encoded ? "/" : ""}`;
 }

@@ -1,10 +1,32 @@
-import { ActionIcon, Box, Button, Checkbox, Group, Menu, Stack, Text, Tooltip } from "@mantine/core";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Checkbox,
+  Group,
+  Menu,
+  Stack,
+  Text,
+  Tooltip,
+} from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconArrowBackUp, IconDots, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { RowSelectionState } from "@tanstack/react-table";
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { ConfirmModal, DataTable, EmptyState, MotionPress, type DataTableColumn } from "../../components/ui";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import {
+  ConfirmModal,
+  DataTable,
+  EmptyState,
+  MotionPress,
+  type DataTableColumn,
+} from "../../components/ui";
 import { formatBytes } from "../../format";
 import { adminApi, invalidateAdmin, notifyError, notifySuccess } from "./api";
 import { ConsoleCard, count, formatTimestamp } from "./shared";
@@ -35,13 +57,7 @@ const TRASH_COLUMNS: DataTableColumn<TrashTransaction>[] = [
             +{transaction.items.length - 2} more
           </Text>
         ) : null}
-        <Text
-          className="xw-mobile-only"
-          fz={11}
-          ff="monospace"
-          c="var(--xw-text-muted)"
-          truncate
-        >
+        <Text className="xw-mobile-only" fz={11} ff="monospace" c="var(--xw-text-muted)" truncate>
           {transaction.user} · {formatTimestamp(transaction.created)}
         </Text>
       </Stack>
@@ -70,7 +86,13 @@ const TRASH_COLUMNS: DataTableColumn<TrashTransaction>[] = [
     hideMobile: true,
     align: "end",
     cell: (transaction) => (
-      <Text fz={12} ff="monospace" c="var(--xw-text-muted)" ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+      <Text
+        fz={12}
+        ff="monospace"
+        c="var(--xw-text-muted)"
+        ta="right"
+        style={{ fontVariantNumeric: "tabular-nums" }}
+      >
         {formatBytes(transaction.size)}
       </Text>
     ),
@@ -129,12 +151,22 @@ function TrashRowMenu({
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
-      <Tooltip label="Trash actions" target={triggerRef} withArrow openDelay={400} closeDelay={100} />
+      <Tooltip
+        label="Trash actions"
+        target={triggerRef}
+        withArrow
+        openDelay={400}
+        closeDelay={100}
+      />
     </>
   );
 }
 
-export function TrashView({ transactions }: { transactions: TrashTransaction[] }): React.JSX.Element {
+export function TrashView({
+  transactions,
+}: {
+  transactions: TrashTransaction[];
+}): React.JSX.Element {
   const queryClient = useQueryClient();
   const mobile = useMediaQuery("(max-width: 39.99em)", false);
   const [selection, setSelection] = useState<RowSelectionState>({});
@@ -142,7 +174,10 @@ export function TrashView({ transactions }: { transactions: TrashTransaction[] }
   const selectionAnchor = useRef<string | null>(null);
   const selectedIds = Object.keys(selection).filter((id) => selection[id]);
   const selectedRows = transactions.filter((transaction) => selection[transaction.transaction_id]);
-  const totalItems = transactions.reduce((total, transaction) => total + transaction.items.length, 0);
+  const totalItems = transactions.reduce(
+    (total, transaction) => total + transaction.items.length,
+    0,
+  );
 
   useEffect(() => {
     const present = new Set(transactions.map((transaction) => transaction.transaction_id));
@@ -150,9 +185,7 @@ export function TrashView({ transactions }: { transactions: TrashTransaction[] }
       selectionAnchor.current = null;
     }
     setSelection((current) => {
-      const next = Object.fromEntries(
-        Object.entries(current).filter(([id]) => present.has(id)),
-      );
+      const next = Object.fromEntries(Object.entries(current).filter(([id]) => present.has(id)));
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
   }, [transactions]);
@@ -405,7 +438,8 @@ export function TrashView({ transactions }: { transactions: TrashTransaction[] }
                         </Text>
                       ) : null}
                       <Text fz={11.5} ff="monospace" c="var(--xw-text-muted)" truncate>
-                        {transaction.user} · {formatBytes(transaction.size)} · {formatTimestamp(transaction.created)}
+                        {transaction.user} · {formatBytes(transaction.size)} ·{" "}
+                        {formatTimestamp(transaction.created)}
                       </Text>
                     </Stack>
                     <TrashRowMenu

@@ -68,9 +68,12 @@ function count(value: number, noun: string): string {
 
 const overviewAnnouncement = (metrics: Metrics): string =>
   `Overview loaded: ${count(metrics.configured_users, "user")}, ${count(metrics.activity_events, "event")}, ${count(metrics.storage.files, "file")}.`;
-const usersAnnouncement = (total: number): string => `Users loaded: ${count(total, "configured user")}.`;
-const activityAnnouncement = (total: number): string => `Activity loaded: ${count(total, "event")}.`;
-const trashAnnouncement = (total: number): string => `Trash loaded: ${count(total, "transaction")}.`;
+const usersAnnouncement = (total: number): string =>
+  `Users loaded: ${count(total, "configured user")}.`;
+const activityAnnouncement = (total: number): string =>
+  `Activity loaded: ${count(total, "event")}.`;
+const trashAnnouncement = (total: number): string =>
+  `Trash loaded: ${count(total, "transaction")}.`;
 
 function ViewSkeleton({ rows = 6 }: { rows?: number }): React.JSX.Element {
   return (
@@ -139,7 +142,7 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
 
   const bootError = bootedRef.current
     ? null
-    : metricsQuery.error ?? usersQuery.error ?? trashQuery.error ?? activityQuery.error;
+    : (metricsQuery.error ?? usersQuery.error ?? trashQuery.error ?? activityQuery.error);
   useEffect(() => {
     if (bootError) setFatal(errorMessage(bootError));
   }, [bootError]);
@@ -262,7 +265,10 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
       }
     : undefined;
 
-  const onNav = (target: "files" | "transfers" | "admin", event: ReactMouseEvent<HTMLElement>): void => {
+  const onNav = (
+    target: "files" | "transfers" | "admin",
+    event: ReactMouseEvent<HTMLElement>,
+  ): void => {
     if (target === "admin") {
       event.preventDefault();
       setNavOpen(false);

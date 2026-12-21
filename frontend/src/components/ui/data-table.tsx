@@ -57,7 +57,11 @@ export interface DataTableProps<T extends RowData> {
 
 const ROW_HEIGHT = 50;
 
-function useVirtualRows(enabled: boolean, count: number, scrollRef: React.RefObject<HTMLDivElement | null>) {
+function useVirtualRows(
+  enabled: boolean,
+  count: number,
+  scrollRef: React.RefObject<HTMLDivElement | null>,
+) {
   return useVirtualizer({
     enabled,
     count,
@@ -111,13 +115,11 @@ export function DataTable<T extends RowData>({
 
   const columnDefs = useMemo(
     () =>
-      columns.map(
-        (column): DisplayColumnDef<typeof DATA_TABLE_FEATURES, T, unknown> => ({
-          id: column.id,
-          header: () => column.header,
-          cell: ({ row }) => column.cell(row.original),
-        }),
-      ),
+      columns.map((column): DisplayColumnDef<typeof DATA_TABLE_FEATURES, T, unknown> => ({
+        id: column.id,
+        header: () => column.header,
+        cell: ({ row }) => column.cell(row.original),
+      })),
     [columns],
   );
   const columnMeta = useMemo(
@@ -137,9 +139,7 @@ export function DataTable<T extends RowData>({
 
   const rows = table.getRowModel().rows;
   const hasActiveRow =
-    activeRowId !== null &&
-    activeRowId !== undefined &&
-    rows.some((row) => row.id === activeRowId);
+    activeRowId !== null && activeRowId !== undefined && rows.some((row) => row.id === activeRowId);
   const selectedCount = rows.filter((row) => selection[row.id]).length;
   const allSelected = rows.length > 0 && selectedCount === rows.length;
   const someSelected = selectedCount > 0 && !allSelected;
@@ -180,19 +180,16 @@ export function DataTable<T extends RowData>({
   const last = virtualItems[virtualItems.length - 1];
   const paddingBottom = last ? virtualizer.getTotalSize() - last.end : 0;
 
-  const focusRow = useCallback(
-    (index: number, attempt = 0) => {
-      requestAnimationFrame(() => {
-        const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${index}"]`);
-        if (row) {
-          row.focus();
-          return;
-        }
-        if (attempt < 2) focusRow(index, attempt + 1);
-      });
-    },
-    [],
-  );
+  const focusRow = useCallback((index: number, attempt = 0) => {
+    requestAnimationFrame(() => {
+      const row = scrollRef.current?.querySelector<HTMLElement>(`tr[data-row-index="${index}"]`);
+      if (row) {
+        row.focus();
+        return;
+      }
+      if (attempt < 2) focusRow(index, attempt + 1);
+    });
+  }, []);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -284,9 +281,7 @@ export function DataTable<T extends RowData>({
     const selected = enableRowSelection && tableRow.getIsSelected();
     const isActive = activeRowId === id;
     const cells = tableRow.getAllCellsByColumnId();
-    const selectedStyle: CSSProperties = selected
-      ? { background: "var(--xw-accent-tint)" }
-      : {};
+    const selectedStyle: CSSProperties = selected ? { background: "var(--xw-accent-tint)" } : {};
     return (
       <Table.Tr
         key={id}
@@ -455,7 +450,10 @@ export function DataTable<T extends RowData>({
                 <>
                   {paddingTop > 0 ? (
                     <tr aria-hidden="true">
-                      <td colSpan={columnCount} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                      <td
+                        colSpan={columnCount}
+                        style={{ height: paddingTop, padding: 0, border: 0 }}
+                      />
                     </tr>
                   ) : null}
                   {virtualItems.map((item) => {
@@ -464,7 +462,10 @@ export function DataTable<T extends RowData>({
                   })}
                   {paddingBottom > 0 ? (
                     <tr aria-hidden="true">
-                      <td colSpan={columnCount} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                      <td
+                        colSpan={columnCount}
+                        style={{ height: paddingBottom, padding: 0, border: 0 }}
+                      />
                     </tr>
                   ) : null}
                 </>

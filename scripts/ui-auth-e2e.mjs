@@ -1,7 +1,7 @@
 // End-to-end browser check for embedded LDAP login, admin allowlist sync,
 // logout, and the resulting login policy.
 //
-// PLAYWRIGHT_PATH=/path/to/playwright/index.mjs node scripts/ui-auth-e2e.mjs
+// PLAYWRIGHT_PATH=/path/to/playwright/index.mjs bun scripts/ui-auth-e2e.mjs
 
 import fs from "node:fs";
 import net from "node:net";
@@ -34,10 +34,7 @@ const usersYaml = path.join(work, "users.yaml");
 const servedRoot = path.join(work, "root");
 fs.mkdirSync(servedRoot);
 fs.writeFileSync(path.join(servedRoot, "hello.txt"), "hello from the browser E2E\n");
-fs.writeFileSync(
-  usersYaml,
-  'users:\n  "*": rwd\n  alice: rwd\n',
-);
+fs.writeFileSync(usersYaml, 'users:\n  "*": rwd\n  alice: rwd\n');
 fs.writeFileSync(
   ldapYaml,
   `ldap:
@@ -133,20 +130,25 @@ const waitFor = async (child, text, timeout = 30_000) => {
   throw new Error(`timed out waiting for ${text}:\n${output}`);
 };
 
-const ldap = start(
-  path.join(root, "target/debug/examples/ldap_fixture"),
-  [],
-  { LDAP_YAML: fixtureYaml, LDAP_PORT: String(ldapPort) },
-);
+const ldap = start(path.join(root, "target/debug/examples/ldap_fixture"), [], {
+  LDAP_YAML: fixtureYaml,
+  LDAP_PORT: String(ldapPort),
+});
 await waitFor(ldap, "LDAP_READY");
 const xwing = start(path.join(root, "target/debug/xwing"), [
   "serve",
-  "--root", servedRoot,
-  "--users-config", usersYaml,
-  "--ldap-config", ldapYaml,
-  "--admin-user", "alice",
-  "--host", "127.0.0.1",
-  "--port", String(httpPort),
+  "--root",
+  servedRoot,
+  "--users-config",
+  usersYaml,
+  "--ldap-config",
+  ldapYaml,
+  "--admin-user",
+  "alice",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  String(httpPort),
   "--no-open",
 ]);
 await waitFor(xwing, "X-wing listening");

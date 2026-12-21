@@ -24,18 +24,20 @@ export function isWorking(item: UploadItem): boolean {
 export function uploadSummary(snapshot: UploadSnapshot): string {
   const working = snapshot.items.filter(isWorking).length;
   if (working) return `${working} uploading`;
-  const failed = snapshot.items.filter(item => item.status === "failed").length;
+  const failed = snapshot.items.filter((item) => item.status === "failed").length;
   if (failed) return `${failed} failed`;
-  const cancelled = snapshot.items.filter(item => item.status === "cancelled").length;
+  const cancelled = snapshot.items.filter((item) => item.status === "cancelled").length;
   if (cancelled) return `${cancelled} cancelled`;
-  const completed = snapshot.items.filter(item => item.status === "completed").length;
+  const completed = snapshot.items.filter((item) => item.status === "completed").length;
   return `${completed} complete`;
 }
 
-export function uploadSummaryKind(snapshot: UploadSnapshot): "active" | "error" | "muted" | "complete" {
+export function uploadSummaryKind(
+  snapshot: UploadSnapshot,
+): "active" | "error" | "muted" | "complete" {
   if (snapshot.items.some(isWorking)) return "active";
-  if (snapshot.items.some(item => item.status === "failed")) return "error";
-  if (snapshot.items.some(item => item.status === "cancelled")) return "muted";
+  if (snapshot.items.some((item) => item.status === "failed")) return "error";
+  if (snapshot.items.some((item) => item.status === "cancelled")) return "muted";
   return "complete";
 }
 

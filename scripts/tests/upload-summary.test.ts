@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
 import type { UploadItem, UploadSnapshot, UploadStatus } from "../../frontend/src/upload-manager";
-import { uploadItemLabel, uploadSummary, uploadSummaryKind } from "../../frontend/src/upload-summary";
+import {
+  uploadItemLabel,
+  uploadSummary,
+  uploadSummaryKind,
+} from "../../frontend/src/upload-summary";
 
 function item(status: UploadStatus, error?: string): UploadItem {
   return {
@@ -22,12 +26,7 @@ function snapshot(...items: UploadItem[]): UploadSnapshot {
 
 describe("upload status copy", () => {
   it("describes every working state as an upload in progress", () => {
-    const state = snapshot(
-      item("queued"),
-      item("preparing"),
-      item("uploading"),
-      item("retrying"),
-    );
+    const state = snapshot(item("queued"), item("preparing"), item("uploading"), item("retrying"));
 
     expect(uploadSummary(state)).toBe("4 uploading");
     expect(uploadSummaryKind(state)).toBe("active");
@@ -48,9 +47,7 @@ describe("upload status copy", () => {
     expect(uploadItemLabel({ ...item("uploading"), phase: "processing" })).toBe(
       "Waiting for server…",
     );
-    expect(uploadItemLabel({ ...item("uploading"), phase: "finalizing" })).toBe(
-      "Finalizing…",
-    );
+    expect(uploadItemLabel({ ...item("uploading"), phase: "finalizing" })).toBe("Finalizing…");
     expect(uploadItemLabel({ ...item("uploading"), phase: "uploading" })).toBe("Uploading…");
   });
 

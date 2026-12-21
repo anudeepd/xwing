@@ -1,6 +1,6 @@
 import { act, createElement, type ReactElement } from "../../frontend/node_modules/react";
 import { createRoot, type Root } from "../../frontend/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 import { AppProviders } from "../../frontend/src/providers";
 import { fileFormatLabel } from "../../frontend/src/screens/browser/file-visual";
@@ -10,7 +10,8 @@ import { UploadBar, UploadsDrawer } from "../../frontend/src/screens/browser/upl
 import type { UploadItem, UploadSnapshot } from "../../frontend/src/upload-manager";
 import type { XwingFile } from "../../frontend/src/types";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
 
 const file = (overrides: Partial<XwingFile> = {}): XwingFile => ({
   name: "report.txt",
@@ -49,7 +50,10 @@ async function render(element: ReactElement): Promise<void> {
   });
 }
 
-function buttonsWithLabel(label: string, scope: ParentNode = container): HTMLButtonElement | undefined {
+function buttonsWithLabel(
+  label: string,
+  scope: ParentNode = container,
+): HTMLButtonElement | undefined {
   return [...scope.querySelectorAll("button")].find(
     (button) => button.getAttribute("aria-label") === label,
   );
@@ -85,10 +89,14 @@ describe("browser labels", () => {
     expect(fileFormatLabel(file({ name: "report.yaml" }))).toBe("YAML");
     expect(fileFormatLabel(file({ name: "report.__proto__", editable: true }))).toBe("Text");
     expect(fileFormatLabel(file({ name: "report.__proto__", editable: false }))).toBe("__PROTO__");
-    expect(fileFormatLabel(file({ name: "report.constructor", editable: false }))).toBe("CONSTRUCTOR");
+    expect(fileFormatLabel(file({ name: "report.constructor", editable: false }))).toBe(
+      "CONSTRUCTOR",
+    );
     expect(fileFormatLabel(file({ name: "report.unknown", editable: false }))).toBe("UNKNOWN");
     expect(fileFormatLabel(file({ name: "Makefile", editable: false }))).toBe("File");
-    expect(fileFormatLabel(file({ name: "Home", kind: "directory", editable: false }))).toBe("Folder");
+    expect(fileFormatLabel(file({ name: "Home", kind: "directory", editable: false }))).toBe(
+      "Folder",
+    );
   });
 
   it("aliases only the root crumb to Root", () => {
@@ -152,7 +160,12 @@ describe("upload status strip and drawer", () => {
     await render(
       createElement(UploadBar, {
         snapshot: snapshot(
-          upload({ id: "processing", relativePath: "processing.txt", phase: "processing", uploaded: 512 }),
+          upload({
+            id: "processing",
+            relativePath: "processing.txt",
+            phase: "processing",
+            uploaded: 512,
+          }),
         ),
         onRetry,
         onCancel,
@@ -227,9 +240,7 @@ describe("upload status strip and drawer", () => {
         onClearFinished: vi.fn(),
       }),
     );
-    await vi.waitFor(() =>
-      expect(buttonsWithLabel("Cancel row.txt", document.body)).toBeTruthy(),
-    );
+    await vi.waitFor(() => expect(buttonsWithLabel("Cancel row.txt", document.body)).toBeTruthy());
     const cancel = buttonsWithLabel("Cancel row.txt", document.body);
     await act(async () => cancel.click());
     expect(onCancel).toHaveBeenCalledWith("row");

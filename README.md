@@ -42,7 +42,7 @@ maturin build --release -o dist
 pip install dist/xwing-*.whl
 ```
 
-`node scripts/smoke-wheel.mjs dist [--ldap]` installs a built wheel into a throwaway venv and checks the CLI, health endpoint, embedded UI, and login redirect.
+`bun scripts/smoke-wheel.mjs dist [--ldap]` installs a built wheel into a throwaway venv and checks the CLI, health endpoint, embedded UI, and login redirect.
 
 ### Build from source
 
@@ -361,9 +361,9 @@ The Rust suite has 438 tests with `--features ldap`: 385 server unit tests, 15 s
 Frontend source lives in `frontend/src`. The shipped browser assets are the committed, fingerprinted files under `assets/static`. The binary embeds `assets/static` and `assets/templates` at compile time. Rebuild after a frontend change:
 
 ```bash
-npm ci --prefix scripts
-npm ci --prefix frontend
-npm --prefix scripts run build
+bun install --frozen-lockfile --cwd scripts
+bun install --frozen-lockfile --cwd frontend
+bun run --cwd scripts build
 ```
 
 An optional browser smoke against a running instance:
@@ -371,7 +371,7 @@ An optional browser smoke against a running instance:
 ```bash
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \
-  node scripts/ui-smoke.mjs
+  bun scripts/ui-smoke.mjs
 ```
 
 ## License

@@ -2,15 +2,18 @@
   "name": "xwing-frontend",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "node": ">=20.19.0"
+    "bun": ">=1.5.0"
   },
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch --mode development",
-    "typecheck": "tsc --noEmit -p ../tsconfig.json",
-    "check": "tsc --noEmit -p ../tsconfig.json",
-    "lint": "npm --prefix ../scripts run lint"
+    "build": "bun run ../scripts/build-frontend.mjs",
+    "dev": "bun run ../scripts/build-frontend.mjs --watch",
+    "check": "bun check --no-script -p ../tsconfig.json",
+    "fmt": "cd .. && bun fmt --no-script",
+    "fmt:check": "cd .. && bun fmt --no-script --check",
+    "lint": "cd .. && bun lint --no-script",
+    "typecheck": "bun check --no-script -p ../tsconfig.json"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
@@ -32,12 +35,6 @@
   },
   "devDependencies": {
     "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.7.0",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.5.35",
-    "postcss-preset-mantine": "^1.18.0",
-    "typescript": "^5.8.3",
-    "vite": "^6.4.3"
+    "@types/react-dom": "^19.1.6"
   }
 }

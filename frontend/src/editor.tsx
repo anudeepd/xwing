@@ -80,11 +80,13 @@ interface CodeMirrorApi {
     editable: { of(value: boolean): unknown };
     lineWrapping: unknown;
     updateListener: {
-      of(listener: (update: {
-        docChanged: boolean;
-        selectionSet?: boolean;
-        state: CodeMirrorView["state"];
-      }) => void): unknown;
+      of(
+        listener: (update: {
+          docChanged: boolean;
+          selectionSet?: boolean;
+          state: CodeMirrorView["state"];
+        }) => void,
+      ): unknown;
     };
     cspNonce: { of(value: string): unknown };
     contentAttributes: { of(value: Record<string, string>): unknown };
@@ -95,7 +97,10 @@ interface CodeMirrorApi {
   indentWithTab: unknown;
   HighlightStyle?: { define(styles: unknown[]): unknown };
   syntaxHighlighting?: (style: unknown) => unknown;
-  tags?: Record<string, unknown>;
+  tags?: Record<string, unknown> & {
+    definition?: (tag: unknown) => unknown;
+    special?: (tag: unknown) => unknown;
+  };
   openSearchPanel?: (view: CodeMirrorView) => boolean;
   searchPanelOpen(state: unknown): boolean;
   closeSearchPanel(view: CodeMirrorView): boolean;
@@ -175,14 +180,12 @@ function bootstrapMeta(boot: EditorBootstrap): EditorBootstrapMeta {
     saved: normalizeEol(boot.content),
     eol,
     languageLabel:
-      LANGUAGE_LABELS[extension] ??
-      (boot.extension ? boot.extension.toUpperCase() : "Text"),
+      LANGUAGE_LABELS[extension] ?? (boot.extension ? boot.extension.toUpperCase() : "Text"),
     eolText: eolLabel(eol),
   };
 }
 
 type StatusTone = "neutral" | "pending" | "muted" | "danger";
-
 
 function saveChunkBytes(boot: EditorBootstrap): number {
   const serverMax = boot.maxChunkBytes > 0 ? boot.maxChunkBytes : SAVE_CHUNK_BYTES;
@@ -221,8 +224,8 @@ function cursorFromText(text: string, offset: number): { line: number; col: numb
 
 function languageHighlighting(cm: CodeMirrorApi): unknown[] {
   if (!cm.HighlightStyle || !cm.syntaxHighlighting || !cm.tags) return [];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const t = cm.tags as Record<string, any>;
+  // CodeMirror exposes language tags as a dynamic map keyed by tag name.
+  const t = cm.tags;
   const pick = (...items: unknown[]): unknown[] => items.filter(Boolean);
   try {
     return [
@@ -282,9 +285,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
   const narrow = useMediaQuery("(max-width: 47.99em)", false);
   const canEdit = boot.canWrite && !boot.truncated;
   const reduceMotion = prefersReducedMotion();
-  const displayPath = boot.displayPath.startsWith("/")
-    ? boot.displayPath
-    : `/${boot.displayPath}`;
+  const displayPath = boot.displayPath.startsWith("/") ? boot.displayPath : `/${boot.displayPath}`;
   const backTarget = boot.directory === "/" ? "/" : boot.directory.replace(/\/$/, "");
   const backLabel = `Back to ${backTarget}`;
 
@@ -530,9 +531,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
     if (cm.openSearchPanel) {
       cm.openSearchPanel(editor);
       requestAnimationFrame(() => {
-        mount.current
-          ?.querySelector<HTMLInputElement>(".cm-panel.cm-search [main-field]")
-          ?.focus();
+        mount.current?.querySelector<HTMLInputElement>(".cm-panel.cm-search [main-field]")?.focus();
       });
     }
   };
@@ -547,15 +546,16 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
       if (dirty && !allowLeave.current) event.preventDefault();
     };
     const shortcut = (event: KeyboardEvent): void => {
-      const wantsSave =
-        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s");
+      const wantsSave = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s";
       if (wantsSave) {
         event.preventDefault();
         save();
       }
       const overlayOpen =
         escapeOverlayAtKeydown ||
-        Boolean(document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Modal-content'));
+        Boolean(
+          document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Modal-content'),
+        );
       if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
@@ -617,8 +617,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
 
   const saving = saveMutation.isPending;
   const saveFailed =
-    saveMutation.isError ||
-    (status !== "" && status !== "Saved" && !status.startsWith("Saving"));
+    saveMutation.isError || (status !== "" && status !== "Saved" && !status.startsWith("Saving"));
   const statusLabel = !canEdit
     ? "Read-only"
     : saveFailed
@@ -650,9 +649,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
       className="editor-app"
       animate={pageLeaving ? { opacity: 0 } : { opacity: 1 }}
       transition={
-        pageLeaving
-          ? { duration: reduceMotion ? 0 : 0.16, ease: "easeOut" }
-          : { duration: 0 }
+        pageLeaving ? { duration: reduceMotion ? 0 : 0.16, ease: "easeOut" } : { duration: 0 }
       }
       inert={pageLeaving}
     >
@@ -706,12 +703,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
                 </ActionIcon>
               </Tooltip>
               <span className="xw-editor-wide">
-                <Tooltip
-                  label={backLabel}
-                  withArrow
-                  openDelay={400}
-                  closeDelay={100}
-                >
+                <Tooltip label={backLabel} withArrow openDelay={400} closeDelay={100}>
                   <Button
                     component="a"
                     href={boot.directory}
@@ -740,12 +732,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
                 </Tooltip>
               </span>
               <span className="xw-editor-compact">
-                <Tooltip
-                  label={backLabel}
-                  withArrow
-                  openDelay={400}
-                  closeDelay={100}
-                >
+                <Tooltip label={backLabel} withArrow openDelay={400} closeDelay={100}>
                   <ActionIcon
                     component="a"
                     href={boot.directory}
@@ -853,7 +840,9 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
                   <Menu.Dropdown>
                     {narrow ? (
                       <Menu.Item
-                        leftSection={<IconLayoutSidebarLeftExpand size={14} stroke={1.6} aria-hidden />}
+                        leftSection={
+                          <IconLayoutSidebarLeftExpand size={14} stroke={1.6} aria-hidden />
+                        }
                         onClick={() => setFilesDrawerOpen(true)}
                       >
                         Folder files
@@ -899,9 +888,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
                     size="sm"
                     h={36}
                     className={
-                      canEdit && dirty
-                        ? "xw-editor-action"
-                        : "xw-default-control xw-editor-action"
+                      canEdit && dirty ? "xw-editor-action" : "xw-default-control xw-editor-action"
                     }
                     aria-keyshortcuts="Control+S Meta+S"
                   >
@@ -916,7 +903,11 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
         <AppShell.Main>
           <div className="xw-editor-body">
             {!narrow && asideOpen ? (
-              <aside id="folder-files-sidebar" className="xw-editor-sidebar" aria-label="Folder files">
+              <aside
+                id="folder-files-sidebar"
+                className="xw-editor-sidebar"
+                aria-label="Folder files"
+              >
                 {sidebar}
               </aside>
             ) : null}
@@ -946,7 +937,8 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
                       role="status"
                       className="xw-notice"
                     >
-                      Showing first {formatBytes(boot.previewBytes)} of {formatBytes(boot.totalSize)}.
+                      Showing first {formatBytes(boot.previewBytes)} of{" "}
+                      {formatBytes(boot.totalSize)}.
                     </Alert>
                   ) : null}
                 </div>
@@ -980,7 +972,8 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
           <Box component="footer" className="xw-editor-footer">
             <Text fz={12} ff="monospace" c="var(--xw-text-muted)" truncate>
               <span className="xw-footer-path">{displayPath} · </span>
-              {meta.languageLabel} · <span className="xw-footer-size">{formatBytes(boot.totalSize)} · </span>
+              {meta.languageLabel} ·{" "}
+              <span className="xw-footer-size">{formatBytes(boot.totalSize)} · </span>
               UTF-8<span className="xw-footer-eol"> · {meta.eolText}</span>
             </Text>
             <Text
@@ -1051,7 +1044,6 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
     </m.div>
   );
 }
-
 
 function detectLanguage(cm: CodeMirrorApi, extension: string): unknown[] {
   const aliases: Record<string, string> = {

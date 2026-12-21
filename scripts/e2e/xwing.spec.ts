@@ -33,7 +33,7 @@ interface BootstrapPatch {
  * change while a test is measuring it.
  */
 async function gotoWithBootstrap(page: Page, patch: BootstrapPatch): Promise<void> {
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     if (request.method() !== "GET" || !(request.headers()["accept"] ?? "").includes("text/html")) {
       await route.continue();
@@ -57,9 +57,7 @@ async function chooseParallel(page: Page, value: number): Promise<void> {
   await page.getByRole("button", { name: /Parallel uploads:/ }).click();
   const menu = page.getByRole("group", { name: "Parallel uploads" });
   await menu.getByRole("radio", { name: String(value) }).click();
-  await expect(
-    page.getByRole("button", { name: `Parallel uploads: ${value}` }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: `Parallel uploads: ${value}` })).toBeVisible();
 }
 
 test("daily browser workflow is keyboard-accessible", async ({ page }) => {
@@ -77,7 +75,9 @@ test("daily browser workflow is keyboard-accessible", async ({ page }) => {
   const readme = page.getByRole("row", { name: /^README\.md,/ });
   await page.getByRole("checkbox", { name: "Select README.md" }).click();
   await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-  await expect.poll(() => readme.evaluate(element => document.activeElement === element)).toBe(true);
+  await expect
+    .poll(() => readme.evaluate((element) => document.activeElement === element))
+    .toBe(true);
   const releases = page.getByRole("row", { name: /^releases,/ });
   await releases.click({ modifiers: ["Shift"] });
   await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
@@ -96,7 +96,13 @@ test("daily browser workflow is keyboard-accessible", async ({ page }) => {
   await releases.focus();
   await releases.press("Enter");
   await expect(page).toHaveURL(/\/releases\/$/);
-  await expect.poll(() => page.getByRole("row", { name: /^checksums\.txt,/ }).evaluate(element => document.activeElement === element)).toBe(true);
+  await expect
+    .poll(() =>
+      page
+        .getByRole("row", { name: /^checksums\.txt,/ })
+        .evaluate((element) => document.activeElement === element),
+    )
+    .toBe(true);
   await page.goBack();
   await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeVisible();
 });
@@ -266,7 +272,6 @@ test("dragging files exposes feedback and a delayed-drop fallback", async ({ pag
   await page.clock.fastForward(15000);
   await expect(page.locator(".drop-wait [role=status]")).toHaveText("Upload hasn't started yet.");
   await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
-
 });
 
 // The dismissal lives on its own: this one runs on the real clock, because the
@@ -288,38 +293,63 @@ test("dismissing the drop feedback clears it", async ({ page }) => {
 test("a completed browser upload refreshes the folder automatically", async ({ page }) => {
   await page.goto("/");
 
-  const bootstrap = JSON.parse(await page.locator("#xwing-bootstrap").textContent() ?? "{}") as { files: unknown[] } & Record<string, unknown>;
+  const bootstrap = JSON.parse((await page.locator("#xwing-bootstrap").textContent()) ?? "{}") as {
+    files: unknown[];
+  } & Record<string, unknown>;
   let directoryRefreshes = 0;
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith("/_upload/")) {
       if (path === "/_upload/init") {
-        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "browser-upload", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 18 }) });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            upload_id: "browser-upload",
+            chunk_size: 8 * 1024 * 1024,
+            concurrency: 4,
+            size: 18,
+          }),
+        });
       }
       if (path.endsWith("/complete")) {
-        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "browser-upload.txt", size: 18 }) });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ path: "browser-upload.txt", size: 18 }),
+        });
       }
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 18, ranges: [[0, 18]], next_offset: 18 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ received: 18, ranges: [[0, 18]], next_offset: 18 }),
+      });
     }
     const accept = route.request().headers().accept ?? "";
-    if (route.request().method() !== "GET" || !accept.includes("application/vnd.xwing.directory+json")) {
+    if (
+      route.request().method() !== "GET" ||
+      !accept.includes("application/vnd.xwing.directory+json")
+    ) {
       return route.continue();
     }
     directoryRefreshes += 1;
-    await new Promise(resolve => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 120));
     return route.fulfill({
       status: 200,
       contentType: "application/vnd.xwing.directory+json",
       body: JSON.stringify({
         ...bootstrap,
-        files: [...bootstrap.files, {
-          name: "browser-upload.txt",
-          path: "/browser-upload.txt",
-          kind: "file",
-          size: 18,
-          modified: "2026-07-19T12:00:00Z",
-          editable: true,
-        }],
+        files: [
+          ...bootstrap.files,
+          {
+            name: "browser-upload.txt",
+            path: "/browser-upload.txt",
+            kind: "file",
+            size: 18,
+            modified: "2026-07-19T12:00:00Z",
+            editable: true,
+          },
+        ],
       }),
     });
   });
@@ -330,11 +360,14 @@ test("a completed browser upload refreshes the folder automatically", async ({ p
   const filter = page.getByRole("searchbox", { name: "Filter files by name" });
   await filter.focus();
 
-  await page.locator("input[type=file]").first().setInputFiles({
-    name: "browser-upload.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("real browser fetch"),
-  });
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles({
+      name: "browser-upload.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("real browser fetch"),
+    });
 
   const upload = page.getByRole("complementary", { name: "Uploads" });
   await expect(upload).toContainText("1 complete");
@@ -385,26 +418,51 @@ test("nested file controls preserve native keys and file commands", async ({ pag
 
 test("successful deletion focuses the nearest surviving row", async ({ page }) => {
   await page.goto("/");
-  const bootstrap = JSON.parse(await page.locator("#xwing-bootstrap").textContent() ?? "{}") as { files: Array<{ path: string }> };
+  const bootstrap = JSON.parse((await page.locator("#xwing-bootstrap").textContent()) ?? "{}") as {
+    files: Array<{ path: string }>;
+  };
   let deleted = false;
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === "DELETE" && path === "/releases/") {
       deleted = true;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ transaction_id: "delete-1" }) });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ transaction_id: "delete-1" }),
+      });
     } else if (request.method() === "POST" && path === "/api/restore/delete-1") {
       deleted = false;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ restored: 1 }) });
-    } else if (deleted && request.method() === "GET" && path === "/" && request.headers().accept?.includes("application/vnd.xwing.directory+json")) {
-      await route.fulfill({ status: 200, contentType: "application/vnd.xwing.directory+json", body: JSON.stringify({ ...bootstrap, files: bootstrap.files.filter(file => file.path !== "/releases/") }) });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ restored: 1 }),
+      });
+    } else if (
+      deleted &&
+      request.method() === "GET" &&
+      path === "/" &&
+      request.headers().accept?.includes("application/vnd.xwing.directory+json")
+    ) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/vnd.xwing.directory+json",
+        body: JSON.stringify({
+          ...bootstrap,
+          files: bootstrap.files.filter((file) => file.path !== "/releases/"),
+        }),
+      });
     } else await route.continue();
   });
 
   const releases = page.getByRole("row", { name: /^releases,/ });
   await releases.focus();
   await page.keyboard.press("Delete");
-  await page.getByRole("dialog", { name: "Delete 1 item?" }).getByRole("button", { name: "Delete" }).click();
+  await page
+    .getByRole("dialog", { name: "Delete 1 item?" })
+    .getByRole("button", { name: "Delete" })
+    .click();
 
   await expect(releases).not.toBeVisible();
   await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeFocused();
@@ -413,19 +471,31 @@ test("successful deletion focuses the nearest surviving row", async ({ page }) =
   // The bar carries the countdown for the toast's own lifetime. Its computed
   // duration is clamped to nothing when the user asks for less motion, so assert
   // the value the app sets rather than the one the stylesheet may lower.
-  await expect(deletedToast.locator(".toast-timer")).toHaveAttribute("style", /animation-duration:\s*15000ms/);
+  await expect(deletedToast.locator(".toast-timer")).toHaveAttribute(
+    "style",
+    /animation-duration:\s*15000ms/,
+  );
   await deletedToast.getByRole("button", { name: "Undo" }).click();
   await expect(deletedToast).not.toBeVisible();
   const restoredToast = page.getByRole("status").filter({ hasText: "1 item restored" });
   await expect(restoredToast).toHaveClass(/restored/);
-  await expect(restoredToast.locator(".toast-timer")).toHaveAttribute("style", /animation-duration:\s*15000ms/);
+  await expect(restoredToast.locator(".toast-timer")).toHaveAttribute(
+    "style",
+    /animation-duration:\s*15000ms/,
+  );
   await expect(page.getByRole("row", { name: /^releases,/ })).toBeVisible();
 });
 
 test("failed deletion keeps the dialog keyboard-operable", async ({ page }) => {
-  await page.route("**/releases/", route => route.request().method() === "DELETE"
-    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "Storage unavailable" }) })
-    : route.continue());
+  await page.route("**/releases/", (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Storage unavailable" }),
+        })
+      : route.continue(),
+  );
   await page.goto("/");
 
   await page.getByRole("row", { name: /^releases,/ }).focus();
@@ -438,16 +508,20 @@ test("failed deletion keeps the dialog keyboard-operable", async ({ page }) => {
   // A failure must leave focus on an enabled control inside the dialog.
   // Chromium drops focus when the confirm button is disabled; Firefox keeps it
   // on the button once it re-enables, so either Cancel or Delete is acceptable.
-  await expect.poll(() => page.evaluate(() => {
-    const dialogElement = document.querySelector('[role="dialog"]');
-    const active = document.activeElement;
-    return Boolean(
-      dialogElement &&
-      active instanceof HTMLButtonElement &&
-      dialogElement.contains(active) &&
-      !active.disabled,
-    );
-  })).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const dialogElement = document.querySelector('[role="dialog"]');
+        const active = document.activeElement;
+        return Boolean(
+          dialogElement &&
+          active instanceof HTMLButtonElement &&
+          dialogElement.contains(active) &&
+          !active.disabled,
+        );
+      }),
+    )
+    .toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
 });
@@ -482,7 +556,9 @@ test("a row can be renamed from its control or with F2", async ({ page }, testIn
     await expect(renamedRow).toBeVisible();
     await expect(page.getByRole("row", { name: `${original}, file`, exact: true })).toHaveCount(0);
     await expect(page.getByText(`Renamed to ${renamed}`)).toBeVisible();
-    await expect.poll(() => renamedRow.evaluate(row => document.activeElement === row)).toBe(true);
+    await expect
+      .poll(() => renamedRow.evaluate((row) => document.activeElement === row))
+      .toBe(true);
 
     await renamedRow.focus();
     await page.keyboard.press("F2");
@@ -498,8 +574,12 @@ test("a row can be renamed from its control or with F2", async ({ page }, testIn
     const folderDialog = page.getByRole("dialog", { name: `Rename ${folder}` });
     await folderDialog.getByRole("textbox").fill(renamedFolder);
     await folderDialog.getByRole("button", { name: "Rename" }).click();
-    await expect(page.getByRole("row", { name: `${renamedFolder}, directory`, exact: true })).toBeVisible();
-    await expect(page.getByRole("row", { name: `${folder}, directory`, exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("row", { name: `${renamedFolder}, directory`, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("row", { name: `${folder}, directory`, exact: true })).toHaveCount(
+      0,
+    );
     await expect(page.getByRole("row", { name: `${renamed}, file`, exact: true })).toBeVisible();
   } finally {
     await page.request.delete(`${api}/${renamedFolder}`);
@@ -535,7 +615,7 @@ test("renaming to an exotic name stores exactly that name", async ({ page }, tes
       headers: { Accept: "application/vnd.xwing.directory+json" },
     });
     const body = (await listing.json()) as { files: Array<{ name: string; path: string }> };
-    const stored = body.files.find(file => file.name === exotic);
+    const stored = body.files.find((file) => file.name === exotic);
     expect(stored).toBeDefined();
     expect(await (await page.request.get(`${api}/${stored!.path.split("/").pop()}`)).text()).toBe(
       "payload",
@@ -546,7 +626,9 @@ test("renaming to an exotic name stores exactly that name", async ({ page }, tes
   }
 });
 
-test("renaming refuses an empty name and never overwrites an existing one", async ({ page }, testInfo) => {
+test("renaming refuses an empty name and never overwrites an existing one", async ({
+  page,
+}, testInfo) => {
   const api = WRITABLE;
   const stamp = `${testInfo.project.name}-${Date.now()}`;
   const first = `e2e-take-a-${stamp}.txt`;
@@ -615,7 +697,9 @@ test("editor discard dialog owns focus and restores it", async ({ page }) => {
 test("responsive browser has no horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto("/");
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
   expect(overflow).toBe(0);
   await expect(page.getByText("anonymous", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Account: anonymous" })).toHaveCount(0);
@@ -651,9 +735,30 @@ test("approved visual states", async ({ page, browserName }) => {
   // chrome and the row layout, which is what it is here to protect, instead of
   // about whichever files happened to exist at that moment.
   const files = [
-    { name: "releases", path: "/releases/", kind: "directory" as const, size: null, modified: "2026-07-19T12:26:00+00:00", editable: false },
-    { name: "README.md", path: "/README.md", kind: "file" as const, size: 38, modified: "2026-07-19T12:26:00+00:00", editable: true },
-    { name: "checksums.txt", path: "/checksums.txt", kind: "file" as const, size: 12345, modified: "2026-07-19T12:20:00+00:00", editable: true },
+    {
+      name: "releases",
+      path: "/releases/",
+      kind: "directory" as const,
+      size: null,
+      modified: "2026-07-19T12:26:00+00:00",
+      editable: false,
+    },
+    {
+      name: "README.md",
+      path: "/README.md",
+      kind: "file" as const,
+      size: 38,
+      modified: "2026-07-19T12:26:00+00:00",
+      editable: true,
+    },
+    {
+      name: "checksums.txt",
+      path: "/checksums.txt",
+      kind: "file" as const,
+      size: 12345,
+      modified: "2026-07-19T12:20:00+00:00",
+      editable: true,
+    },
   ];
   await page.setViewportSize({ width: 1440, height: 900 });
   // The route stays installed, so the mobile reload gets the same listing.
@@ -670,18 +775,34 @@ test("approved visual states", async ({ page, browserName }) => {
   await expect(page).toHaveScreenshot("browser-mobile.png", { fullPage: true });
 });
 
-
 test("dropping files queues them, and an unreadable drop explains itself", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "drop", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "drop",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 4,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "dropped.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "dropped.txt", size: 12 }),
+      });
     }
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }) });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }),
+    });
   });
 
   // A drop carrying nothing is what a DLP extension leaves behind; the page
@@ -710,15 +831,32 @@ test("dropping files queues them, and an unreadable drop explains itself", async
 
 test("a drop with a stripped item still uploads from the FileList fallback", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "fallback", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "fallback",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 4,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "fallback.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "fallback.txt", size: 12 }),
+      });
     }
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }) });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }),
+    });
   });
 
   await page.evaluate(() => {
@@ -739,22 +877,38 @@ test("a drop with a stripped item still uploads from the FileList fallback", asy
 
 test("a cancelled upload can be cleared from the dock", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "slow", chunk_size: 8 * 1024 * 1024, concurrency: 1, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "slow",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 1,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "slow.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "slow.txt", size: 12 }),
+      });
     }
     return new Promise(() => {});
   });
 
-  await page.locator("input[type=file]").first().setInputFiles({
-    name: "slow.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("slow upload"),
-  });
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles({
+      name: "slow.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("slow upload"),
+    });
   const upload = page.getByRole("complementary", { name: "Uploads" });
   await expect(upload).toContainText("slow.txt");
   await upload.getByRole("button", { name: "Cancel" }).click();
@@ -767,12 +921,16 @@ test("shows an in-flight overlay while the archive is built", async ({ page }) =
   await page.goto("/");
 
   let release = () => {};
-  const held = new Promise<void>(resolve => {
+  const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/_bulk/zip", async route => {
+  await page.route("**/_bulk/zip", async (route) => {
     await held;
-    return route.fulfill({ status: 200, contentType: "application/zip", body: "PK\u0003\u0004zip" });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/zip",
+      body: "PK\u0003\u0004zip",
+    });
   });
   page.on("download", () => {});
 
@@ -804,7 +962,7 @@ test("a dialog owns the viewport and explains itself", async ({ page }) => {
   const card = (await page.locator(".modal").boundingBox())!;
   const description = (await page.locator("#dialog-description").boundingBox())!;
 
-  expect(await backdrop.evaluate(node => getComputedStyle(node).position)).toBe("fixed");
+  expect(await backdrop.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
   expect(Math.round(back.width)).toBe(view.w);
   expect(Math.round(back.height)).toBe(view.h);
   expect(Math.abs(card.x + card.width / 2 - view.w / 2)).toBeLessThanOrEqual(1);
@@ -813,7 +971,9 @@ test("a dialog owns the viewport and explains itself", async ({ page }) => {
   expect(description.height).toBeGreaterThan(10);
 });
 
-test("listing controls are named and reachable, and the stylesheet keeps its guards", async ({ page }) => {
+test("listing controls are named and reachable, and the stylesheet keeps its guards", async ({
+  page,
+}) => {
   await page.goto("/");
 
   // The skip link is off-screen until focused, then it must be usable.
@@ -848,7 +1008,6 @@ test("listing controls are named and reachable, and the stylesheet keeps its gua
   expect(css).toMatch(/@keyframes xw-spin/);
 });
 
-
 test("an empty folder invites the next step and sorting survives a reload", async ({ page }) => {
   await page.goto(`${WRITABLE}/`);
 
@@ -869,7 +1028,9 @@ test("an empty folder invites the next step and sorting survives a reload", asyn
 
   await expect(page.getByText("This folder is empty")).toBeVisible();
   await expect(page.getByText("Upload files or create a folder to get started.")).toBeVisible();
-  await expect(page.getByLabel("Files and folders").getByRole("button", { name: "Upload files" })).toBeEnabled();
+  await expect(
+    page.getByLabel("Files and folders").getByRole("button", { name: "Upload files" }),
+  ).toBeEnabled();
 
   await page.getByRole("link", { name: "workspace" }).click();
   await page.getByRole("checkbox", { name: `Select ${folder}` }).click();
@@ -879,7 +1040,9 @@ test("an empty folder invites the next step and sorting survives a reload", asyn
   await expect(page.getByRole("row", { name: new RegExp(`^${folder},`) })).toHaveCount(0);
 });
 
-test("the editor reports saves in a live region and Escape returns to the folder", async ({ page }) => {
+test("the editor reports saves in a live region and Escape returns to the folder", async ({
+  page,
+}) => {
   const path = `${WRITABLE}/e2e-editor.txt`;
   await page.request.put(path, { data: "start" });
   try {
@@ -900,15 +1063,14 @@ test("the editor reports saves in a live region and Escape returns to the folder
   }
 });
 
-
 test.describe("limited access server", () => {
-  test("read-only folders explain the limits instead of offering dead controls", async ({ page }) => {
+  test("read-only folders explain the limits instead of offering dead controls", async ({
+    page,
+  }) => {
     await page.goto("http://127.0.0.1:8991/");
 
     await expect(
-      page.getByText(
-        "Read-only access. Uploads, folder creation, rename and delete are disabled.",
-      ),
+      page.getByText("Read-only access. Uploads, folder creation, rename and delete are disabled."),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "New folder" })).toBeDisabled();
@@ -989,8 +1151,8 @@ test.describe("restricted permissions", () => {
     // No aria-describedby anywhere on the page points at a missing element.
     const dangling = await page.evaluate(() =>
       [...document.querySelectorAll("[aria-describedby]")]
-        .flatMap(element => element.getAttribute("aria-describedby")!.split(/\s+/))
-        .filter(id => !document.getElementById(id)),
+        .flatMap((element) => element.getAttribute("aria-describedby")!.split(/\s+/))
+        .filter((id) => !document.getElementById(id)),
     );
     expect(dangling).toEqual([]);
   });
@@ -1062,7 +1224,7 @@ test("an icon-only control carries its name as a hover and focus hint", async ({
   // back inside the viewport rather than centred off the side of it.
   await expect
     .poll(() =>
-      hint.evaluate(element => {
+      hint.evaluate((element) => {
         const box = element.getBoundingClientRect();
         return box.left >= 0 && box.right <= window.innerWidth && box.top >= 0;
       }),
@@ -1093,7 +1255,7 @@ test("creating a folder with Enter submits once and never opens the folder", asy
   // Enter lands on the dialog while it is pending — that is the guard under test.
   // A second press that arrives after the dialog is gone is a real press on the
   // row that took focus, and opening the folder is then the right answer.
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     if (route.request().method() !== "MKCOL") return route.continue();
     await page.waitForTimeout(400);
     return route.continue();
@@ -1140,17 +1302,27 @@ test("buttons keep the label colour their own class gives them", async ({ page }
   try {
     await page.goto(`${WRITABLE}/${folder}/`);
     await expect(page.getByText("This folder is empty")).toBeVisible();
-    const invite = page.getByLabel("Files and folders").getByRole("button", { name: "Upload files" });
+    const invite = page
+      .getByLabel("Files and folders")
+      .getByRole("button", { name: "Upload files" });
     await expect(invite).toHaveCSS("color", "rgb(255, 255, 255)");
-    await expect(page.getByLabel("File actions").getByRole("button", { name: "Upload files" })).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(
+      page.getByLabel("File actions").getByRole("button", { name: "Upload files" }),
+    ).toHaveCSS("color", "rgb(255, 255, 255)");
   } finally {
     await page.request.delete(`${WRITABLE}/${folder}/`);
   }
 
   await page.goto("/");
   await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  await expect(page.getByRole("button", { name: "Delete selected" })).toHaveCSS("color", "rgb(255, 155, 163)");
-  await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCSS("color", "rgb(139, 149, 168)");
+  await expect(page.getByRole("button", { name: "Delete selected" })).toHaveCSS(
+    "color",
+    "rgb(255, 155, 163)",
+  );
+  await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCSS(
+    "color",
+    "rgb(139, 149, 168)",
+  );
 });
 
 // Only Regular and Bold of JetBrains Mono ship. Mono text at 600 (the current
@@ -1159,7 +1331,13 @@ test("buttons keep the label colour their own class gives them", async ({ page }
 test("monospace emphasis uses a real bold face", async ({ page }) => {
   await page.goto("/releases/");
   await expect
-    .poll(() => page.evaluate(() => [...document.fonts].filter(face => face.status === "loaded").map(face => `${face.family} ${face.weight}`)))
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts]
+          .filter((face) => face.status === "loaded")
+          .map((face) => `${face.family} ${face.weight}`),
+      ),
+    )
     .toContain("JetBrains Mono 700");
 });
 
@@ -1176,7 +1354,9 @@ test("editor lines sit a whole number of pixels apart", async ({ page }) => {
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const tops = [...document.querySelectorAll(".cm-line")].slice(0, 3).map(line => line.getBoundingClientRect().top);
+        const tops = [...document.querySelectorAll(".cm-line")]
+          .slice(0, 3)
+          .map((line) => line.getBoundingClientRect().top);
         return tops.slice(1).map((top, index) => top - tops[index]!);
       }),
     )
@@ -1228,8 +1408,12 @@ test("the editor preserves a file's CRLF line endings on save", async ({ page })
 test("the row actions menu stays inside the viewport at the bottom edge", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   const files = Array.from({ length: 24 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
 
@@ -1237,7 +1421,7 @@ test("the row actions menu stays inside the viewport at the bottom edge", async 
     const table = document.querySelector(".file-table")!;
     table.scrollTop = 0;
     const box = table.getBoundingClientRect();
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter(row => {
+    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter((row) => {
       const r = row.getBoundingClientRect();
       return r.top >= box.top && r.bottom <= box.bottom;
     });
@@ -1250,11 +1434,17 @@ test("the row actions menu stays inside the viewport at the bottom edge", async 
   // The menu rises into place over 180ms and the entrance transform is part of
   // its box, so measure the settled one: this test is about where it ends up.
   await expect(menu).toHaveCSS("opacity", "1");
-  const state = await menu.evaluate(element => {
+  const state = await menu.evaluate((element) => {
     const box = element.getBoundingClientRect();
     return {
-      outside: Math.max(0, Math.round(box.bottom - window.innerHeight), Math.round(-box.top), Math.round(box.right - window.innerWidth), Math.round(-box.left)),
-      itemsInside: [...element.children].map(child => {
+      outside: Math.max(
+        0,
+        Math.round(box.bottom - window.innerHeight),
+        Math.round(-box.top),
+        Math.round(box.right - window.innerWidth),
+        Math.round(-box.left),
+      ),
+      itemsInside: [...element.children].map((child) => {
         const r = child.getBoundingClientRect();
         return r.top >= 0 && r.bottom <= window.innerHeight;
       }),
@@ -1267,15 +1457,19 @@ test("the row actions menu stays inside the viewport at the bottom edge", async 
 test("a right click near the bottom flips the menu above the pointer", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   const files = Array.from({ length: 24 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
   await expect(page.locator(".file-list")).toHaveCSS("opacity", "1");
   const target = await page.evaluate(() => {
     const table = document.querySelector(".file-table")!;
     const box = table.getBoundingClientRect();
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter(row => {
+    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter((row) => {
       const r = row.getBoundingClientRect();
       return r.top >= box.top && r.bottom <= box.bottom;
     });
@@ -1285,8 +1479,10 @@ test("a right click near the bottom flips the menu above the pointer", async ({ 
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
   const menu = page.locator("#row-actions-menu");
   await expect(menu).toBeVisible();
-  await expect.poll(async () => menu.evaluate(element => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
-  const state = await menu.evaluate(element => {
+  await expect
+    .poll(async () => menu.evaluate((element) => element.getBoundingClientRect().top))
+    .toBeGreaterThanOrEqual(0);
+  const state = await menu.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return { top: rect.top, bottom: rect.bottom, height: innerHeight };
   });
@@ -1323,7 +1519,10 @@ test("a row opens its actions menu by right click and by Shift+F10", async ({ pa
   const releases = page.getByRole("row", { name: /^releases,/ });
   await releases.focus();
   await page.keyboard.press("Shift+F10");
-  await expect(page.locator("#row-actions-menu")).toHaveAttribute("aria-label", "Actions for releases");
+  await expect(page.locator("#row-actions-menu")).toHaveAttribute(
+    "aria-label",
+    "Actions for releases",
+  );
   await expect(page.getByRole("menuitem", { name: "Rename releases" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(releases).toBeFocused();
@@ -1363,8 +1562,12 @@ test("the actions menu walks its entries with the arrow keys", async ({ page }) 
  */
 test("a menu that is leaving cannot be clicked", async ({ page }) => {
   const files = Array.from({ length: 12 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
 
@@ -1373,7 +1576,10 @@ test("a menu that is leaving cannot be clicked", async ({ page }) => {
   expect(abandoned.height).toBeGreaterThan(0);
 
   await page.getByRole("row", { name: /^row-8\.txt,/ }).click({ button: "right" });
-  await expect(page.locator("#row-actions-menu")).toHaveAttribute("aria-label", "Actions for row-8.txt");
+  await expect(page.locator("#row-actions-menu")).toHaveAttribute(
+    "aria-label",
+    "Actions for row-8.txt",
+  );
 
   await page.mouse.click(abandoned.x + abandoned.width / 2, abandoned.y + abandoned.height / 2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -1407,7 +1613,9 @@ test("the file table has nothing to scroll sideways at rest", async ({ page }) =
   for (const width of [1280, 700, 375]) {
     await page.setViewportSize({ width, height: 800 });
     await expect
-      .poll(() => table.evaluate(element => element.scrollWidth - element.clientWidth), { message: `${width}px wide` })
+      .poll(() => table.evaluate((element) => element.scrollWidth - element.clientWidth), {
+        message: `${width}px wide`,
+      })
       .toBe(0);
   }
 });
@@ -1420,7 +1628,9 @@ test("the file table has nothing to scroll sideways at rest", async ({ page }) =
  * opened the menu instead, which the dialog's trap restores because it records
  * whatever has focus when it mounts.
  */
-test("choosing a row action closes the menu, and cancelling its dialog gives focus back", async ({ page }) => {
+test("choosing a row action closes the menu, and cancelling its dialog gives focus back", async ({
+  page,
+}) => {
   await page.goto("/");
   const readme = page.getByRole("row", { name: /^README\.md,/ });
 
@@ -1463,7 +1673,9 @@ test("a row whose menu is open stays lit and keeps its trigger in view", async (
   await expect(readme).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
 
-test("Tab leaves the row menu, closing it, and carries on from where it was opened", async ({ page }) => {
+test("Tab leaves the row menu, closing it, and carries on from where it was opened", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("row", { name: /^README\.md,/ }).focus();
   await page.keyboard.press("Shift+F10");
@@ -1478,8 +1690,12 @@ test("Tab leaves the row menu, closing it, and carries on from where it was open
 test("scrolling the listing closes the row menu instead of leaving it behind", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 520 });
   const files = Array.from({ length: 40 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
   await page.getByRole("row", { name: /^row-2\.txt,/ }).click({ button: "right" });
@@ -1513,13 +1729,17 @@ test("a right click on the row's own trigger opens the menu too", async ({ page 
 test("each engine gets exactly one scrollbar dialect", async ({ page, browserName }) => {
   await page.setViewportSize({ width: 1280, height: 520 });
   const files = Array.from({ length: 40 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
   const table = page.locator(".file-table");
   await expect(table).toBeVisible();
-  const bar = await table.evaluate(element => {
+  const bar = await table.evaluate((element) => {
     const style = getComputedStyle(element);
     return {
       scrolls: element.scrollHeight > element.clientHeight,

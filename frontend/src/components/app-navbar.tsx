@@ -1,11 +1,5 @@
 import { ActionIcon, Avatar, Tooltip, VisuallyHidden } from "@mantine/core";
-import {
-  IconFolder,
-  IconLogout,
-  IconSettings,
-  IconTransfer,
-  IconX,
-} from "@tabler/icons-react";
+import { IconFolder, IconLogout, IconSettings, IconTransfer, IconX } from "@tabler/icons-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { Logo } from "../logo";
 import { formatBytes } from "../format";
@@ -66,9 +60,7 @@ function NavRow({
         {icon}
       </span>
       <span className="xw-nav-label">{label}</span>
-      {count && count > 0 ? (
-        <span className="xw-nav-badge xw-numeric">{count}</span>
-      ) : null}
+      {count && count > 0 ? <span className="xw-nav-badge xw-numeric">{count}</span> : null}
     </>
   );
 

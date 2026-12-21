@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 const baseBoot = {
   path: "/README.md",
@@ -197,7 +197,7 @@ async function mount(boot = {}, options = {}) {
   `;
   window.matchMedia = (query) => ({
     matches: query.includes("prefers-reduced-motion")
-      ? options.reduced ?? false
+      ? (options.reduced ?? false)
       : query.includes("max-width")
         ? false
         : query.includes("min-width"),
@@ -239,7 +239,13 @@ describe("editor coverage edges", () => {
     expect(document.querySelector(".xw-status-pill").getAttribute("aria-label")).toBe("Read-only");
     expect(saveButton().disabled).toBe(true);
 
-    await mount({ content: "a\nb\nc", truncated: true, previewBytes: 1024, totalSize: 2048, cspNonce: "nonce" });
+    await mount({
+      content: "a\nb\nc",
+      truncated: true,
+      previewBytes: 1024,
+      totalSize: 2048,
+      cspNonce: "nonce",
+    });
     expect(document.body.textContent).toContain("Showing first 1.0 KB of 2.0 KB");
     expect(document.querySelector(".xw-editor-footer").textContent).toContain("2.0 KB");
     expect(view.state.options.extensions.length).toBeGreaterThan(0);
@@ -293,7 +299,12 @@ describe("editor coverage edges", () => {
   });
 
   it("shows the non-Error save fallback", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw "offline"; }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw "offline";
+      }),
+    );
     await mount();
     await setDoc("changed");
     await act(async () => saveButton().click());
@@ -362,14 +373,20 @@ describe("editor coverage edges", () => {
   it("shows the discard dialog on unsaved Back and navigates after Discard", async () => {
     vi.useFakeTimers();
     const assign = vi.fn();
-    vi.stubGlobal("location", { ...window.location, assign, href: "http://xwing.test/README.md?edit" });
+    vi.stubGlobal("location", {
+      ...window.location,
+      assign,
+      href: "http://xwing.test/README.md?edit",
+    });
     await mount();
     await setDoc("changed");
     const back = document.querySelector('a[href="/"], a[aria-label="Back to /"]');
     expect(back).not.toBeNull();
     await act(async () => back.click());
     await vi.waitFor(() => expect(document.querySelector(".mantine-Modal-content")).not.toBeNull());
-    expect(document.querySelector(".mantine-Modal-content").textContent).toContain("Discard unsaved changes?");
+    expect(document.querySelector(".mantine-Modal-content").textContent).toContain(
+      "Discard unsaved changes?",
+    );
     const cancel = [...document.querySelectorAll(".mantine-Modal-content button")].find(
       (button) => button.textContent.trim() === "Keep editing",
     );
@@ -389,7 +406,11 @@ describe("editor coverage edges", () => {
 
   it("leaves a clean editor directly and reacts to auth redirect events", async () => {
     const assign = vi.fn();
-    vi.stubGlobal("location", { ...window.location, assign, href: "http://xwing.test/README.md?edit" });
+    vi.stubGlobal("location", {
+      ...window.location,
+      assign,
+      href: "http://xwing.test/README.md?edit",
+    });
     await mount();
     const back = document.querySelector('a[href="/"], a[aria-label="Back to /"]');
     await act(async () => back.click());
@@ -410,7 +431,9 @@ describe("editor coverage edges", () => {
         },
       });
     });
-    await vi.waitFor(() => expect(document.querySelector(".xw-editor-footer").textContent).toContain("Ln 2, Col 3"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-editor-footer").textContent).toContain("Ln 2, Col 3"),
+    );
     expect(view.destroyed).toBeUndefined();
   });
 
@@ -432,7 +455,9 @@ describe("editor coverage edges", () => {
       expect(document.querySelector(".xw-editor-footer").textContent).toContain("Ln 2, Col 2"),
     );
     const patterns = (spy) =>
-      spy.mock.calls.map(([pattern]) => (pattern instanceof RegExp ? pattern.source : String(pattern)));
+      spy.mock.calls.map(([pattern]) =>
+        pattern instanceof RegExp ? pattern.source : String(pattern),
+      );
     expect(patterns(matchSpy)).not.toContain("\\r\\n");
     expect(patterns(matchSpy)).not.toContain("\\n");
     expect(patterns(matchSpy)).not.toContain("\\r");
@@ -442,7 +467,11 @@ describe("editor coverage edges", () => {
 
   it("ignores overlay Escape only while an overlay is open", async () => {
     const assign = vi.fn();
-    vi.stubGlobal("location", { ...window.location, assign, href: "http://xwing.test/README.md?edit" });
+    vi.stubGlobal("location", {
+      ...window.location,
+      assign,
+      href: "http://xwing.test/README.md?edit",
+    });
     const addedKeydownListeners = [];
     const originalAddEventListener = window.addEventListener.bind(window);
     vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
@@ -455,17 +484,23 @@ describe("editor coverage edges", () => {
     overlay.setAttribute("role", "menu");
     document.body.append(overlay);
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
       await new Promise((resolve) => window.setTimeout(resolve, 0));
     });
     expect(assign).not.toHaveBeenCalledWith("/");
     overlay.remove();
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }),
+      );
     });
     window.removeEventListener("keydown", addedKeydownListeners[0], true);
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
   });
@@ -479,9 +514,30 @@ describe("editor coverage edges", () => {
       permissions: { read: true, write: true, delete: true },
       upload: { chunkSize: 1024, parallelDefault: 2 },
       files: [
-        { name: "README.md", path: "/README.md", kind: "file", size: 27, modified: null, editable: true },
-        { name: "notes.txt", path: "/notes.txt", kind: "file", size: 12, modified: null, editable: true },
-        { name: "image.png", path: "/image.png", kind: "file", size: 12, modified: null, editable: false },
+        {
+          name: "README.md",
+          path: "/README.md",
+          kind: "file",
+          size: 27,
+          modified: null,
+          editable: true,
+        },
+        {
+          name: "notes.txt",
+          path: "/notes.txt",
+          kind: "file",
+          size: 12,
+          modified: null,
+          editable: true,
+        },
+        {
+          name: "image.png",
+          path: "/image.png",
+          kind: "file",
+          size: 12,
+          modified: null,
+          editable: false,
+        },
       ],
     };
     const fetchMock = vi.fn(async () => ({
@@ -494,14 +550,22 @@ describe("editor coverage edges", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount();
     await setDoc("changed");
-    await vi.waitFor(() => expect(document.querySelector(".xw-folder-files-list").textContent).toContain("notes.txt"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-folder-files-list").textContent).toContain("notes.txt"),
+    );
     expect(document.querySelector(".xw-folder-files-list").textContent).not.toContain("image.png");
     const current = document.querySelector('.xw-folder-file[aria-current="page"]');
     expect(current.textContent).toBe("README.md");
     const notes = [...document.querySelectorAll(".xw-folder-file")].find(
       (link) => link.textContent === "notes.txt",
     );
-    for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+    for (const init of [
+      { metaKey: true },
+      { ctrlKey: true },
+      { shiftKey: true },
+      { altKey: true },
+      { button: 1 },
+    ]) {
       const modified = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
       await act(async () => notes.dispatchEvent(modified));
       expect(modified.defaultPrevented).toBe(false);
@@ -509,7 +573,9 @@ describe("editor coverage edges", () => {
     }
     await act(async () => notes.click());
     await vi.waitFor(() => expect(document.querySelector(".mantine-Modal-content")).not.toBeNull());
-    expect(document.querySelector(".mantine-Modal-content").textContent).toContain("Discard unsaved changes?");
+    expect(document.querySelector(".mantine-Modal-content").textContent).toContain(
+      "Discard unsaved changes?",
+    );
   });
 
   it("toggles the folder files sidebar and cleans up on unmount", async () => {
@@ -518,7 +584,11 @@ describe("editor coverage edges", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await act(async () => toggle.click());
     await vi.waitFor(() =>
-      expect(document.querySelector('button[aria-label="Toggle folder files"]')?.getAttribute("aria-expanded")).toBe("false"),
+      expect(
+        document
+          .querySelector('button[aria-label="Toggle folder files"]')
+          ?.getAttribute("aria-expanded"),
+      ).toBe("false"),
     );
     window.__xwingEditorRoot.unmount();
     expect(view.destroyed).toBe(true);

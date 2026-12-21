@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 const alice = { username: "alice", permissions: { read: true, write: false, delete: false } };
 const bob = { username: "bob", permissions: { read: true, write: true, delete: true } };
@@ -110,7 +110,10 @@ function installFetch(overrides = {}) {
     }
     if (parsed.pathname === "/api/admin/users") {
       return json(
-        { users: overrides.users ?? [alice, bob], default: overrides.default ?? { read: true, write: false, delete: false } },
+        {
+          users: overrides.users ?? [alice, bob],
+          default: overrides.default ?? { read: true, write: false, delete: false },
+        },
         200,
         parsed.href,
       );
@@ -146,7 +149,11 @@ function installFetch(overrides = {}) {
       return json(
         {
           events: overrides.events ?? activityEvents,
-          summary: { event_count: (overrides.events ?? activityEvents).length, active_users: 2, by_user: [{ username: "alice", event_count: 6 }] },
+          summary: {
+            event_count: (overrides.events ?? activityEvents).length,
+            active_users: 2,
+            by_user: [{ username: "alice", event_count: 6 }],
+          },
         },
         200,
         parsed.href,
@@ -192,7 +199,9 @@ async function mount(tab = "", options = {}) {
   if (options.idle === null) delete document.body.dataset.authIdleTimeout;
   else document.body.dataset.authIdleTimeout = String(options.idle ?? 0);
   window.matchMedia = (query) => ({
-    matches: options.mobile ? query.includes("max-width") || query.includes("pointer: coarse") : query.includes("min-width"),
+    matches: options.mobile
+      ? query.includes("max-width") || query.includes("pointer: coarse")
+      : query.includes("min-width"),
     addEventListener() {},
     removeEventListener() {},
   });
@@ -208,7 +217,8 @@ async function mount(tab = "", options = {}) {
     <script id="admin-bootstrap" type="application/json">{"user":"admin","ldapConfigured":false}</script>
   `;
   const fetchHarness = installFetch(options.overrides ?? {});
-  const { notifications } = await import("../../frontend/node_modules/@mantine/notifications/esm/index.mjs");
+  const { notifications } =
+    await import("../../frontend/node_modules/@mantine/notifications/esm/index.mjs");
   notifications.clean();
   await act(async () => {
     await import("../../frontend/src/admin.tsx?admin-coverage");
@@ -223,8 +233,16 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
   globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
   const storage = makeStorage();
@@ -267,7 +285,9 @@ describe("admin coverage edges", () => {
     expect(document.body.textContent).toContain("Connections: 3 / 256 (HTTP + WebDAV)");
     expect(document.body.textContent).toContain("Volume Allocation (100.0 GB)");
     expect(document.body.textContent).toContain("60.0 GB available on /data");
-    expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe("Overview");
+    expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe(
+      "Overview",
+    );
   });
 
   it("shows a skeleton while overview metrics are pending, then replaces it", async () => {
@@ -299,11 +319,17 @@ describe("admin coverage edges", () => {
 
   it("visibly marks granted permissions in directory rows and the defaults footer", async () => {
     await mount("users");
-    await vi.waitFor(() => expect(document.querySelectorAll(".xw-pill[aria-label]").length).toBeGreaterThan(0));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll(".xw-pill[aria-label]").length).toBeGreaterThan(0),
+    );
 
     const pills = [...document.querySelectorAll(".xw-pill[aria-label]")];
-    expect(pills.find((pill) => pill.getAttribute("aria-label") === "Read: granted")?.textContent).toBe("✓ Read");
-    expect(pills.find((pill) => pill.getAttribute("aria-label") === "Write: revoked")?.textContent).toBe("Write");
+    expect(
+      pills.find((pill) => pill.getAttribute("aria-label") === "Read: granted")?.textContent,
+    ).toBe("✓ Read");
+    expect(
+      pills.find((pill) => pill.getAttribute("aria-label") === "Write: revoked")?.textContent,
+    ).toBe("Write");
 
     const footer = document.querySelector(".xw-table-card-foot");
     expect(footer.querySelector('[aria-label="Read: granted"]')?.textContent).toBe("✓ Read");
@@ -316,7 +342,9 @@ describe("admin coverage edges", () => {
 
     const edit = buttonByText("Edit");
     await act(async () => edit.click());
-    expect(document.querySelector("#user-form").getAttribute("aria-label")).toBe("Edit user: alice");
+    expect(document.querySelector("#user-form").getAttribute("aria-label")).toBe(
+      "Edit user: alice",
+    );
     expect(document.getElementById("username").value).toBe("alice");
 
     await clickButton("Clear");
@@ -324,7 +352,9 @@ describe("admin coverage edges", () => {
 
     await act(async () => setInputValue(document.getElementById("username"), "   "));
     await act(async () => {
-      document.getElementById("user-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      document
+        .getElementById("user-form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() =>
       expect(document.querySelector("#user-form-error").textContent).toBe("Enter a username."),
@@ -334,15 +364,21 @@ describe("admin coverage edges", () => {
 
     await act(async () => setInputValue(document.getElementById("username"), "alice/bob"));
     await act(async () => {
-      document.getElementById("user-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      document
+        .getElementById("user-form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() =>
-      expect(document.querySelector("#user-form-error").textContent).toBe("A username cannot contain a slash."),
+      expect(document.querySelector("#user-form-error").textContent).toBe(
+        "A username cannot contain a slash.",
+      ),
     );
 
     await act(async () => setInputValue(document.getElementById("username"), "carol"));
     await clickButton("Save user");
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "POST /api/admin/users")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/admin/users")).toBe(true),
+    );
     await vi.waitFor(() => expect(document.getElementById("username").value).toBe(""));
     expect(document.querySelector(".xw-toast").textContent).toContain("Saved carol");
     expect(document.querySelector("#user-form-error")).toBeNull();
@@ -353,7 +389,9 @@ describe("admin coverage edges", () => {
     const dialog = await waitForModal();
     expect(dialog.getAttribute("role")).toBe("alertdialog");
     expect(dialog.textContent).toContain("Remove alice?");
-    await vi.waitFor(() => expect(dialog.querySelector("button[data-autofocus]").textContent).toBe("Cancel"));
+    await vi.waitFor(() =>
+      expect(dialog.querySelector("button[data-autofocus]").textContent).toBe("Cancel"),
+    );
     await clickButton("Remove user", dialog);
     await vi.waitFor(() =>
       expect(calls.some((call) => call.key === "DELETE /api/admin/users/alice")).toBe(true),
@@ -377,41 +415,60 @@ describe("admin coverage edges", () => {
 
     await vi.waitFor(() => expect(document.body.textContent).toContain("Directory (users.yaml)"));
     await act(async () => setInputValue(document.getElementById("username"), "z2"));
-    fetchMock.mockImplementationOnce(async (input) => json({ restart_required: true }, 200, String(input)));
+    fetchMock.mockImplementationOnce(async (input) =>
+      json({ restart_required: true }, 200, String(input)),
+    );
     await clickButton("Save user");
     await vi.waitFor(() =>
-      expect(document.querySelector(".xw-toast").textContent).toContain("Restart X-wing to apply LDAP access changes."),
+      expect(document.querySelector(".xw-toast").textContent).toContain(
+        "Restart X-wing to apply LDAP access changes.",
+      ),
     );
   });
 
   it("supports trash selection, row restore, delete permanently, restore selected and empty trash", async () => {
     const { calls } = await mount("trash");
     await vi.waitFor(() =>
-      expect(document.querySelectorAll('input[aria-label^="Select trash transaction for"]')).toHaveLength(2),
+      expect(
+        document.querySelectorAll('input[aria-label^="Select trash transaction for"]'),
+      ).toHaveLength(2),
     );
     expect(document.body.textContent).toContain("Recoverable Trash (3 items)");
-    expect(buttons().find((button) => button.textContent.trim().startsWith("Restore selected")).disabled).toBe(true);
+    expect(
+      buttons().find((button) => button.textContent.trim().startsWith("Restore selected")).disabled,
+    ).toBe(true);
 
-    const firstSelection = document.querySelector('input[aria-label^="Select trash transaction for /one.txt"]');
+    const firstSelection = document.querySelector(
+      'input[aria-label^="Select trash transaction for /one.txt"]',
+    );
     await act(async () => firstSelection.click());
     await vi.waitFor(() => expect(buttonByText("Restore selected (1)")).toBeTruthy());
 
     const rowRestore = buttons().find(
-      (button) => button.textContent.trim() === "Restore" && !button.closest(".mantine-Modal-content"),
+      (button) =>
+        button.textContent.trim() === "Restore" && !button.closest(".mantine-Modal-content"),
     );
     await act(async () => rowRestore.click());
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "POST /api/admin/trash/tx-one/restore")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/admin/trash/tx-one/restore")).toBe(true),
+    );
 
     await clickButton("Restore selected (1)");
     let dialog = await waitForModal();
     expect(dialog.textContent).toContain("Restore 1 selected transaction?");
     await clickButton("Restore selected", dialog);
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "POST /api/admin/trash/restore")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/admin/trash/restore")).toBe(true),
+    );
 
-    const menuButton = document.querySelector('button[aria-label="Actions for trash deleted by alice"]');
+    const menuButton = document.querySelector(
+      'button[aria-label="Actions for trash deleted by alice"]',
+    );
     await act(async () => menuButton.click());
     const menuItem = await vi.waitFor(() => {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent.includes("Delete permanently"));
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+        node.textContent.includes("Delete permanently"),
+      );
       expect(item).toBeTruthy();
       return item;
     });
@@ -419,13 +476,17 @@ describe("admin coverage edges", () => {
     dialog = await waitForModal();
     expect(dialog.textContent).toContain("Delete trash permanently?");
     await clickButton("Delete permanently", dialog);
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "DELETE /api/admin/trash/tx-one")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "DELETE /api/admin/trash/tx-one")).toBe(true),
+    );
 
     await clickButton("Empty trash");
     dialog = await waitForModal();
     expect(dialog.textContent).toContain("Empty trash permanently?");
     await clickButton("Empty trash", dialog);
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "DELETE /api/admin/trash")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "DELETE /api/admin/trash")).toBe(true),
+    );
   });
 
   it("renders an empty trash state", async () => {
@@ -437,12 +498,9 @@ describe("admin coverage edges", () => {
   it("exposes activity details shapes, unknown method labels and status chips", async () => {
     await mount("activity");
     await vi.waitFor(() => expect(document.querySelectorAll(".xw-action-chip")).toHaveLength(4));
-    expect([...document.querySelectorAll(".xw-action-chip")].map((chip) => chip.textContent)).toEqual([
-      "Uploaded",
-      "Saved user",
-      "Moved selected items to trash",
-      "custom thing",
-    ]);
+    expect(
+      [...document.querySelectorAll(".xw-action-chip")].map((chip) => chip.textContent),
+    ).toEqual(["Uploaded", "Saved user", "Moved selected items to trash", "custom thing"]);
     const detailButtons = [...document.querySelectorAll('button[aria-label^="Show 2 paths for"]')];
     expect(detailButtons).toHaveLength(1);
     await act(async () => detailButtons[0].click());
@@ -458,12 +516,17 @@ describe("admin coverage edges", () => {
       setInputValue(document.getElementById("activity-since"), "2026-08-01");
     });
     await act(async () => {
-      document.getElementById("activity-filter").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      document
+        .getElementById("activity-filter")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => {
       const request = fetchMock.mock.calls
         .map(([input]) => new URL(String(input), window.location.origin))
-        .find((url) => url.pathname === "/api/admin/activity" && url.searchParams.get("username") === "alice");
+        .find(
+          (url) =>
+            url.pathname === "/api/admin/activity" && url.searchParams.get("username") === "alice",
+        );
       expect(request).toBeTruthy();
       expect(request.searchParams.get("since")).toBe("2026-08-01T00:00:00+00:00");
       expect(request.searchParams.get("scope")).toBe("file");
@@ -479,9 +542,13 @@ describe("admin coverage edges", () => {
     let dialog = await waitForModal();
     await vi.waitFor(() => expect(dialog.getAttribute("role")).toBe("alertdialog"));
     expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
-    expect(document.getElementById("audit-retention").getAttribute("aria-describedby")).toBe("audit-retention-unit");
+    expect(document.getElementById("audit-retention").getAttribute("aria-describedby")).toBe(
+      "audit-retention-unit",
+    );
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     await vi.waitFor(() => expect(modal()).toBeNull());
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
@@ -490,9 +557,13 @@ describe("admin coverage edges", () => {
     dialog = await waitForModal();
     await clickButton("Purge history", dialog);
     await vi.waitFor(() =>
-      expect(calls.some((call) => call.key === "DELETE /api/admin/activity?older_than_days=90")).toBe(true),
+      expect(
+        calls.some((call) => call.key === "DELETE /api/admin/activity?older_than_days=90"),
+      ).toBe(true),
     );
-    await vi.waitFor(() => expect(document.querySelector(".xw-toast").textContent).toContain("Purged 3 audit events."));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-toast").textContent).toContain("Purged 3 audit events."),
+    );
   });
 
   it("validates the purge retention value before sending a request", async () => {
@@ -512,7 +583,9 @@ describe("admin coverage edges", () => {
   it("navigates tabs through history and responds to popstate", async () => {
     await mount("overview");
     await vi.waitFor(() => expect(document.querySelectorAll(".metric-card")).toHaveLength(4));
-    const usersTab = [...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === "Users");
+    const usersTab = [...document.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "Users",
+    );
     await act(async () => usersTab.click());
     await vi.waitFor(() => expect(window.location.search).toBe("?tab=users"));
     await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());
@@ -522,7 +595,9 @@ describe("admin coverage edges", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     await vi.waitFor(() =>
-      expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe("Activity"),
+      expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe(
+        "Activity",
+      ),
     );
   });
 
@@ -546,7 +621,9 @@ describe("admin coverage edges", () => {
         "GET /api/admin/metrics": { status: 500, body: { detail: "metrics exploded" } },
       },
     });
-    await vi.waitFor(() => expect(document.querySelector(".admin-fatal")).not.toBeNull(), { timeout: 4000 });
+    await vi.waitFor(() => expect(document.querySelector(".admin-fatal")).not.toBeNull(), {
+      timeout: 4000,
+    });
     expect(document.body.textContent).toContain("Admin console unavailable");
     expect(document.body.textContent).toContain("metrics exploded");
     expect(document.querySelector('a[href="/"]').textContent).toContain("Return to files");
@@ -557,20 +634,32 @@ describe("admin coverage edges", () => {
       overrides: {
         "GET /api/admin/activity": async () => {
           if (failNext) return json({ detail: "refresh broke" }, 500);
-          return json({ events: activityEvents, summary: { event_count: 4, active_users: 1, by_user: [] } });
+          return json({
+            events: activityEvents,
+            summary: { event_count: 4, active_users: 1, by_user: [] },
+          });
         },
       },
     });
     await vi.waitFor(() => expect(buttonByText("Refresh")).toBeTruthy());
     failNext = true;
     await clickButton("Refresh");
-    await vi.waitFor(() => expect(document.querySelector(".xw-toast")?.textContent).toContain("refresh broke"), { timeout: 5000 });
+    await vi.waitFor(
+      () => expect(document.querySelector(".xw-toast")?.textContent).toContain("refresh broke"),
+      { timeout: 5000 },
+    );
   });
 
   it("announces the loaded view and exposes the active tab with aria-selected", async () => {
     await mount("activity");
-    await vi.waitFor(() => expect(document.querySelector("#admin-status").textContent).toBe("Activity loaded: 4 events."));
-    expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe("Activity");
+    await vi.waitFor(() =>
+      expect(document.querySelector("#admin-status").textContent).toBe(
+        "Activity loaded: 4 events.",
+      ),
+    );
+    expect(document.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe(
+      "Activity",
+    );
     expect(document.querySelectorAll('[role="tab"]')).toHaveLength(4);
   });
 

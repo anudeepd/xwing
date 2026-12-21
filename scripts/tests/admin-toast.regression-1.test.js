@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -47,8 +47,16 @@ function fetchMock(purge) {
 describe("admin toast shape", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
@@ -102,7 +110,9 @@ describe("admin toast shape", () => {
     });
     expect(timer.style.animationPlayState).toBe("paused");
     await act(async () => {
-      toast.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+      toast.dispatchEvent(
+        new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }),
+      );
     });
     expect(timer.style.animationPlayState).toBe("running");
   });

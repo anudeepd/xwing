@@ -13,7 +13,13 @@ export interface InspectorDrawerProps {
 }
 
 /** One labelled property row used by the file inspector and drawers. */
-export function PropertyRow({ label, value }: { label: ReactNode; value: ReactNode }): React.JSX.Element {
+export function PropertyRow({
+  label,
+  value,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+}): React.JSX.Element {
   return (
     <Group
       justify="space-between"
@@ -92,8 +98,18 @@ export function InspectorDrawer({
       padding="lg"
       transitionProps={
         mobile
-          ? { duration: 180, exitDuration: 140, timingFunction: "ease-out", transition: sheetBottomTransition }
-          : { duration: 160, exitDuration: 120, timingFunction: "ease-out", transition: drawerRightTransition }
+          ? {
+              duration: 180,
+              exitDuration: 140,
+              timingFunction: "ease-out",
+              transition: sheetBottomTransition,
+            }
+          : {
+              duration: 160,
+              exitDuration: 120,
+              timingFunction: "ease-out",
+              transition: drawerRightTransition,
+            }
       }
       classNames={{ content: "xw-inspector-drawer" }}
     >
@@ -117,4 +133,3 @@ export function InspectorDrawer({
     </Drawer.Root>
   );
 }
-

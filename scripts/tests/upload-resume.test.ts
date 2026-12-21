@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 
 import {
   clearResumeSession,
@@ -43,15 +43,20 @@ describe("upload resume storage", () => {
   it("round-trips a session and clears it", () => {
     storage = new MemoryStorage();
     const subject = file();
-    saveResumeSession(subject, "/docs", {
-      uploadKey: "key-123",
-      uploadId: "upload-123",
-      ranges: [[0, 4]],
-      chunkSize: 4,
-      concurrency: 1,
-      size: 8,
-      transport: "multipart_post",
-    }, storage);
+    saveResumeSession(
+      subject,
+      "/docs",
+      {
+        uploadKey: "key-123",
+        uploadId: "upload-123",
+        ranges: [[0, 4]],
+        chunkSize: 4,
+        concurrency: 1,
+        size: 8,
+        transport: "multipart_post",
+      },
+      storage,
+    );
     expect(loadResumeSession(subject, "/docs", storage)).toMatchObject({
       uploadKey: "key-123",
       uploadId: "upload-123",
@@ -84,22 +89,32 @@ describe("upload resume storage", () => {
   it("keeps different destinations separate", () => {
     storage = new MemoryStorage();
     const subject = file();
-    saveResumeSession(subject, "/a", {
-      uploadKey: "a",
-      uploadId: "a",
-      ranges: [],
-      chunkSize: 4,
-      concurrency: 1,
-      size: 8,
-    }, storage);
-    saveResumeSession(subject, "/b", {
-      uploadKey: "b",
-      uploadId: "b",
-      ranges: [],
-      chunkSize: 4,
-      concurrency: 1,
-      size: 8,
-    }, storage);
+    saveResumeSession(
+      subject,
+      "/a",
+      {
+        uploadKey: "a",
+        uploadId: "a",
+        ranges: [],
+        chunkSize: 4,
+        concurrency: 1,
+        size: 8,
+      },
+      storage,
+    );
+    saveResumeSession(
+      subject,
+      "/b",
+      {
+        uploadKey: "b",
+        uploadId: "b",
+        ranges: [],
+        chunkSize: 4,
+        concurrency: 1,
+        size: 8,
+      },
+      storage,
+    );
     expect(loadResumeSession(subject, "/a", storage)?.uploadKey).toBe("a");
     expect(loadResumeSession(subject, "/b", storage)?.uploadKey).toBe("b");
   });
@@ -107,9 +122,7 @@ describe("upload resume storage", () => {
   it("covers a zero modification time and default storage", () => {
     storage = new MemoryStorage();
     const subject = file("zero.bin", 0, 0);
-    expect(resumeRecordKey(subject, "/")).toBe(
-      "xwing.upload.v2.%2F|zero.bin|0|0",
-    );
+    expect(resumeRecordKey(subject, "/")).toBe("xwing.upload.v2.%2F|zero.bin|0|0");
 
     const descriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
     Object.defineProperty(window, "localStorage", {
@@ -202,14 +215,19 @@ describe("upload resume storage", () => {
       JSON.stringify({ savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }),
     );
     storage.setItem("xwing.upload.v2.corrupt", "{bad");
-    saveResumeSession(subject, "/", {
-      uploadKey: "new",
-      uploadId: "new",
-      ranges: [],
-      chunkSize: 4,
-      concurrency: 1,
-      size: 8,
-    }, storage);
+    saveResumeSession(
+      subject,
+      "/",
+      {
+        uploadKey: "new",
+        uploadId: "new",
+        ranges: [],
+        chunkSize: 4,
+        concurrency: 1,
+        size: 8,
+      },
+      storage,
+    );
     expect(storage.getItem("xwing.upload.v2.expired")).toBeNull();
     expect(storage.getItem("xwing.upload.v2.corrupt")).toBeNull();
     expect(loadResumeSession(subject, "/", storage)?.uploadKey).toBe("new");
@@ -219,20 +237,25 @@ describe("upload resume storage", () => {
     storage = new MemoryStorage();
     const keys = [null, "xwing.upload.v2.missing", "xwing.upload.v2.zero"];
     Object.defineProperty(storage, "length", { get: () => keys.length });
-    vi.spyOn(storage, "key").mockImplementation(index => keys[index] ?? null);
-    vi.spyOn(storage, "getItem").mockImplementation(key =>
+    vi.spyOn(storage, "key").mockImplementation((index) => keys[index] ?? null);
+    vi.spyOn(storage, "getItem").mockImplementation((key) =>
       key === "xwing.upload.v2.zero" ? JSON.stringify({ savedAt: 0 }) : null,
     );
     const removeItem = vi.spyOn(storage, "removeItem");
 
-    saveResumeSession(file(), "/", {
-      uploadKey: "new",
-      uploadId: "new",
-      ranges: [],
-      chunkSize: 4,
-      concurrency: 1,
-      size: 8,
-    }, storage);
+    saveResumeSession(
+      file(),
+      "/",
+      {
+        uploadKey: "new",
+        uploadId: "new",
+        ranges: [],
+        chunkSize: 4,
+        concurrency: 1,
+        size: 8,
+      },
+      storage,
+    );
 
     expect(removeItem).toHaveBeenCalledWith("xwing.upload.v2.missing");
     expect(removeItem).toHaveBeenCalledWith("xwing.upload.v2.zero");

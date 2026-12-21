@@ -66,54 +66,54 @@ export function ConfirmModal({
       classNames={{ content: "xw-modal-surface" }}
     >
       <Stack gap="md">
-          {children !== undefined && children !== null ? (
-            typeof children === "string" || typeof children === "number" ? (
-              <Text size="sm" c="var(--xw-text-sec)" style={{ textWrap: "pretty" }}>
-                {children}
-              </Text>
-            ) : (
-              <Box className="xw-confirm-content">{children}</Box>
-            )
-          ) : null}
-          <Group justify="flex-end" gap="xs">
-            <MotionPress>
-              <Button
-                variant="default"
-                onClick={onClose}
-                disabled={loading}
-                data-autofocus
-                styles={{
-                  root: {
-                    background: "var(--xw-raised)",
-                    borderColor: "var(--xw-border)",
-                    color: "var(--xw-text)",
-                  },
-                }}
-              >
-                {cancelLabel}
-              </Button>
-            </MotionPress>
-            <MotionPress>
-              <Button
-                onClick={onConfirm}
-                loading={loading}
-                {...(danger
-                  ? {
-                      styles: {
-                        root: {
-                          background: "var(--xw-danger-solid)",
-                          borderColor: "var(--xw-danger-solid)",
-                          color: "#ffffff",
-                        },
+        {children !== undefined && children !== null ? (
+          typeof children === "string" || typeof children === "number" ? (
+            <Text size="sm" c="var(--xw-text-sec)" style={{ textWrap: "pretty" }}>
+              {children}
+            </Text>
+          ) : (
+            <Box className="xw-confirm-content">{children}</Box>
+          )
+        ) : null}
+        <Group justify="flex-end" gap="xs">
+          <MotionPress>
+            <Button
+              variant="default"
+              onClick={onClose}
+              disabled={loading}
+              data-autofocus
+              styles={{
+                root: {
+                  background: "var(--xw-raised)",
+                  borderColor: "var(--xw-border)",
+                  color: "var(--xw-text)",
+                },
+              }}
+            >
+              {cancelLabel}
+            </Button>
+          </MotionPress>
+          <MotionPress>
+            <Button
+              onClick={onConfirm}
+              loading={loading}
+              {...(danger
+                ? {
+                    styles: {
+                      root: {
+                        background: "var(--xw-danger-solid)",
+                        borderColor: "var(--xw-danger-solid)",
+                        color: "#ffffff",
                       },
-                    }
-                  : {})}
-              >
-                {confirmLabel}
-              </Button>
-            </MotionPress>
-          </Group>
-        </Stack>
+                    },
+                  }
+                : {})}
+            >
+              {confirmLabel}
+            </Button>
+          </MotionPress>
+        </Group>
+      </Stack>
     </Modal>
   );
 }

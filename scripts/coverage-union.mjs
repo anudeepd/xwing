@@ -9,10 +9,10 @@
 // source, not of the build artifacts.
 //
 // Usage:
-//   node scripts/coverage-union.mjs coverage-default.json coverage-ldap.json \
+//   bun scripts/coverage-union.mjs coverage-default.json coverage-ldap.json \
 //     --root "$PWD" --min-lines 100 --min-branches 100 \
 //     --merged target/coverage.json --lcov coverage/rust-lcov.info
-//   node scripts/coverage-union.mjs target/coverage.json --missing
+//   bun scripts/coverage-union.mjs target/coverage.json --missing
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -107,7 +107,10 @@ for (const [name, file] of merged) {
   }
   for (const [key, counts] of file.branches) {
     const [line] = key.split(":");
-    for (const [outcome, count] of [["true", counts[0]], ["false", counts[1]]]) {
+    for (const [outcome, count] of [
+      ["true", counts[0]],
+      ["false", counts[1]],
+    ]) {
       branchesTotal += 1;
       if (count > 0) branchesCovered += 1;
       else missingBranches.push([name, Number(line), outcome]);
@@ -116,13 +119,10 @@ for (const [name, file] of merged) {
 }
 
 missingLines.sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
-missingBranches.sort(
-  (a, b) => a[0].localeCompare(b[0]) || a[1] - b[1] || a[2].localeCompare(b[2]),
-);
+missingBranches.sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1] || a[2].localeCompare(b[2]));
 
 const linePercent = linesTotal === 0 ? 100 : (100 * linesCovered) / linesTotal;
-const branchPercent =
-  branchesTotal === 0 ? 100 : (100 * branchesCovered) / branchesTotal;
+const branchPercent = branchesTotal === 0 ? 100 : (100 * branchesCovered) / branchesTotal;
 
 if (mergedPath) {
   const data = [...merged].map(([filename, file]) => ({

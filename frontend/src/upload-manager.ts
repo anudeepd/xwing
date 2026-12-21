@@ -1,26 +1,10 @@
 import type { Parallelism } from "./types";
-import {
-  SpeedTracker,
-  UploadClient,
-  UploadState,
-  newUploadKey,
-  uploadFile,
-} from "./upload-engine";
-import {
-  clearResumeSession,
-  loadResumeSession,
-  saveResumeSession,
-} from "./upload-resume";
+import { SpeedTracker, UploadClient, UploadState, newUploadKey, uploadFile } from "./upload-engine";
+import { clearResumeSession, loadResumeSession, saveResumeSession } from "./upload-resume";
 import { noteAuthActivity } from "./shared.js";
 
 export type UploadStatus =
-  | "queued"
-  | "preparing"
-  | "uploading"
-  | "retrying"
-  | "completed"
-  | "failed"
-  | "cancelled";
+  "queued" | "preparing" | "uploading" | "retrying" | "completed" | "failed" | "cancelled";
 
 /**
  * Server-side phase of the current request, so the panel can say what the
@@ -92,7 +76,7 @@ function uploadId(): string {
   }
   if (crypto && typeof crypto.getRandomValues === "function") {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const suffix = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
     return `${timestamp}-${suffix}`;
   }
   fallbackUploadId += 1;
@@ -138,8 +122,12 @@ export class UploadManager {
 
   constructor(
     private readonly fetcher: Fetch = globalThis.fetch.bind(globalThis),
-    private readonly requestFrame: (callback: FrameRequestCallback) => number = globalThis.requestAnimationFrame.bind(globalThis),
-    private readonly cancelFrame: (handle: number) => void = globalThis.cancelAnimationFrame.bind(globalThis),
+    private readonly requestFrame: (
+      callback: FrameRequestCallback,
+    ) => number = globalThis.requestAnimationFrame.bind(globalThis),
+    private readonly cancelFrame: (handle: number) => void = globalThis.cancelAnimationFrame.bind(
+      globalThis,
+    ),
     private readonly storage: Storage | null | undefined = undefined,
   ) {}
 
@@ -172,7 +160,7 @@ export class UploadManager {
       const finalDestination = this.destinationFor(relativePath, destination);
       if (
         [...this.items.values()].some(
-          item =>
+          (item) =>
             item.resumeDestination === finalDestination &&
             item.name === file.name &&
             item.size === file.size &&
@@ -263,14 +251,14 @@ export class UploadManager {
   }
 
   hasActive(): boolean {
-    return [...this.items.values()].some(item =>
+    return [...this.items.values()].some((item) =>
       ["queued", "preparing", "uploading", "retrying"].includes(item.status),
     );
   }
 
   private async prepareQueued(): Promise<void> {
-    const queued = [...this.items.values()].filter(item => item.status === "queued");
-    await Promise.all(queued.map(item => this.run(item)));
+    const queued = [...this.items.values()].filter((item) => item.status === "queued");
+    await Promise.all(queued.map((item) => this.run(item)));
   }
 
   /**
@@ -321,15 +309,20 @@ export class UploadManager {
           onSession: (session: UploadSession) => {
             session.uploadKey = item.uploadKey;
             item.session = session;
-            saveResumeSession(item.file, item.resumeDestination, {
-              uploadKey: item.uploadKey,
-              uploadId: session.uploadId,
-              ranges: session.ranges,
-              chunkSize: session.chunkSize,
-              concurrency: session.concurrency,
-              size: session.size,
-              transport: session.transport ?? null,
-            }, this.storage);
+            saveResumeSession(
+              item.file,
+              item.resumeDestination,
+              {
+                uploadKey: item.uploadKey,
+                uploadId: session.uploadId,
+                ranges: session.ranges,
+                chunkSize: session.chunkSize,
+                concurrency: session.concurrency,
+                size: session.size,
+                transport: session.transport ?? null,
+              },
+              this.storage,
+            );
           },
           onRetry: (retry: { code: string; message: string; transport?: string | null }) => {
             noteAuthActivity();
@@ -370,9 +363,7 @@ export class UploadManager {
 
   private destinationFor(relativePath: string, base: string): string {
     const directoryParts = relativePath.split("/").slice(0, -1);
-    return directoryParts.length
-      ? `${base.replace(/\/$/, "")}/${directoryParts.join("/")}`
-      : base;
+    return directoryParts.length ? `${base.replace(/\/$/, "")}/${directoryParts.join("/")}` : base;
   }
 
   private applyState(item: InternalItem, state: string): void {
@@ -392,7 +383,10 @@ export class UploadManager {
     const baseSegments = base.split("/").filter(Boolean);
     const segments = path.split("/").filter(Boolean);
     for (let index = baseSegments.length; index < segments.length; index += 1) {
-      const target = `/${segments.slice(0, index + 1).map(encodeURIComponent).join("/")}/`;
+      const target = `/${segments
+        .slice(0, index + 1)
+        .map(encodeURIComponent)
+        .join("/")}/`;
       const response = await this.fetchWithRetry(target, { method: "MKCOL", signal });
       if (!response.ok && response.status !== 405) {
         throw new Error(`Could not create folder (${response.status})`);
@@ -401,11 +395,7 @@ export class UploadManager {
     }
   }
 
-  private async fetchWithRetry(
-    url: string,
-    init: RequestInit,
-    attempts = 3,
-  ): Promise<Response> {
+  private async fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
@@ -413,12 +403,10 @@ export class UploadManager {
       } catch (error) {
         lastError = error;
         if (init.signal?.aborted || attempt >= attempts) break;
-        await new Promise(resolve => setTimeout(resolve, 200 * attempt));
+        await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
       }
     }
-    throw lastError instanceof Error
-      ? lastError
-      : new Error("Could not reach the server");
+    throw lastError instanceof Error ? lastError : new Error("Could not reach the server");
   }
 
   private reportDiagnostics(item: InternalItem, event: string): void {
@@ -459,7 +447,7 @@ export class UploadManager {
   }
 
   private publish(): void {
-    const items: UploadItem[] = [...this.items.values()].map(item => {
+    const items: UploadItem[] = [...this.items.values()].map((item) => {
       const published: UploadItem = {
         id: item.id,
         name: item.name,
@@ -478,7 +466,7 @@ export class UploadManager {
     });
     this.snapshot = {
       items,
-      active: items.filter(item =>
+      active: items.filter((item) =>
         ["queued", "preparing", "uploading", "retrying"].includes(item.status),
       ).length,
       parallel: this.parallel,

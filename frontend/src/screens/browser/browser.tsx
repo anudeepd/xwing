@@ -40,12 +40,7 @@ import {
   IconUpload,
   IconX,
 } from "@tabler/icons-react";
-import {
-  keepPreviousData,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { RowSelectionState } from "@tanstack/react-table";
 
 import { AppNavbar, type NavTarget } from "../../components/app-navbar";
@@ -95,11 +90,7 @@ import { FileGlyph } from "./file-visual";
 import { FileGrid } from "./file-grid";
 import { BrowserHeader, BrowserMobileFilters, crumbLabel } from "./header";
 import { readSort, writeSort } from "./sort-preference";
-import {
-  InspectorActions,
-  InspectorPane,
-  InspectorSummary,
-} from "./inspector";
+import { InspectorActions, InspectorPane, InspectorSummary } from "./inspector";
 import { readView, writeView, type ViewMode } from "./view";
 import { UploadBar, UploadsDrawer } from "./uploads";
 import { drawerLeftTransition } from "../../theme";
@@ -204,7 +195,13 @@ function SortHeader({
       w="100%"
       c={entry ? "var(--xw-text-sec)" : "var(--xw-text-muted)"}
     >
-      <Group gap={4} wrap="nowrap" align="center" justify={end ? "flex-end" : "flex-start"} w="100%">
+      <Group
+        gap={4}
+        wrap="nowrap"
+        align="center"
+        justify={end ? "flex-end" : "flex-start"}
+        w="100%"
+      >
         {label}
         {glyph}
         {entry && sort.length > 1 ? <span className="xw-sort-rank">{index + 1}</span> : null}
@@ -213,11 +210,24 @@ function SortHeader({
   );
 }
 
-function SwitchVeil({ active, label }: { active: boolean; label: string }): React.JSX.Element | null {
+function SwitchVeil({
+  active,
+  label,
+}: {
+  active: boolean;
+  label: string;
+}): React.JSX.Element | null {
   if (!active) return null;
   return (
     <Overlay fixed center backgroundOpacity={0.35} zIndex={450}>
-      <Paper className="xw-panel-surface" radius="md" px="md" py={8} role="status" aria-label={label}>
+      <Paper
+        className="xw-panel-surface"
+        radius="md"
+        px="md"
+        py={8}
+        role="status"
+        aria-label={label}
+      >
         <Group gap="xs" wrap="nowrap">
           <span className="xw-spinner-dot" aria-hidden="true" />
           <Text size="xs" fw={500}>
@@ -266,7 +276,13 @@ function FileRowMenu({
         </Menu.Target>
         <Menu.Dropdown>
           <Menu.Item
-            leftSection={directoryItem ? <IconFolderPlus size={14} aria-hidden /> : <IconExternalLink size={14} aria-hidden />}
+            leftSection={
+              directoryItem ? (
+                <IconFolderPlus size={14} aria-hidden />
+              ) : (
+                <IconExternalLink size={14} aria-hidden />
+              )
+            }
             onClick={() => onOpen(file)}
           >
             {directoryItem ? "Open folder" : file.editable ? "Open in Editor" : "Download file"}
@@ -360,7 +376,9 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   const pendingDrop = useRef<PendingDrop | null>(null);
   const selectionAnchor = useRef<string | null>(null);
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const pendingFocus = useRef<{ kind: "path"; path: string | null } | { kind: "name"; name: string } | null>(null);
+  const pendingFocus = useRef<
+    { kind: "path"; path: string | null } | { kind: "name"; name: string } | null
+  >(null);
   const refreshFailureCount = useRef(0);
   const mkdirLock = useRef(false);
   const renameLock = useRef(false);
@@ -456,11 +474,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   });
 
   const updateQuery = (value: string): void => {
-    if (
-      query === "" &&
-      value === "/" &&
-      performance.now() <= suppressSlashUntil.current
-    ) {
+    if (query === "" && value === "/" && performance.now() <= suppressSlashUntil.current) {
       suppressSlashUntil.current = 0;
       if (searchInput.current) searchInput.current.value = "";
       return;
@@ -533,7 +547,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   }, [pageLeaving]);
 
   const spaActivate = (event: React.MouseEvent, run: () => void): void => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+      return;
     event.preventDefault();
     run();
   };
@@ -551,10 +566,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const totalSize = useMemo(
     () =>
-      directory.files.reduce(
-        (sum, file) => sum + (file.kind === "file" ? (file.size ?? 0) : 0),
-        0,
-      ),
+      directory.files.reduce((sum, file) => sum + (file.kind === "file" ? (file.size ?? 0) : 0), 0),
     [directory.files],
   );
 
@@ -604,11 +616,17 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     pendingFocus.current = null;
     const frame = requestAnimationFrame(() => {
       const rows = [...document.querySelectorAll<HTMLElement>("tbody tr[data-row-index]")];
-      const match = pending.kind === "name"
-        ? rows.find((row) => row.querySelector<HTMLElement>("[data-name]")?.dataset.name === pending.name)
-        : pending.path
-          ? rows.find((row) => row.querySelector<HTMLElement>("[data-path]")?.dataset.path === pending.path)
-          : undefined;
+      const match =
+        pending.kind === "name"
+          ? rows.find(
+              (row) => row.querySelector<HTMLElement>("[data-name]")?.dataset.name === pending.name,
+            )
+          : pending.path
+            ? rows.find(
+                (row) =>
+                  row.querySelector<HTMLElement>("[data-path]")?.dataset.path === pending.path,
+              )
+            : undefined;
       const target = match ?? rows[0];
       if (target) {
         setActiveRowId(target.querySelector<HTMLElement>("[data-path]")?.dataset.path ?? null);
@@ -704,10 +722,13 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     for (const item of newlyCompleted) completedUploads.current.add(item.id);
     if (!newlyCompleted.some((item) => item.destination === directory.path)) return;
     window.clearTimeout(autoRefreshTimer.current!);
-    autoRefreshTimer.current = window.setTimeout(() => {
-      autoRefreshTimer.current = null;
-      void refetch();
-    }, prefersReducedMotion() ? 0 : 140);
+    autoRefreshTimer.current = window.setTimeout(
+      () => {
+        autoRefreshTimer.current = null;
+        void refetch();
+      },
+      prefersReducedMotion() ? 0 : 140,
+    );
   }, [directory.path, upload.items, refetch]);
 
   useEffect(() => () => window.clearTimeout(autoRefreshTimer.current!), []);
@@ -781,7 +802,10 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   const queueFiles = (list: FileList | File[]): void => {
     if (!directory.permissions.write) return;
     if (!list.length) {
-      addToast("That selection contained no files. Try again, or drag the file into the page.", "error");
+      addToast(
+        "That selection contained no files. Try again, or drag the file into the page.",
+        "error",
+      );
       return;
     }
     uploadManager.add(Array.from(list), directory.path, directory.upload.chunkSize);
@@ -817,7 +841,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       clearDropFeedback();
       if (!directory.permissions.write) return;
       if (drop) uploadManager.add(drop.entries, directory.path, directory.upload.chunkSize);
-      else if (dropped.length) uploadManager.add(dropped, directory.path, directory.upload.chunkSize);
+      else if (dropped.length)
+        uploadManager.add(dropped, directory.path, directory.upload.chunkSize);
     },
     [clearDropFeedback, directory.path, directory.permissions.write, directory.upload.chunkSize],
   );
@@ -919,7 +944,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const submitRename = async (rawName: string): Promise<void> => {
     const current = dialog;
-    if (!current || current.kind !== "rename" || renameMutation.isPending || renameLock.current) return;
+    if (!current || current.kind !== "rename" || renameMutation.isPending || renameLock.current)
+      return;
     const value = rawName.trim();
     const invalid = nameError(value, "item");
     if (invalid) {
@@ -950,7 +976,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const submitDelete = async (): Promise<void> => {
     const current = dialog;
-    if (!current || current.kind !== "delete" || deleteMutation.isPending || deleteLock.current) return;
+    if (!current || current.kind !== "delete" || deleteMutation.isPending || deleteLock.current)
+      return;
     deleteLock.current = true;
     pendingFocus.current = { kind: "path", path: nearestSurvivor(files, current.paths) };
     let transaction: string | undefined;
@@ -1004,20 +1031,17 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     [rowSelection],
   );
 
-  const toggleFileSelection = useCallback(
-    (file: XwingFile): void => {
-      selectionAnchor.current = file.path;
-      setRowSelection((current) => {
-        const next = { ...current };
-        if (next[file.path]) delete next[file.path];
-        else next[file.path] = true;
-        return next;
-      });
-      setActiveRowId(file.path);
-      setInspectedPath(file.path);
-    },
-    [],
-  );
+  const toggleFileSelection = useCallback((file: XwingFile): void => {
+    selectionAnchor.current = file.path;
+    setRowSelection((current) => {
+      const next = { ...current };
+      if (next[file.path]) delete next[file.path];
+      else next[file.path] = true;
+      return next;
+    });
+    setActiveRowId(file.path);
+    setInspectedPath(file.path);
+  }, []);
 
   const handleRowClick = useCallback(
     (file: XwingFile, event?: React.MouseEvent): void => {
@@ -1066,13 +1090,10 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     [rowSelection],
   );
 
-  const handleRowRangeSelect = useCallback(
-    (next: RowSelectionState, anchorId: string): void => {
-      selectionAnchor.current = anchorId;
-      setRowSelection(next);
-    },
-    [],
-  );
+  const handleRowRangeSelect = useCallback((next: RowSelectionState, anchorId: string): void => {
+    selectionAnchor.current = anchorId;
+    setRowSelection(next);
+  }, []);
 
   const handleActiveRowChange = useCallback((id: string | null): void => {
     setActiveRowId(id);
@@ -1083,9 +1104,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     const suppressSlash = (event: Event): void => {
       if (performance.now() > suppressSlashUntil.current) return;
       const value =
-        event.type === "keypress"
-          ? (event as KeyboardEvent).key
-          : (event as InputEvent).data;
+        event.type === "keypress" ? (event as KeyboardEvent).key : (event as InputEvent).data;
       if (value !== "/") return;
       event.preventDefault();
       event.stopPropagation();
@@ -1103,13 +1122,24 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     const handleGlobalKey = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.repeat || dialogOpen || authOverlay !== null) return;
       if (escapeOverlayAtKeydown) return;
-      if (document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Popover-dropdown')) return;
+      if (
+        document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Popover-dropdown')
+      )
+        return;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const nonTextInput =
         target instanceof HTMLInputElement &&
-        ["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color"].includes(
-          target.type,
-        );
+        [
+          "checkbox",
+          "radio",
+          "button",
+          "submit",
+          "reset",
+          "file",
+          "image",
+          "range",
+          "color",
+        ].includes(target.type);
       const typing =
         (Boolean(target?.matches("input, textarea, select")) && !nonTextInput) ||
         Boolean(target?.isContentEditable);
@@ -1158,7 +1188,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
         return;
       }
       if (event.key === "F2" && !typing) {
-        const target = selectedCount === 1 ? selectedFile : files.find((file) => file.path === activeRowId);
+        const target =
+          selectedCount === 1 ? selectedFile : files.find((file) => file.path === activeRowId);
         if (target && canRename) {
           event.preventDefault();
           openRename(target);
@@ -1166,11 +1197,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
         }
       }
       if (DELETE_KEYS[event.key] && !typing && directory.permissions.delete) {
-        const paths = selectedCount
-          ? selectedPaths
-          : activeRowId
-            ? [activeRowId]
-            : [];
+        const paths = selectedCount ? selectedPaths : activeRowId ? [activeRowId] : [];
         if (paths.length) {
           event.preventDefault();
           openDelete(paths);
@@ -1204,9 +1231,10 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       return;
     }
     const index = row ? Number(row.dataset.rowIndex) : -1;
-    const file = Number.isFinite(index) && index >= 0
-      ? files[index]
-      : files.find((candidate) => candidate.path === activeRowId);
+    const file =
+      Number.isFinite(index) && index >= 0
+        ? files[index]
+        : files.find((candidate) => candidate.path === activeRowId);
     if (!file) return;
     if (DELETE_KEYS[event.key]) {
       event.preventDefault();
@@ -1221,7 +1249,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const handleListDoubleClick = (event: React.MouseEvent<HTMLDivElement>): void => {
     const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target?.closest("input, button, a, label, [data-selection-cell], [data-actions-cell]")) return;
+    if (target?.closest("input, button, a, label, [data-selection-cell], [data-actions-cell]"))
+      return;
     const row = target?.closest<HTMLElement>("tbody tr[data-row-index]");
     if (!row) return;
     const index = Number(row.dataset.rowIndex);
@@ -1260,10 +1289,18 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
         id: "size",
         width: 104,
         align: "end",
-        header: <SortHeader label="Size" sortKey="size" sort={sort} onSort={updateSort} align="right" />,
+        header: (
+          <SortHeader label="Size" sortKey="size" sort={sort} onSort={updateSort} align="right" />
+        ),
         ...sortMeta("size"),
         cell: (file) => (
-          <Text fz={12} ff="monospace" c="var(--xw-text-muted)" ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+          <Text
+            fz={12}
+            ff="monospace"
+            c="var(--xw-text-muted)"
+            ta="right"
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             {file.size === null ? "—" : formatBytes(file.size)}
           </Text>
         ),
@@ -1276,11 +1313,23 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
               width: 168,
               align: "end" as const,
               header: (
-                <SortHeader label="Modified" sortKey="modified" sort={sort} onSort={updateSort} align="right" />
+                <SortHeader
+                  label="Modified"
+                  sortKey="modified"
+                  sort={sort}
+                  onSort={updateSort}
+                  align="right"
+                />
               ),
               ...sortMeta("modified"),
               cell: (file: XwingFile) => (
-                <Text fz={12} ff="monospace" c="var(--xw-text-muted)" ta="right" style={{ fontVariantNumeric: "tabular-nums" }}>
+                <Text
+                  fz={12}
+                  ff="monospace"
+                  c="var(--xw-text-muted)"
+                  ta="right"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
                   {file.modified ? formatFileDate(file.modified) : "—"}
                 </Text>
               ),
@@ -1522,7 +1571,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       ) : (
         <Stack gap={0} className="xw-mobile-rows">
           {files.map((file) => (
-            <div key={file.path} className="xw-mobile-row" data-path={file.path} data-selected={rowSelection[file.path] ? "true" : undefined}>
+            <div
+              key={file.path}
+              className="xw-mobile-row"
+              data-path={file.path}
+              data-selected={rowSelection[file.path] ? "true" : undefined}
+            >
               <label
                 className="xw-mobile-select"
                 onClick={(event) => event.stopPropagation()}
@@ -1627,7 +1681,11 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
             layout="alt"
             header={{ height: { base: 52, sm: 60 } }}
             navbar={{ width: 220, breakpoint: "md", collapsed: { mobile: true, desktop: false } }}
-            aside={{ width: 300, breakpoint: "md", collapsed: { mobile: true, desktop: inspected === null } }}
+            aside={{
+              width: 300,
+              breakpoint: "md",
+              collapsed: { mobile: true, desktop: inspected === null },
+            }}
             padding={0}
             h="100dvh"
             className="xw-browser-shell"
@@ -1780,7 +1838,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
                                 {failure.message}
                               </Text>
                               <ErrorDetails details={failure.technical} />
-                              <Button variant="default" className="xw-default-control" mt="xs" onClick={() => void refetch()}>
+                              <Button
+                                variant="default"
+                                className="xw-default-control"
+                                mt="xs"
+                                onClick={() => void refetch()}
+                              >
                                 Retry
                               </Button>
                             </Stack>
@@ -1895,7 +1958,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
                       : "Upload hasn't started yet."}
                   </Text>
                   {dropWaitState === "delayed" ? (
-                    <Button size="compact-xs" variant="default" className="xw-default-control" onClick={() => fileInput.current?.click()}>
+                    <Button
+                      size="compact-xs"
+                      variant="default"
+                      className="xw-default-control"
+                      onClick={() => fileInput.current?.click()}
+                    >
                       Choose files
                     </Button>
                   ) : null}
@@ -1914,7 +1982,14 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
           ) : null}
 
           {zipPending > 0 ? (
-            <Overlay fixed center backgroundOpacity={0.45} zIndex={600} role="status" aria-live="polite">
+            <Overlay
+              fixed
+              center
+              backgroundOpacity={0.45}
+              zIndex={600}
+              role="status"
+              aria-live="polite"
+            >
               <Paper className="xw-panel-surface" radius="md" p="md">
                 <Group gap="sm" wrap="nowrap">
                   <span className="xw-spinner-dot" aria-hidden="true" />
@@ -2034,7 +2109,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
                 ) : null}
                 <Group justify="flex-end" gap="xs">
                   <MotionPress>
-                    <Button variant="default" className="xw-default-control" disabled={pending} onClick={closeDialog}>
+                    <Button
+                      variant="default"
+                      className="xw-default-control"
+                      disabled={pending}
+                      onClick={closeDialog}
+                    >
                       Cancel
                     </Button>
                   </MotionPress>
@@ -2080,7 +2160,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
                 ) : null}
                 <Group justify="flex-end" gap="xs">
                   <MotionPress>
-                    <Button variant="default" className="xw-default-control" disabled={pending} onClick={closeDialog}>
+                    <Button
+                      variant="default"
+                      className="xw-default-control"
+                      disabled={pending}
+                      onClick={closeDialog}
+                    >
                       Cancel
                     </Button>
                   </MotionPress>

@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -51,7 +51,12 @@ function routeMock({ save = async () => ({ user: alice }) } = {}) {
                 trash: { items: 0, bytes: 0 },
               }
             : { events: [], summary: { event_count: 0, active_users: 0, by_user: [] } };
-    return { ok: true, status: 200, url: `${window.location.origin}${path}`, json: async () => payload };
+    return {
+      ok: true,
+      status: 200,
+      url: `${window.location.origin}${path}`,
+      json: async () => payload,
+    };
   });
   return { mock, calls };
 }
@@ -64,8 +69,16 @@ function setInputValue(input, value) {
 describe("admin user form errors", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
@@ -158,29 +171,41 @@ describe("admin user form errors", () => {
     await act(async () => {
       edit.click();
     });
-    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Edit user: alice");
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe(
+      "Edit user: alice",
+    );
     expect(document.getElementById("username").value).toBe("alice");
 
     await act(async () => {
       release();
       await gate;
     });
-    await vi.waitFor(() => expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"));
-    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Edit user: alice");
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"),
+    );
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe(
+      "Edit user: alice",
+    );
     expect(document.getElementById("username").value).toBe("alice");
   });
 
   it("saves a valid username and clears the message", async () => {
     const calls = await mount({
-      save: async () => ({ user: { username: "bob", permissions: { read: true, write: false, delete: false } } }),
+      save: async () => ({
+        user: { username: "bob", permissions: { read: true, write: false, delete: false } },
+      }),
     });
     const { input, form } = await submit("bob");
 
-    await vi.waitFor(() => expect(calls.some((call) => call === "POST /api/admin/users")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call === "POST /api/admin/users")).toBe(true),
+    );
     await vi.waitFor(() => expect(form.querySelector("#username").value).toBe(""));
     expect(document.querySelector("#user-form-error")).toBeNull();
     expect(input.hasAttribute("aria-invalid")).toBe(false);
     expect(input.getAttribute("aria-describedby")).toBeNull();
-    await vi.waitFor(() => expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"),
+    );
   });
 });

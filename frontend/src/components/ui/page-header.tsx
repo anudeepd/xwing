@@ -16,7 +16,12 @@ export function PageHeader({ title, actions, meta }: PageHeaderProps): React.JSX
           {title}
         </Title>
         {meta ? (
-          <Text fz={12} ff="monospace" c="var(--xw-text-muted)" style={{ fontVariantNumeric: "tabular-nums" }}>
+          <Text
+            fz={12}
+            ff="monospace"
+            c="var(--xw-text-muted)"
+            style={{ fontVariantNumeric: "tabular-nums" }}
+          >
             {meta}
           </Text>
         ) : null}

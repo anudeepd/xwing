@@ -1,6 +1,6 @@
 // Browser check for the embedded login template.
 //
-// PLAYWRIGHT_PATH=/path/to/playwright/index.mjs node scripts/ui-login-smoke.mjs
+// PLAYWRIGHT_PATH=/path/to/playwright/index.mjs bun scripts/ui-login-smoke.mjs
 //
 // The script renders assets/templates/login.html through the Rust minijinja
 // environment, then checks the real CSS and script in Chromium. It does not
@@ -14,13 +14,7 @@ const { chromium } = await import(playwrightPath);
 const render = (error) =>
   execFileSync(
     "cargo",
-    [
-      "run",
-      "--quiet",
-      "--example",
-      "render_login",
-      ...(error === null ? [] : ["--", error]),
-    ],
+    ["run", "--quiet", "--example", "render_login", ...(error === null ? [] : ["--", error])],
     { cwd: ".", encoding: "utf8" },
   );
 

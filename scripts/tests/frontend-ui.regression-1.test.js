@@ -1,6 +1,6 @@
 import { act, createElement } from "../../frontend/node_modules/react";
 import { createRoot } from "../../frontend/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { AppProviders } from "../../frontend/src/providers";
 import { DataTable } from "../../frontend/src/components/ui/data-table";
 import { MotionPress } from "../../frontend/src/components/ui/motion";

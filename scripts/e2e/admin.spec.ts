@@ -69,9 +69,9 @@ test("the console opens from the file browser without a loading card", async ({ 
 });
 
 test("the overview paints its skeleton while metrics are pending", async ({ page }) => {
-  await page.route("**/api/admin/metrics", async route => {
+  await page.route("**/api/admin/metrics", async (route) => {
     const response = await route.fetch();
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 300));
     await route.fulfill({ response });
   });
   await page.goto("/admin");
@@ -152,12 +152,18 @@ test("long activity content scrolls the console, not the document", async ({ pag
     status_code: 200,
     duration_ms: 1,
   }));
-  await page.route("**/api/admin/activity*", route => route.fulfill({
-    json: {
-      events,
-      summary: { event_count: events.length, active_users: 1, by_user: [{ username: "alice", event_count: events.length }] },
-    },
-  }));
+  await page.route("**/api/admin/activity*", (route) =>
+    route.fulfill({
+      json: {
+        events,
+        summary: {
+          event_count: events.length,
+          active_users: 1,
+          by_user: [{ username: "alice", event_count: events.length }],
+        },
+      },
+    }),
+  );
   await page.goto("/admin?tab=activity");
   await expect(page.locator(".activity-action")).toHaveCount(events.length);
 
@@ -195,8 +201,13 @@ test("the account menu opens under its trigger and clear of Sign out", async ({ 
 // An error toast has no countdown to match a timer that is not running: it stays
 // until it is replaced or dismissed, and says so with a button instead of a bar.
 test("an error toast stays until it is dismissed", async ({ page }) => {
-  await page.route(/\/api\/admin\/activity\?older_than_days=/, route =>
-    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "Purge failed" }) }));
+  await page.route(/\/api\/admin\/activity\?older_than_days=/, (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Purge failed" }),
+    }),
+  );
   await page.goto("/admin?tab=activity");
   await page.getByRole("button", { name: "Purge history" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Purge history" }).click();
@@ -212,7 +223,7 @@ test("an error toast stays until it is dismissed", async ({ page }) => {
 // A `display` utility on the button outranked the `hidden` attribute and showed an
 // empty violet bar under "Signing out".
 test("the sign-out overlay does not show its Sign in now button", async ({ page }) => {
-  await page.route("**/_auth/logout", route => route.fulfill({ status: 204 }));
+  await page.route("**/_auth/logout", (route) => route.fulfill({ status: 204 }));
   await page.goto("/admin");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.locator("#auth-overlay")).toBeVisible();

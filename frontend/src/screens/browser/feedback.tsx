@@ -47,7 +47,7 @@ export function ErrorDetails({
             </Text>
           </Group>
         ))}
-        {details.nodes.map(node => (
+        {details.nodes.map((node) => (
           <Box key={`${node.role}-${node.path}`} mt={6}>
             <Text size="xs" fw={600}>
               {node.role} · <code>{node.path}</code>
@@ -109,10 +109,21 @@ export function addToast(
     color: kind === "error" ? "red" : "teal",
     autoClose: duration,
     withCloseButton: true,
-    icon: kind === "error" ? <IconAlertTriangle size={16} aria-hidden /> : <IconCheck size={16} aria-hidden />,
+    icon:
+      kind === "error" ? (
+        <IconAlertTriangle size={16} aria-hidden />
+      ) : (
+        <IconCheck size={16} aria-hidden />
+      ),
   });
 }
 
 export function addFailureToast(failure: FailureNotice): void {
-  addToast(failure.message, "error", undefined, failure.technical ? 15000 : 5200, failure.technical);
+  addToast(
+    failure.message,
+    "error",
+    undefined,
+    failure.technical ? 15000 : 5200,
+    failure.technical,
+  );
 }

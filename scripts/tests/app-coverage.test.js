@@ -1,13 +1,34 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 const DIRECTORY_TYPE = "application/vnd.xwing.directory+json";
 
 const files = [
-  { name: "docs", path: "/docs/", kind: "directory", size: null, modified: "2026-08-01T10:00:00Z", editable: false },
-  { name: "alpha.txt", path: "/alpha.txt", kind: "file", size: 1024, modified: "2026-08-01T11:00:00Z", editable: true },
+  {
+    name: "docs",
+    path: "/docs/",
+    kind: "directory",
+    size: null,
+    modified: "2026-08-01T10:00:00Z",
+    editable: false,
+  },
+  {
+    name: "alpha.txt",
+    path: "/alpha.txt",
+    kind: "file",
+    size: 1024,
+    modified: "2026-08-01T11:00:00Z",
+    editable: true,
+  },
   { name: "beta.txt", path: "/beta.txt", kind: "file", size: null, modified: null, editable: true },
-  { name: "image.png", path: "/image.png", kind: "file", size: 2048, modified: "2026-08-01T12:00:00Z", editable: false },
+  {
+    name: "image.png",
+    path: "/image.png",
+    kind: "file",
+    size: 2048,
+    modified: "2026-08-01T12:00:00Z",
+    editable: false,
+  },
 ];
 
 const baseBootstrap = {
@@ -19,7 +40,12 @@ const baseBootstrap = {
   permissions: { read: true, write: true, delete: true },
   files,
   upload: { chunkSize: 1024, parallelDefault: 4 },
-  storage: { files: 4, bytes: 4096, capacityBytes: 100 * 1024 ** 3, availableBytes: 60 * 1024 ** 3 },
+  storage: {
+    files: 4,
+    bytes: 4096,
+    capacityBytes: 100 * 1024 ** 3,
+    availableBytes: 60 * 1024 ** 3,
+  },
 };
 
 const docsBootstrap = {
@@ -30,7 +56,14 @@ const docsBootstrap = {
     { name: "docs", path: "/docs/" },
   ],
   files: [
-    { name: "nested.txt", path: "/docs/nested.txt", kind: "file", size: 12, modified: "2026-08-02T09:00:00Z", editable: true },
+    {
+      name: "nested.txt",
+      path: "/docs/nested.txt",
+      kind: "file",
+      size: 12,
+      modified: "2026-08-02T09:00:00Z",
+      editable: true,
+    },
   ],
 };
 
@@ -82,7 +115,10 @@ function installFetch(options = {}) {
       const path = decodeURIComponent(url.pathname);
       if (options.directoryError?.[path]) {
         const error = options.directoryError[path];
-        return directoryResponse({ status: error.status ?? 500, body: error.body ?? { detail: error.detail ?? "boom" } });
+        return directoryResponse({
+          status: error.status ?? 500,
+          body: error.body ?? { detail: error.detail ?? "boom" },
+        });
       }
       if (path === "/docs/") return directoryResponse(options.docs ?? docsBootstrap);
       return directoryResponse(options.root ?? baseBootstrap);
@@ -220,14 +256,17 @@ async function mount(options = {}) {
   const media = matchMediaStub(options.media ?? {});
   window.matchMedia = media;
   const harness = installFetch({ ...options, root: options.root ?? baseBootstrap });
-  const { notifications } = await import("../../frontend/node_modules/@mantine/notifications/esm/index.mjs");
+  const { notifications } =
+    await import("../../frontend/node_modules/@mantine/notifications/esm/index.mjs");
   notifications.clean();
   await act(async () => {
     await import("../../frontend/src/app.tsx?app-coverage");
   });
   await vi.waitFor(() => expect(document.querySelector(".xw-app")).not.toBeNull());
   if (options.waitForRows !== false) {
-    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0),
+    );
   }
   return { ...harness, media };
 }
@@ -309,17 +348,23 @@ describe("file browser coverage edges", () => {
     await mount();
     const search = document.querySelector('input[aria-label="Filter files"]');
     await act(async () => setInputValue(search, "alp"));
-    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(1));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(1),
+    );
     expect(document.body.textContent).toContain("alpha.txt");
     expect(window.location.search).toBe("?q=alp");
 
     await act(async () => setInputValue(search, "zzz"));
     await vi.waitFor(() => expect(document.body.textContent).toContain("No matches"));
     await clickButton("Clear filter");
-    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(4));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(4),
+    );
 
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true }),
+      );
       await new Promise((resolve) => window.requestAnimationFrame(resolve));
     });
     expect(document.activeElement).toBe(search);
@@ -335,7 +380,9 @@ describe("file browser coverage edges", () => {
 
     await act(async () => setInputValue(search, "beta"));
     await act(async () => {
-      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      search.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     expect(search.value).toBe("");
   });
@@ -344,10 +391,18 @@ describe("file browser coverage edges", () => {
     await mount();
     const nameHeader = document.querySelector('button[aria-label^="Name"]');
     await act(async () => nameHeader.click());
-    await vi.waitFor(() => expect(document.querySelector('button[aria-label^="Name"]').getAttribute("aria-label")).toContain("ascending"));
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('button[aria-label^="Name"]').getAttribute("aria-label"),
+      ).toContain("ascending"),
+    );
     const sizeHeader = document.querySelector('button[aria-label^="Size"]');
     await act(async () => sizeHeader.click());
-    await vi.waitFor(() => expect(document.querySelector('button[aria-label^="Size"]').getAttribute("aria-label")).toContain("priority 3"));
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('button[aria-label^="Size"]').getAttribute("aria-label"),
+      ).toContain("priority 3"),
+    );
 
     const gridRadio = document.querySelector('input[type="radio"][value="grid"]');
     await act(async () => gridRadio.click());
@@ -356,7 +411,9 @@ describe("file browser coverage edges", () => {
 
     const listRadio = document.querySelector('input[type="radio"][value="list"]');
     await act(async () => listRadio.click());
-    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(4));
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(4),
+    );
     expect(window.localStorage.getItem("xwing.view")).toBe("list");
   });
 
@@ -364,7 +421,11 @@ describe("file browser coverage edges", () => {
     await mount({ fileText: { "/alpha.txt": "# hello\nkey: value" } });
     const alphaBox = document.querySelector('input[aria-label="Select alpha.txt"]');
     await act(async () => alphaBox.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar").textContent).toContain("1 selected · alpha.txt"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-selection-bar").textContent).toContain(
+        "1 selected · alpha.txt",
+      ),
+    );
     const rail = document.querySelector(".xw-inspector-rail");
     expect(rail.textContent).toContain("alpha.txt");
     expect(rail.textContent).toContain("Text");
@@ -376,11 +437,17 @@ describe("file browser coverage edges", () => {
 
     const copy = buttonByText("Copy WebDAV URL", rail);
     await act(async () => copy.click());
-    await vi.waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(new URL("/alpha.txt", window.location.origin).href));
+    await vi.waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        new URL("/alpha.txt", window.location.origin).href,
+      ),
+    );
 
     const selectAll = document.querySelector('input[aria-label="Select all"]');
     await act(async () => selectAll.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar").textContent).toContain("4 selected"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-selection-bar").textContent).toContain("4 selected"),
+    );
     const clear = document.querySelector('button[aria-label="Clear selection"]');
     await act(async () => clear.click());
     await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar")).toBeNull());
@@ -390,12 +457,18 @@ describe("file browser coverage edges", () => {
     await mount();
     const betaBox = document.querySelector('input[aria-label="Select beta.txt"]');
     await act(async () => betaBox.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-inspector-rail").textContent).toContain("beta.txt"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-inspector-rail").textContent).toContain("beta.txt"),
+    );
     expect(document.querySelector(".xw-inspector-preview")).not.toBeNull();
 
     const imageBox = document.querySelector('input[aria-label="Select image.png"]');
     await act(async () => imageBox.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-inspector-preview img")?.getAttribute("src")).toBe("/image.png"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-inspector-preview img")?.getAttribute("src")).toBe(
+        "/image.png",
+      ),
+    );
   });
 
   it("opens the row action menu and renames an item with validation and MOVE", async () => {
@@ -403,7 +476,9 @@ describe("file browser coverage edges", () => {
     const trigger = document.querySelector('button[aria-label="Actions for alpha.txt"]');
     await act(async () => trigger.click());
     const renameItem = await vi.waitFor(() => {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent.includes("Rename"));
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+        node.textContent.includes("Rename"),
+      );
       expect(item).toBeTruthy();
       return item;
     });
@@ -414,13 +489,17 @@ describe("file browser coverage edges", () => {
 
     await act(async () => setInputValue(dialog.querySelector("input"), "bad/name"));
     await act(async () => {
-      dialog.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      dialog
+        .querySelector("form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => expect(dialog.textContent).toContain("Enter one valid name."));
 
     await act(async () => setInputValue(dialog.querySelector("input"), "renamed.txt"));
     await act(async () => {
-      dialog.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      dialog
+        .querySelector("form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => expect(calls.some((call) => call.method === "MOVE")).toBe(true));
     const moveCall = calls.find((call) => call.method === "MOVE");
@@ -434,7 +513,9 @@ describe("file browser coverage edges", () => {
     const trigger = document.querySelector('button[aria-label="Actions for alpha.txt"]');
     await act(async () => trigger.click());
     const moveItem = await vi.waitFor(() => {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent.includes("Move to trash"));
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+        node.textContent.includes("Move to trash"),
+      );
       expect(item).toBeTruthy();
       return item;
     });
@@ -444,13 +525,17 @@ describe("file browser coverage edges", () => {
     expect(dialog.textContent).toContain("Move 1 item to trash?");
     expect(document.activeElement?.textContent?.trim()).toBe("Cancel");
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     await vi.waitFor(() => expect(modal()).toBeNull());
 
     await act(async () => trigger.click());
     const moveItem2 = await vi.waitFor(() => {
-      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent.includes("Move to trash"));
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
+        node.textContent.includes("Move to trash"),
+      );
       expect(item).toBeTruthy();
       return item;
     });
@@ -458,23 +543,31 @@ describe("file browser coverage edges", () => {
     dialog = await waitForModal();
     await vi.waitFor(() => expect(dialog.getAttribute("role")).toBe("alertdialog"));
     await clickButton("Move to trash", dialog);
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "DELETE /alpha.txt")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "DELETE /alpha.txt")).toBe(true),
+    );
     await vi.waitFor(() => expect(toastText()).toContain("1 item deleted"));
     const undo = buttonByText("Undo");
     await act(async () => undo.click());
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "POST /api/restore/tx-delete")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /api/restore/tx-delete")).toBe(true),
+    );
 
     const alphaBox = document.querySelector('input[aria-label="Select alpha.txt"]');
     const betaBox = document.querySelector('input[aria-label="Select beta.txt"]');
     await act(async () => alphaBox.click());
     await act(async () => betaBox.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar").textContent).toContain("2 selected"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-selection-bar").textContent).toContain("2 selected"),
+    );
     const deleteBulk = buttonByText("Delete", document.querySelector(".xw-selection-bar"));
     await act(async () => deleteBulk.click());
     dialog = await waitForModal();
     expect(dialog.textContent).toContain("Move 2 items to trash?");
     await clickButton("Move to trash", dialog);
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "POST /_bulk/delete")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "POST /_bulk/delete")).toBe(true),
+    );
     const bulkCall = calls.find((call) => call.key === "POST /_bulk/delete");
     expect(JSON.parse(bulkCall.body)).toEqual({ paths: ["/alpha.txt", "/beta.txt"] });
     await vi.waitFor(() => expect(toastText()).toContain("2 items deleted"));
@@ -491,19 +584,27 @@ describe("file browser coverage edges", () => {
     expect(dialog.textContent).toContain("New folder");
     await act(async () => setInputValue(dialog.querySelector("input"), "bad/name"));
     await act(async () => {
-      dialog.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      dialog
+        .querySelector("form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => expect(dialog.textContent).toContain("Enter one valid folder name."));
 
     await act(async () => setInputValue(dialog.querySelector("input"), "release-2026-12"));
     await act(async () => {
-      dialog.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      dialog
+        .querySelector("form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
-    await vi.waitFor(() => expect(calls.some((call) => call.key === "MKCOL /release-2026-12/")).toBe(true));
+    await vi.waitFor(() =>
+      expect(calls.some((call) => call.key === "MKCOL /release-2026-12/")).toBe(true),
+    );
     await vi.waitFor(() => expect(toastText()).toContain("Created release-2026-12"));
     await vi.waitFor(() => expect(modal()).toBeNull());
 
-    const docsRow = [...document.querySelectorAll("tbody tr[data-row-index]")].find((row) => row.textContent.includes("docs"));
+    const docsRow = [...document.querySelectorAll("tbody tr[data-row-index]")].find((row) =>
+      row.textContent.includes("docs"),
+    );
     await act(async () => {
       docsRow.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     });
@@ -513,7 +614,9 @@ describe("file browser coverage edges", () => {
     dialog = await waitForModal();
     await act(async () => setInputValue(dialog.querySelector("input"), "new-folder"));
     await act(async () => {
-      dialog.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      dialog
+        .querySelector("form")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => expect(dialog.textContent).toContain("That name is already taken."));
   });
@@ -522,16 +625,23 @@ describe("file browser coverage edges", () => {
     const { fetchMock } = await mount({
       directoryError: { "/docs/": { status: 500, detail: "listing failed" } },
     });
-    const docsRow = [...document.querySelectorAll("tbody tr[data-row-index]")].find((row) => row.textContent.includes("docs"));
+    const docsRow = [...document.querySelectorAll("tbody tr[data-row-index]")].find((row) =>
+      row.textContent.includes("docs"),
+    );
     await act(async () => {
       docsRow.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
     });
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn’t open this folder"), { timeout: 4000 });
+    await vi.waitFor(
+      () => expect(document.body.textContent).toContain("Couldn’t open this folder"),
+      { timeout: 4000 },
+    );
     expect(document.body.textContent).toContain("listing failed");
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(document.querySelector('.xw-browser-topbar [aria-label="Breadcrumb"]').textContent).toContain("Root");
+    expect(
+      document.querySelector('.xw-browser-topbar [aria-label="Breadcrumb"]').textContent,
+    ).toContain("Root");
     expect(window.location.pathname).toBe("/docs/");
     expect(fetchMock).toHaveBeenCalled();
   });
@@ -544,9 +654,15 @@ describe("file browser coverage edges", () => {
 
     window.__xwingAppRoot?.unmount();
     window.__xwingAppRoot = undefined;
-    const readOnlyRoot = { ...baseBootstrap, files: [], permissions: { read: true, write: false, delete: false } };
+    const readOnlyRoot = {
+      ...baseBootstrap,
+      files: [],
+      permissions: { read: true, write: false, delete: false },
+    };
     await mount({ bootstrap: readOnlyRoot, root: readOnlyRoot, waitForRows: false });
-    await vi.waitFor(() => expect(document.body.textContent).toContain("You have read-only access here."));
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("You have read-only access here."),
+    );
     expect(buttonByText("Upload files")).toBeUndefined();
     expect(document.getElementById("permission-notice").textContent).toContain("Read-only access.");
     expect(buttonByText("New folder").disabled).toBe(true);
@@ -617,13 +733,17 @@ describe("file browser coverage edges", () => {
     await act(async () => alphaBox.click());
     await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar")).not.toBeNull());
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     await vi.waitFor(() => expect(document.querySelector(".xw-selection-bar")).toBeNull());
 
     await act(async () => alphaBox.click());
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "F2", bubbles: true, cancelable: true }),
+      );
     });
     let dialog = await waitForModal();
     expect(dialog.textContent).toContain("Rename item");
@@ -631,7 +751,9 @@ describe("file browser coverage edges", () => {
     await vi.waitFor(() => expect(modal()).toBeNull());
 
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }),
+      );
     });
     dialog = await waitForModal();
     expect(dialog.textContent).toContain("Move 1 item to trash?");
@@ -643,7 +765,8 @@ describe("file browser coverage edges", () => {
     vi.resetModules();
     window.__xwingAppRoot?.unmount();
     window.__xwingAppRoot = undefined;
-    document.body.innerHTML = '<div id="xwing-root"></div><script id="xwing-bootstrap" type="application/json">{bad</script>';
+    document.body.innerHTML =
+      '<div id="xwing-root"></div><script id="xwing-bootstrap" type="application/json">{bad</script>';
     await import("../../frontend/src/app.tsx?app-coverage-bad-bootstrap");
     await vi.waitFor(() => expect(document.querySelector(".boot-error")).not.toBeNull());
     expect(document.body.textContent).toContain("X-wing couldn’t start");
@@ -669,7 +792,11 @@ describe("file browser coverage edges", () => {
     await vi.waitFor(() => expect(window.localStorage.getItem("xwing-color-scheme")).toBe("auto"));
     await act(async () => toggle.click());
     await vi.waitFor(() => expect(window.localStorage.getItem("xwing-color-scheme")).toBe("light"));
-    await vi.waitFor(() => expect(document.querySelector('meta[name="theme-color"]').getAttribute("content")).toBe("#f8f9fb"));
+    await vi.waitFor(() =>
+      expect(document.querySelector('meta[name="theme-color"]').getAttribute("content")).toBe(
+        "#f8f9fb",
+      ),
+    );
   });
 
   it("hides the admin navigation for non-admin accounts and tolerates anonymous users", async () => {
@@ -737,7 +864,9 @@ describe("file browser coverage edges", () => {
     overlay.setAttribute("role", "menu");
     document.body.append(overlay);
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
     });
     overlay.remove();
     const search = document.querySelector('input[aria-label="Filter files"]');
@@ -760,12 +889,22 @@ describe("file browser coverage edges", () => {
         { name: "Home", path: "/Home" },
       ],
       files: [
-        { name: "inside.txt", path: "/Home/inside.txt", kind: "file", size: 12, modified: null, editable: true },
+        {
+          name: "inside.txt",
+          path: "/Home/inside.txt",
+          kind: "file",
+          size: 12,
+          modified: null,
+          editable: true,
+        },
       ],
     };
     await mount({ bootstrap: homeBootstrap, root: homeBootstrap, path: "/Home" });
-    const crumbs = [...document.querySelectorAll('.xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-link, .xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-current')]
-      .map((node) => node.textContent.trim());
+    const crumbs = [
+      ...document.querySelectorAll(
+        '.xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-link, .xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-current',
+      ),
+    ].map((node) => node.textContent.trim());
     expect(crumbs).toEqual(["Root", "Home"]);
     expect(document.querySelector("h1").textContent).toBe("Home");
   });
@@ -783,7 +922,9 @@ describe("file browser coverage edges", () => {
     await vi.waitFor(() => expect(document.querySelector("[data-file-grid]")).not.toBeNull());
     const tile = document.querySelector('.xw-file-tile[data-path="/alpha.txt"]');
     await act(async () => tile.click());
-    await vi.waitFor(() => expect(document.querySelector(".xw-inspector-rail").textContent).toContain("alpha.txt"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-inspector-rail").textContent).toContain("alpha.txt"),
+    );
     const rename = buttonByText("Rename", document.querySelector(".xw-inspector-rail"));
     expect(rename).not.toBeNull();
     await act(async () => rename.click());
@@ -796,7 +937,9 @@ describe("file browser coverage edges", () => {
       media: { desktop: false, mobile: true },
       waitForRows: false,
     });
-    await vi.waitFor(() => expect(document.querySelector(".xw-mobile-filters input")).not.toBeNull());
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-mobile-filters input")).not.toBeNull(),
+    );
     const mobileSearch = document.querySelector(".xw-mobile-filters input");
     await act(async () => {
       document.dispatchEvent(
@@ -810,8 +953,12 @@ describe("file browser coverage edges", () => {
       media.set({ desktop: true, mobile: false });
     });
     await vi.waitFor(() => expect(document.querySelector(".xw-mobile-filters")).toBeNull());
-    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0));
-    const desktopSearch = document.querySelector('.xw-browser-topbar input[aria-label="Filter files"]');
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0),
+    );
+    const desktopSearch = document.querySelector(
+      '.xw-browser-topbar input[aria-label="Filter files"]',
+    );
     expect(desktopSearch).not.toBeNull();
 
     await act(async () => {

@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -12,9 +12,27 @@ afterEach(async () => {
 });
 
 const transactions = [
-  { transaction_id: "tx-third", user: "admin", created: "2026-08-01T12:02:00+00:00", size: 10, items: [{ path: "/third.txt", kind: "file", size: 10 }] },
-  { transaction_id: "tx-second", user: "admin", created: "2026-08-01T12:01:00+00:00", size: 11, items: [{ path: "/second.txt", kind: "file", size: 11 }] },
-  { transaction_id: "tx-first", user: "admin", created: "2026-08-01T12:00:00+00:00", size: 10, items: [{ path: "/first.txt", kind: "file", size: 10 }] },
+  {
+    transaction_id: "tx-third",
+    user: "admin",
+    created: "2026-08-01T12:02:00+00:00",
+    size: 10,
+    items: [{ path: "/third.txt", kind: "file", size: 10 }],
+  },
+  {
+    transaction_id: "tx-second",
+    user: "admin",
+    created: "2026-08-01T12:01:00+00:00",
+    size: 11,
+    items: [{ path: "/second.txt", kind: "file", size: 11 }],
+  },
+  {
+    transaction_id: "tx-first",
+    user: "admin",
+    created: "2026-08-01T12:00:00+00:00",
+    size: 10,
+    items: [{ path: "/first.txt", kind: "file", size: 10 }],
+  },
 ];
 
 const adminData = {
@@ -37,8 +55,16 @@ const adminData = {
 describe("admin trash selection labels", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
@@ -71,7 +97,9 @@ describe("admin trash selection labels", () => {
 
     await import("../../frontend/src/admin.tsx?admin-trash-range-regression");
     await vi.waitFor(() =>
-      expect(document.querySelectorAll('input[aria-label^="Select trash transaction for"]')).toHaveLength(3),
+      expect(
+        document.querySelectorAll('input[aria-label^="Select trash transaction for"]'),
+      ).toHaveLength(3),
     );
     const firstRow = document.querySelector("tbody tr[data-row-index]");
     const firstPath = [...firstRow.querySelectorAll("td")].find((cell) =>
@@ -155,12 +183,14 @@ describe("admin trash selection labels", () => {
 
     await import("../../frontend/src/admin.tsx?admin-trash-labels-regression");
     await vi.waitFor(() =>
-      expect(document.querySelectorAll('input[aria-label^="Select trash transaction for"]')).toHaveLength(3),
+      expect(
+        document.querySelectorAll('input[aria-label^="Select trash transaction for"]'),
+      ).toHaveLength(3),
     );
 
     expect(
-      [...document.querySelectorAll('input[aria-label^="Select trash transaction for"]')].map((input) =>
-        input.getAttribute("aria-label"),
+      [...document.querySelectorAll('input[aria-label^="Select trash transaction for"]')].map(
+        (input) => input.getAttribute("aria-label"),
       ),
     ).toEqual([
       "Select trash transaction for /third.txt",

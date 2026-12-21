@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 import {
   UploadClient,
@@ -177,7 +177,7 @@ function blobOf(size: number): Blob {
 }
 
 function flush(): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, 0));
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function startUpload(overrides: Record<string, unknown> = {}) {
@@ -238,7 +238,15 @@ describe("range planning", () => {
   it("reports the gaps the server has not got yet", () => {
     expect(missingRanges(null, 10)).toEqual([[0, 10]]);
     expect(missingRanges([], 10)).toEqual([[0, 10]]);
-    expect(missingRanges([[0, 4], [8, 10]], 10)).toEqual([[4, 8]]);
+    expect(
+      missingRanges(
+        [
+          [0, 4],
+          [8, 10],
+        ],
+        10,
+      ),
+    ).toEqual([[4, 8]]);
     expect(missingRanges([[0, 10]], 10)).toEqual([]);
     expect(missingRanges([[5, 2]], 10)).toEqual([[0, 10]]);
   });
@@ -256,7 +264,12 @@ describe("range planning", () => {
   });
 
   it("counts committed bytes", () => {
-    expect(committedBytes([[0, 4], [8, 10]])).toBe(6);
+    expect(
+      committedBytes([
+        [0, 4],
+        [8, 10],
+      ]),
+    ).toBe(6);
     expect(committedBytes(null)).toBe(0);
     expect(committedBytes([[5, 2]])).toBe(0);
   });
@@ -268,12 +281,14 @@ describe("UploadClient setup", () => {
       code: "AUTH_REQUIRED",
       retryable: false,
     });
-    expect(
-      errorFromResponse(400, { detail: { code: "UPLOAD_INCOMPLETE" } }),
-    ).toMatchObject({ code: "UPLOAD_INCOMPLETE", retryable: true });
-    expect(
-      errorFromResponse(409, { detail: { code: "SESSION_CLOSING" } }),
-    ).toMatchObject({ code: "SESSION_CLOSING", retryable: true });
+    expect(errorFromResponse(400, { detail: { code: "UPLOAD_INCOMPLETE" } })).toMatchObject({
+      code: "UPLOAD_INCOMPLETE",
+      retryable: true,
+    });
+    expect(errorFromResponse(409, { detail: { code: "SESSION_CLOSING" } })).toMatchObject({
+      code: "SESSION_CLOSING",
+      retryable: true,
+    });
     expect(errorFromResponse(409, {})).toMatchObject({
       code: "SESSION_LOST",
       retryable: true,
@@ -382,14 +397,16 @@ describe("UploadClient setup", () => {
     const client = new UploadClient({ fetchImpl: vi.fn() as unknown as typeof fetch });
     const request = vi.spyOn(client, "_requestJson");
     request.mockRejectedValueOnce({ message: "plain" });
-    await expect(
-      client.initWithRetry({}, { attempts: 1 }),
-    ).rejects.toMatchObject({ message: "plain", retryable: true });
+    await expect(client.initWithRetry({}, { attempts: 1 })).rejects.toMatchObject({
+      message: "plain",
+      retryable: true,
+    });
 
     request.mockRejectedValueOnce({});
-    await expect(
-      client.initWithRetry({}, { attempts: 1 }),
-    ).rejects.toMatchObject({ message: "Upload setup failed", retryable: true });
+    await expect(client.initWithRetry({}, { attempts: 1 })).rejects.toMatchObject({
+      message: "Upload setup failed",
+      retryable: true,
+    });
   });
 
   it("uses an empty backoff schedule when Web Crypto is absent", async () => {
@@ -407,16 +424,19 @@ describe("UploadClient setup", () => {
   });
 
   it("survives responses that expose neither readable text nor JSON", async () => {
-    const fetchImpl = vi.fn(async () => ({
-      ok: false,
-      status: 503,
-      text: async () => {
-        throw new Error("text failed");
-      },
-      json: async () => {
-        throw new Error("json failed");
-      },
-    }) as unknown as Response);
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          status: 503,
+          text: async () => {
+            throw new Error("text failed");
+          },
+          json: async () => {
+            throw new Error("json failed");
+          },
+        }) as unknown as Response,
+    );
     const client = new UploadClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
     await expect(client._requestJson("/init")).rejects.toMatchObject({
       status: 503,
@@ -438,11 +458,9 @@ describe("UploadClient setup", () => {
     const timeoutFetch = vi.fn(
       async (_url: RequestInfo | URL, init?: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener(
-            "abort",
-            () => reject(init.signal?.reason),
-            { once: true },
-          );
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+            once: true,
+          });
         }),
     );
     const timeoutClient = new UploadClient({
@@ -913,8 +931,8 @@ describe("uploadFile", () => {
     const { promise, diagnostics } = await startUpload();
     FakeXHR.all[0]!.finish(200, { ranges: [[0, 8]], transport: "binary_post" });
     await expect(promise).resolves.toMatchObject({ ok: true });
-    expect(diagnostics.some(event => event.event === "chunk-ok")).toBe(true);
-    expect(diagnostics.some(event => event.event === "complete")).toBe(true);
+    expect(diagnostics.some((event) => event.event === "chunk-ok")).toBe(true);
+    expect(diagnostics.some((event) => event.event === "complete")).toBe(true);
   });
 
   it("reconciles progress from status after a failed upload", async () => {
@@ -1157,9 +1175,7 @@ describe("uploadFile", () => {
     const client = {
       initWithRetry: vi.fn(async () => {
         inits += 1;
-        return inits === 1
-          ? initPayload()
-          : { upload_id: "session", state: "complete" };
+        return inits === 1 ? initPayload() : { upload_id: "session", state: "complete" };
       }),
       sendChunk: vi.fn(async () => {
         throw new UploadError("lost", { code: "SESSION_LOST", retryable: true });

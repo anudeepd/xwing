@@ -1,4 +1,15 @@
-import { ActionIcon, Box, Button, Checkbox, Group, Menu, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Checkbox,
+  Group,
+  Menu,
+  Stack,
+  Text,
+  TextInput,
+  Tooltip,
+} from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useMediaQuery } from "@mantine/hooks";
 import { IconDots, IconPencil, IconTrash, IconUsers } from "@tabler/icons-react";
@@ -35,7 +46,10 @@ function UserRowMenu({
           </ActionIcon>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item leftSection={<IconPencil size={14} stroke={1.6} aria-hidden />} onClick={onEdit}>
+          <Menu.Item
+            leftSection={<IconPencil size={14} stroke={1.6} aria-hidden />}
+            onClick={onEdit}
+          >
             Edit
           </Menu.Item>
           <Menu.Item
@@ -48,7 +62,13 @@ function UserRowMenu({
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
-      <Tooltip label="User actions" target={triggerRef} withArrow openDelay={400} closeDelay={100} />
+      <Tooltip
+        label="User actions"
+        target={triggerRef}
+        withArrow
+        openDelay={400}
+        closeDelay={100}
+      />
     </>
   );
 }
@@ -123,10 +143,9 @@ export function UsersView({
 
   const deleteMutation = useMutation({
     mutationFn: (username: string) =>
-      adminApi<{ restart_required: boolean }>(
-        `/api/admin/users/${encodeURIComponent(username)}`,
-        { method: "DELETE" },
-      ),
+      adminApi<{ restart_required: boolean }>(`/api/admin/users/${encodeURIComponent(username)}`, {
+        method: "DELETE",
+      }),
     onSuccess: (result, username) => {
       invalidateAdmin(queryClient, "users");
       notifySuccess(
@@ -402,7 +421,8 @@ export function UsersView({
           setRemoveTarget(null);
         }}
       >
-        This removes {removeTarget ?? "the user"} from users.yaml permissions and revokes LDAP access.
+        This removes {removeTarget ?? "the user"} from users.yaml permissions and revokes LDAP
+        access.
       </ConfirmModal>
     </div>
   );

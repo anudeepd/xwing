@@ -1,61 +1,26 @@
 // Build a self-contained CodeMirror 6 bundle for X-wing's in-browser editor.
-// Run with: node bundle-editor.mjs
-// Output:   ../assets/static/codemirror-bundle.js
+// Uses Bun's native bundler; run with: bun bundle-editor.mjs
+// Output: ../assets/static/codemirror-bundle.js
 
-import { build } from "esbuild";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-// Entry point — everything the editor needs, exposed as window.CM
-const entry = `
-import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
-import { keymap as cmKeymap } from "@codemirror/view";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { tags as cmTags } from "@lezer/highlight";
-import {
-  closeSearchPanel as cmCloseSearchPanel,
-  openSearchPanel as cmOpenSearchPanel,
-  searchPanelOpen as cmSearchPanelOpen,
-} from "@codemirror/search";
-import { indentWithTab as cmIndentWithTab } from "@codemirror/commands";
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const outputDir = resolve(scriptDir, "../assets/static");
+const entrypoint = resolve(scriptDir, "codemirror-entry.mjs");
 
-import { python }     from "@codemirror/lang-python";
-import { javascript } from "@codemirror/lang-javascript";
-import { html }       from "@codemirror/lang-html";
-import { css }        from "@codemirror/lang-css";
-import { json }       from "@codemirror/lang-json";
-import { yaml }       from "@codemirror/lang-yaml";
-import { markdown }   from "@codemirror/lang-markdown";
-import { xml }        from "@codemirror/lang-xml";
-import { sql }        from "@codemirror/lang-sql";
-import { StreamLanguage } from "@codemirror/language";
-import { shell }      from "@codemirror/legacy-modes/mode/shell";
-import { toml }       from "@codemirror/legacy-modes/mode/toml";
-import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
-import { nginx }      from "@codemirror/legacy-modes/mode/nginx";
-
-window.CM = {
-  EditorView, EditorState, basicSetup, keymap: cmKeymap, indentWithTab: cmIndentWithTab,
-  HighlightStyle, syntaxHighlighting, tags: cmTags,
-  openSearchPanel: cmOpenSearchPanel,
-  searchPanelOpen: cmSearchPanelOpen, closeSearchPanel: cmCloseSearchPanel,
-  langs: {
-    python, javascript, html, css, json, yaml, markdown, xml, sql,
-    shell: () => StreamLanguage.define(shell),
-    toml:  () => StreamLanguage.define(toml),
-    dockerfile: () => StreamLanguage.define(dockerFile),
-    nginx: () => StreamLanguage.define(nginx),
-  },
-};
-`;
-
-await build({
-  stdin: { contents: entry, resolveDir: "./node_modules/.bin/../.." },
-  bundle: true,
-  minify: true,
+const result = await Bun.build({
+  entrypoints: [entrypoint],
+  outdir: outputDir,
+  naming: { entry: "codemirror-bundle.js" },
+  target: "browser",
   format: "iife",
-  target: ["es2020"],
-  outfile: "../assets/static/codemirror-bundle.js",
-  logLevel: "info",
+  minify: true,
 });
+
+if (!result.success) {
+  for (const log of result.logs) console.error(log);
+  process.exit(1);
+}
 
 console.log("Done -> assets/static/codemirror-bundle.js");

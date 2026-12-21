@@ -156,7 +156,11 @@ const HANDOVER_WINDOW_MS = 5000;
 
 /** Remember that the next document is another panel, not a cold load. */
 export function markHandover(windowRef = window) {
-  try { windowRef.sessionStorage.setItem(HANDOVER_KEY, String(Date.now())); } catch { /* storage can be denied */ }
+  try {
+    windowRef.sessionStorage.setItem(HANDOVER_KEY, String(Date.now()));
+  } catch {
+    /* storage can be denied */
+  }
 }
 
 /** True exactly once, in the document that follows a handover. */
@@ -166,7 +170,9 @@ export function consumeHandover(windowRef = window) {
     if (at === null) return false;
     windowRef.sessionStorage.removeItem(HANDOVER_KEY);
     return Date.now() - Number(at) < HANDOVER_WINDOW_MS;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 export function currentAuthRedirectTarget(location = window.location) {
@@ -232,7 +238,7 @@ export function createAuthSession({
   function wireLogoutForm() {
     const form = documentRef.getElementById("logout-form");
     if (!form) return;
-    form.addEventListener("submit", event => {
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (authRedirecting) return;
       authRedirecting = true;

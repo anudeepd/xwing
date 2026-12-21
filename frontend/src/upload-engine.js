@@ -11,18 +11,18 @@
  * duplicate data is harmless and a lost response does not lose bytes.
  */
 
-import { sha256Blob } from './sha256.js';
+import { sha256Blob } from "./sha256.js";
 
 export const UploadState = {
-  PREPARING: 'preparing',
-  UPLOADING: 'uploading',
-  PROCESSING: 'processing',
-  FINALIZING: 'finalizing',
-  DONE: 'done',
-  ERROR: 'error',
+  PREPARING: "preparing",
+  UPLOADING: "uploading",
+  PROCESSING: "processing",
+  FINALIZING: "finalizing",
+  DONE: "done",
+  ERROR: "error",
 };
 
-export const TRANSPORTS = ['binary_post', 'multipart_post', 'binary_put'];
+export const TRANSPORTS = ["binary_post", "multipart_post", "binary_put"];
 
 export const DEFAULT_MIN_CHUNK_BYTES = 64 * 1024;
 export const DEFAULT_INITIAL_CHUNK_BYTES = 4 * 1024 * 1024;
@@ -37,28 +37,28 @@ export const DEFAULT_BACKOFF_MS = [250, 500, 1000, 2000, 4000, 8000];
 const RETRYABLE_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
 const SESSION_LOST_STATUSES = new Set([404, 410]);
 const RETRYABLE_CODES = new Set([
-  'BAD_RESPONSE',
-  'CHUNK_TOO_LARGE',
-  'CLIENT_DISCONNECTED',
-  'CONNECTION_CLOSED',
-  'DIGEST_MISMATCH',
-  'INIT_DROPPED',
-  'LENGTH_MISMATCH',
-  'NETWORK',
-  'RESPONSE_TIMEOUT',
-  'STALLED',
-  'TRANSFER_FAILED',
-  'TRANSPORT_DROPPED',
-  'UPLOAD_INCOMPLETE',
-  'WRITE_FAILED',
+  "BAD_RESPONSE",
+  "CHUNK_TOO_LARGE",
+  "CLIENT_DISCONNECTED",
+  "CONNECTION_CLOSED",
+  "DIGEST_MISMATCH",
+  "INIT_DROPPED",
+  "LENGTH_MISMATCH",
+  "NETWORK",
+  "RESPONSE_TIMEOUT",
+  "STALLED",
+  "TRANSFER_FAILED",
+  "TRANSPORT_DROPPED",
+  "UPLOAD_INCOMPLETE",
+  "WRITE_FAILED",
 ]);
 let fallbackClientKey = 0;
 const TRANSPORT_CODES = new Set([
-  'BAD_RESPONSE',
-  'NETWORK',
-  'RESPONSE_TIMEOUT',
-  'STALLED',
-  'TRANSPORT_DROPPED',
+  "BAD_RESPONSE",
+  "NETWORK",
+  "RESPONSE_TIMEOUT",
+  "STALLED",
+  "TRANSPORT_DROPPED",
 ]);
 
 /** Sliding-window transfer speed in bytes per second. */
@@ -145,8 +145,9 @@ function windowCovered(ranges, start, end) {
   return ranges.some(([left, right]) => {
     const spanStart = Number(left);
     const spanEnd = Number(right);
-    return Number.isFinite(spanStart) && Number.isFinite(spanEnd)
-      && spanStart <= start && spanEnd >= end;
+    return (
+      Number.isFinite(spanStart) && Number.isFinite(spanEnd) && spanStart <= start && spanEnd >= end
+    );
   });
 }
 
@@ -155,9 +156,12 @@ export class UploadError extends Error {
    * @param {string} message
    * @param {{status?: number, code?: string, retryable?: boolean, transport?: string}} [options]
    */
-  constructor(message, { status = 0, code = 'UPLOAD_FAILED', retryable = false, transport = null } = {}) {
+  constructor(
+    message,
+    { status = 0, code = "UPLOAD_FAILED", retryable = false, transport = null } = {},
+  ) {
     super(message);
-    this.name = 'UploadError';
+    this.name = "UploadError";
     this.status = status;
     this.code = code;
     this.retryable = retryable;
@@ -175,43 +179,40 @@ export class UploadError extends Error {
  */
 export function errorFromResponse(status, payload, fallback) {
   const detail = payload?.detail;
-  const nested = detail && typeof detail === 'object' ? detail : null;
-  const code = String(nested?.code || payload?.code || '');
+  const nested = detail && typeof detail === "object" ? detail : null;
+  const code = String(nested?.code || payload?.code || "");
   const message =
     nested?.message ||
     payload?.message ||
-    (typeof detail === 'string' ? detail : '') ||
+    (typeof detail === "string" ? detail : "") ||
     fallback ||
     `Upload failed (${status})`;
 
   if (status === 401) {
-    return new UploadError(message, { status, code: 'AUTH_REQUIRED', retryable: false });
+    return new UploadError(message, { status, code: "AUTH_REQUIRED", retryable: false });
   }
   if (status === 403) {
     const auth = /authentication required|sign[ -]?in|log[ -]?in/i.test(message);
     return new UploadError(message, {
       status,
-      code: auth ? 'AUTH_REQUIRED' : 'PERMISSION_DENIED',
+      code: auth ? "AUTH_REQUIRED" : "PERMISSION_DENIED",
       retryable: false,
     });
   }
   if (status === 413) {
-    return new UploadError(message, { status, code: 'CHUNK_TOO_LARGE', retryable: true });
+    return new UploadError(message, { status, code: "CHUNK_TOO_LARGE", retryable: true });
   }
-  if (SESSION_LOST_STATUSES.has(status) || code === 'SESSION_LOST') {
-    return new UploadError(message, { status, code: 'SESSION_LOST', retryable: true });
+  if (SESSION_LOST_STATUSES.has(status) || code === "SESSION_LOST") {
+    return new UploadError(message, { status, code: "SESSION_LOST", retryable: true });
   }
-  if (status === 400 && (code === 'UPLOAD_INCOMPLETE' || code === 'STAGED_FILE_TRUNCATED')) {
+  if (status === 400 && (code === "UPLOAD_INCOMPLETE" || code === "STAGED_FILE_TRUNCATED")) {
     return new UploadError(message, { status, code, retryable: true });
   }
-  if (status === 409 && code !== 'UPLOAD_INCOMPLETE') {
-    return new UploadError(message, { status, code: code || 'SESSION_LOST', retryable: true });
+  if (status === 409 && code !== "UPLOAD_INCOMPLETE") {
+    return new UploadError(message, { status, code: code || "SESSION_LOST", retryable: true });
   }
-  const retryable =
-    RETRYABLE_STATUSES.has(status) ||
-    RETRYABLE_CODES.has(code) ||
-    status === 0;
-  return new UploadError(message, { status, code: code || 'UPLOAD_FAILED', retryable });
+  const retryable = RETRYABLE_STATUSES.has(status) || RETRYABLE_CODES.has(code) || status === 0;
+  return new UploadError(message, { status, code: code || "UPLOAD_FAILED", retryable });
 }
 
 function clampChunkSize(value, min, max) {
@@ -223,10 +224,10 @@ function clampChunkSize(value, min, max) {
 
 function makeClientKey() {
   const crypto = globalThis.crypto;
-  if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  if (crypto && typeof crypto.getRandomValues === 'function') {
+  if (crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  if (crypto && typeof crypto.getRandomValues === "function") {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
-    return `k-${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+    return `k-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
   }
   fallbackClientKey += 1;
   return `k-${Date.now().toString(36)}-${fallbackClientKey.toString(36)}`;
@@ -238,40 +239,41 @@ export function newUploadKey() {
 
 function normalizeTransports(values) {
   const allowed = new Set(TRANSPORTS);
-  const filtered = Array.isArray(values) ? values.filter(value => allowed.has(value)) : [];
+  const filtered = Array.isArray(values) ? values.filter((value) => allowed.has(value)) : [];
   return filtered.length ? filtered : [...TRANSPORTS];
 }
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new UploadError('Upload cancelled', { code: 'ABORTED' }));
+      reject(new UploadError("Upload cancelled", { code: "ABORTED" }));
       return;
     }
     const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
+      signal?.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
     function onAbort() {
       clearTimeout(timer);
-      reject(new UploadError('Upload cancelled', { code: 'ABORTED' }));
+      reject(new UploadError("Upload cancelled", { code: "ABORTED" }));
     }
-    signal?.addEventListener('abort', onAbort, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
 function backoffDelay(backoffMs, attempt) {
   const base = backoffMs[Math.min(Math.max(0, attempt - 1), backoffMs.length - 1)] ?? 0;
   const crypto = globalThis.crypto;
-  const jitter = crypto && typeof crypto.getRandomValues === 'function'
-    ? crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000
-    : 0.5;
+  const jitter =
+    crypto && typeof crypto.getRandomValues === "function"
+      ? crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000
+      : 0.5;
   return Math.max(0, Math.round(base * (0.5 + jitter * 0.5)));
 }
 
 function resourceProtocol(url) {
   try {
-    const entries = performance.getEntriesByName(url, 'resource');
+    const entries = performance.getEntriesByName(url, "resource");
     const entry = entries.length ? entries[entries.length - 1] : null;
     return entry?.nextHopProtocol || null;
   } catch {
@@ -289,21 +291,21 @@ function parsePayload(text) {
 }
 
 async function readResponseText(response) {
-  if (typeof response.text === 'function') {
+  if (typeof response.text === "function") {
     try {
       return await response.text();
     } catch {
       /* A test or an exotic Response implementation may only expose json(). */
     }
   }
-  if (typeof response.json === 'function') {
+  if (typeof response.json === "function") {
     try {
       return JSON.stringify(await response.json());
     } catch {
-      return '';
+      return "";
     }
   }
-  return '';
+  return "";
 }
 
 /**
@@ -313,8 +315,8 @@ export class UploadClient {
   /**
    * @param {{base?: string, params?: Record<string, string> | null, fetchImpl?: typeof fetch | null, signal?: AbortSignal | null}} [options]
    */
-  constructor({ base = '/_upload', params = null, fetchImpl = null, signal = null } = {}) {
-    this.base = base.replace(/\/$/, '');
+  constructor({ base = "/_upload", params = null, fetchImpl = null, signal = null } = {}) {
+    this.base = base.replace(/\/$/, "");
     this.params = params || null;
     this.fetchImpl = fetchImpl || ((url, options) => fetch(url, options));
     this.signal = signal;
@@ -328,17 +330,15 @@ export class UploadClient {
       }
     }
     const query = search.toString();
-    return `${this.base}${path}${query ? `?${query}` : ''}`;
+    return `${this.base}${path}${query ? `?${query}` : ""}`;
   }
 
   async _requestJson(path, init = {}, timeoutMs = DEFAULT_RESPONSE_TIMEOUT_MS) {
     if (this.signal?.aborted) {
-      throw new UploadError('Upload cancelled', { code: 'ABORTED' });
+      throw new UploadError("Upload cancelled", { code: "ABORTED" });
     }
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const signal = this.signal
-      ? AbortSignal.any([this.signal, timeoutSignal])
-      : timeoutSignal;
+    const signal = this.signal ? AbortSignal.any([this.signal, timeoutSignal]) : timeoutSignal;
     try {
       const response = await this.fetchImpl(this.url(path), {
         ...init,
@@ -347,32 +347,28 @@ export class UploadClient {
       const text = await readResponseText(response);
       const payload = parsePayload(text);
       if (!response.ok) {
-        throw errorFromResponse(
-          response.status,
-          payload,
-          text ? text.slice(0, 300) : undefined,
-        );
+        throw errorFromResponse(response.status, payload, text ? text.slice(0, 300) : undefined);
       }
-      if (payload === null || typeof payload !== 'object') {
+      if (payload === null || typeof payload !== "object") {
         throw new UploadError(
-          'The server sent a page instead of an upload response. Sign in again or check the proxy.',
-          { status: response.status, code: 'AUTH_REQUIRED', retryable: false },
+          "The server sent a page instead of an upload response. Sign in again or check the proxy.",
+          { status: response.status, code: "AUTH_REQUIRED", retryable: false },
         );
       }
       return payload;
     } catch (error) {
       if (error instanceof UploadError) throw error;
       if (this.signal?.aborted) {
-        throw new UploadError('Upload cancelled', { code: 'ABORTED' });
+        throw new UploadError("Upload cancelled", { code: "ABORTED" });
       }
       if (timeoutSignal.aborted) {
-        throw new UploadError('Upload setup timed out', {
-          code: 'RESPONSE_TIMEOUT',
+        throw new UploadError("Upload setup timed out", {
+          code: "RESPONSE_TIMEOUT",
           retryable: true,
         });
       }
-      throw new UploadError('Upload setup was blocked or the connection dropped', {
-        code: 'INIT_DROPPED',
+      throw new UploadError("Upload setup was blocked or the connection dropped", {
+        code: "INIT_DROPPED",
         retryable: true,
       });
     }
@@ -382,20 +378,17 @@ export class UploadClient {
     const maximumAttempts = Math.max(1, attempts);
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this._requestJson('/init', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+        return await this._requestJson("/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
       } catch (error) {
-        const lastError = error instanceof UploadError
-          ? error
-          : new UploadError(error?.message || 'Upload setup failed', { retryable: true });
-        if (
-          !lastError.retryable ||
-          attempt >= maximumAttempts ||
-          lastError.code === 'ABORTED'
-        ) {
+        const lastError =
+          error instanceof UploadError
+            ? error
+            : new UploadError(error?.message || "Upload setup failed", { retryable: true });
+        if (!lastError.retryable || attempt >= maximumAttempts || lastError.code === "ABORTED") {
           throw lastError;
         }
         await sleep(backoffDelay(backoffMs, attempt), this.signal);
@@ -404,17 +397,17 @@ export class UploadClient {
   }
 
   async status(uploadId) {
-    return this._requestJson(`/${encodeURIComponent(uploadId)}`, { method: 'GET' });
+    return this._requestJson(`/${encodeURIComponent(uploadId)}`, { method: "GET" });
   }
 
   async complete(uploadId) {
-    return this._requestJson(`/${encodeURIComponent(uploadId)}/complete`, { method: 'POST' });
+    return this._requestJson(`/${encodeURIComponent(uploadId)}/complete`, { method: "POST" });
   }
 
   async cancel(uploadId) {
     try {
       await this.fetchImpl(this.url(`/${encodeURIComponent(uploadId)}`), {
-        method: 'DELETE',
+        method: "DELETE",
         signal: this.signal || undefined,
       });
     } catch {
@@ -438,7 +431,7 @@ export class UploadClient {
       idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
       ackTimeoutMs = DEFAULT_RESPONSE_TIMEOUT_MS,
       signal = null,
-      filename = 'upload',
+      filename = "upload",
     } = handlers;
     const requestId = makeClientKey();
     const url = this.url(`/${encodeURIComponent(uploadId)}/chunk`, {
@@ -468,11 +461,11 @@ export class UploadClient {
         if (settled) return;
         settled = true;
         clearTimers();
-        signal?.removeEventListener('abort', onAbort);
+        signal?.removeEventListener("abort", onAbort);
         fn(value);
       };
 
-      const failWith = error => {
+      const failWith = (error) => {
         finish(reject, error);
         try {
           xhr.abort();
@@ -481,8 +474,8 @@ export class UploadClient {
         }
       };
 
-      const onAbort = () => failWith(new UploadError('Upload cancelled', { code: 'ABORTED' }));
-      const setPhase = next => {
+      const onAbort = () => failWith(new UploadError("Upload cancelled", { code: "ABORTED" }));
+      const setPhase = (next) => {
         if (phase === next) return;
         phase = next;
         handlers.onPhase?.(next);
@@ -493,10 +486,10 @@ export class UploadClient {
           failWith(
             new UploadError(
               bodyMoved
-                ? 'The proxy stopped moving upload data'
-                : 'The upload connection was dropped before data moved',
+                ? "The proxy stopped moving upload data"
+                : "The upload connection was dropped before data moved",
               {
-                code: bodyMoved ? 'STALLED' : 'TRANSPORT_DROPPED',
+                code: bodyMoved ? "STALLED" : "TRANSPORT_DROPPED",
                 retryable: true,
                 transport,
               },
@@ -508,8 +501,8 @@ export class UploadClient {
         clearTimeout(ackTimer);
         ackTimer = setTimeout(() => {
           failWith(
-            new UploadError('The proxy held the upload response too long', {
-              code: 'RESPONSE_TIMEOUT',
+            new UploadError("The proxy held the upload response too long", {
+              code: "RESPONSE_TIMEOUT",
               retryable: true,
               transport,
             }),
@@ -518,36 +511,36 @@ export class UploadClient {
       };
 
       try {
-        xhr.open(transport === 'binary_put' ? 'PUT' : 'POST', url, true);
+        xhr.open(transport === "binary_put" ? "PUT" : "POST", url, true);
         xhr.withCredentials = false;
-        if (typeof xhr.setRequestHeader === 'function') {
-          xhr.setRequestHeader('X-Xwing-Transport', transport);
+        if (typeof xhr.setRequestHeader === "function") {
+          xhr.setRequestHeader("X-Xwing-Transport", transport);
           xhr.setRequestHeader(
-            'Content-Disposition',
+            "Content-Disposition",
             `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
           );
-          if (transport !== 'multipart_post') {
-            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          if (transport !== "multipart_post") {
+            xhr.setRequestHeader("Content-Type", "application/octet-stream");
           }
         }
       } catch {
         finish(
           reject,
-          new UploadError('This browser could not start the upload request', {
-            code: 'BAD_REQUEST',
+          new UploadError("This browser could not start the upload request", {
+            code: "BAD_REQUEST",
             retryable: false,
           }),
         );
         return;
       }
 
-      xhr.upload.addEventListener('loadstart', () => armIdle());
-      xhr.upload.addEventListener('progress', event => {
+      xhr.upload.addEventListener("loadstart", () => armIdle());
+      xhr.upload.addEventListener("progress", (event) => {
         bodyMoved = event.loaded > 0;
         handlers.onProgress?.(event.loaded, blob.size);
         armIdle();
       });
-      xhr.upload.addEventListener('load', () => {
+      xhr.upload.addEventListener("load", () => {
         bodySent = true;
         clearTimeout(idleTimer);
         idleTimer = null;
@@ -555,46 +548,44 @@ export class UploadClient {
         setPhase(UploadState.PROCESSING);
         armAck();
       });
-      xhr.upload.addEventListener('error', () => {
+      xhr.upload.addEventListener("error", () => {
         finish(
           reject,
-          new UploadError('The proxy dropped the upload request', {
-            code: bodyMoved ? 'NETWORK' : 'TRANSPORT_DROPPED',
+          new UploadError("The proxy dropped the upload request", {
+            code: bodyMoved ? "NETWORK" : "TRANSPORT_DROPPED",
             retryable: true,
             transport,
           }),
         );
       });
-      xhr.addEventListener('abort', () => {
+      xhr.addEventListener("abort", () => {
         finish(
           reject,
-          new UploadError('Upload aborted', {
-            code: 'ABORTED',
+          new UploadError("Upload aborted", {
+            code: "ABORTED",
             retryable: !bodySent,
             transport,
           }),
         );
       });
-      xhr.addEventListener('error', () => {
+      xhr.addEventListener("error", () => {
         finish(
           reject,
           new UploadError(
-            bodyMoved
-              ? 'Upload connection failed'
-              : 'The proxy dropped the upload request',
+            bodyMoved ? "Upload connection failed" : "The proxy dropped the upload request",
             {
-              code: bodyMoved ? 'NETWORK' : 'TRANSPORT_DROPPED',
+              code: bodyMoved ? "NETWORK" : "TRANSPORT_DROPPED",
               retryable: true,
               transport,
             },
           ),
         );
       });
-      xhr.addEventListener('timeout', () => {
+      xhr.addEventListener("timeout", () => {
         finish(
           reject,
-          new UploadError('Upload timed out', {
-            code: 'RESPONSE_TIMEOUT',
+          new UploadError("Upload timed out", {
+            code: "RESPONSE_TIMEOUT",
             retryable: true,
             transport,
           }),
@@ -603,7 +594,7 @@ export class UploadClient {
       // WebKit can finish a dropped request at DONE with status 0 without
       // dispatching an `error` event. Give the normal `load` handler one turn
       // to run, then fail with the same retryable reason the other engines use.
-      xhr.addEventListener('readystatechange', () => {
+      xhr.addEventListener("readystatechange", () => {
         if (xhr.readyState !== 4) return;
         setTimeout(() => {
           if (settled) return;
@@ -611,10 +602,10 @@ export class UploadClient {
             reject,
             new UploadError(
               bodyMoved
-                ? 'Upload connection closed before a response'
-                : 'The proxy dropped the upload request',
+                ? "Upload connection closed before a response"
+                : "The proxy dropped the upload request",
               {
-                code: bodyMoved ? 'NETWORK' : 'TRANSPORT_DROPPED',
+                code: bodyMoved ? "NETWORK" : "TRANSPORT_DROPPED",
                 retryable: true,
                 transport,
               },
@@ -622,21 +613,18 @@ export class UploadClient {
           );
         }, 0);
       });
-      xhr.addEventListener('load', () => {
+      xhr.addEventListener("load", () => {
         const payload = parsePayload(xhr.responseText);
         if (xhr.status >= 200 && xhr.status < 300) {
-          if (payload === null || typeof payload !== 'object') {
+          if (payload === null || typeof payload !== "object") {
             finish(
               reject,
-              new UploadError(
-                'The proxy returned a page instead of an upload response',
-                {
-                  status: xhr.status,
-                  code: 'AUTH_REQUIRED',
-                  retryable: false,
-                  transport,
-                },
-              ),
+              new UploadError("The proxy returned a page instead of an upload response", {
+                status: xhr.status,
+                code: "AUTH_REQUIRED",
+                retryable: false,
+                transport,
+              }),
             );
             return;
           }
@@ -657,18 +645,18 @@ export class UploadClient {
           onAbort();
           return;
         }
-        signal.addEventListener('abort', onAbort, { once: true });
+        signal.addEventListener("abort", onAbort, { once: true });
       }
 
       setPhase(UploadState.UPLOADING);
       let body = blob;
-      if (transport === 'multipart_post') {
+      if (transport === "multipart_post") {
         body = new FormData();
-        body.set('offset', String(offset));
-        body.set('length', String(blob.size));
-        body.set('sha256', digest);
-        body.set('request_id', requestId);
-        body.set('file', blob, filename);
+        body.set("offset", String(offset));
+        body.set("length", String(blob.size));
+        body.set("sha256", digest);
+        body.set("request_id", requestId);
+        body.set("file", blob, filename);
       }
       xhr.send(body);
     });
@@ -677,7 +665,7 @@ export class UploadClient {
 
 class ShrinkWindow extends Error {
   constructor(bytes) {
-    super('The proxy rejected the upload window');
+    super("The proxy rejected the upload window");
     this.bytes = bytes;
   }
 }
@@ -692,7 +680,7 @@ export async function uploadFile({
   client,
   file,
   filename = null,
-  destDir = '/',
+  destDir = "/",
   session = null,
   uploadKey = null,
   fingerprint = null,
@@ -710,7 +698,7 @@ export async function uploadFile({
   signal = null,
 }) {
   const size = file.size;
-  const name = filename || file.name || 'upload';
+  const name = filename || file.name || "upload";
   const key = uploadKey || session?.uploadKey || makeClientKey();
   const print = fingerprint || {
     name,
@@ -750,8 +738,8 @@ export async function uploadFile({
   const digestCache = new Map();
   const inFlight = new Map();
 
-  const setState = state => callbacks.onState?.(state);
-  const reportProgress = pending => {
+  const setState = (state) => callbacks.onState?.(state);
+  const reportProgress = (pending) => {
     const committed = committedBytes(ranges) + (pending || 0);
     highWater = Math.max(highWater, Math.min(size, committed));
     callbacks.onProgress?.(highWater, size);
@@ -772,7 +760,7 @@ export async function uploadFile({
       transport: transportState.chosen,
     });
   };
-  const diagnostic = event => {
+  const diagnostic = (event) => {
     callbacks.onDiagnostic?.({
       ...event,
       upload_id: info.uploadId,
@@ -804,25 +792,16 @@ export async function uploadFile({
         created.chunk_policy?.max_concurrency || created.concurrency || session?.concurrency,
       ranges: Array.isArray(created.ranges) ? created.ranges : [],
       size: created.size ?? size,
-      state: created.state || 'open',
+      state: created.state || "open",
       transportOrder: created.transport_order,
       ackTimeoutMs: created.ack_timeout_ms,
     };
     ranges = info.ranges;
-    transportOrder = normalizeTransports(
-      transports || info.transportOrder || transportOrder,
-    );
-    const advertisedMax =
-      created.chunk_policy?.max_bytes || created.chunk_size || maxChunkBytes;
-    maxWindow = clampChunkSize(
-      Math.min(offeredMax, advertisedMax),
-      minChunkBytes,
-      maxChunkBytes,
-    );
+    transportOrder = normalizeTransports(transports || info.transportOrder || transportOrder);
+    const advertisedMax = created.chunk_policy?.max_bytes || created.chunk_size || maxChunkBytes;
+    maxWindow = clampChunkSize(Math.min(offeredMax, advertisedMax), minChunkBytes, maxChunkBytes);
     const advertisedInitial =
-      created.chunk_policy?.initial_bytes ||
-      info.chunkSize ||
-      DEFAULT_INITIAL_CHUNK_BYTES;
+      created.chunk_policy?.initial_bytes || info.chunkSize || DEFAULT_INITIAL_CHUNK_BYTES;
     windowSize = clampChunkSize(
       Math.min(session?.chunkSize || advertisedInitial, advertisedInitial, maxWindow),
       minChunkBytes,
@@ -855,7 +834,7 @@ export async function uploadFile({
       restarted: false,
     };
   }
-  if (created.state === 'complete') {
+  if (created.state === "complete") {
     setState(UploadState.DONE);
     return {
       ok: true,
@@ -872,7 +851,7 @@ export async function uploadFile({
     const cacheKey = `${start}-${end}`;
     let digest = digestCache.get(cacheKey);
     if (!digest) {
-      digest = await sha256Blob(file.slice(start, end, 'application/octet-stream'));
+      digest = await sha256Blob(file.slice(start, end, "application/octet-stream"));
       digestCache.set(cacheKey, digest);
     }
     return digest;
@@ -884,16 +863,14 @@ export async function uploadFile({
     const digest = await digestFor(start, end);
 
     for (;;) {
-      if (signal?.aborted) throw new UploadError('Upload cancelled', { code: 'ABORTED' });
-      const transport =
-        transportState.chosen ||
-        transportOrder[transportState.index];
+      if (signal?.aborted) throw new UploadError("Upload cancelled", { code: "ABORTED" });
+      const transport = transportState.chosen || transportOrder[transportState.index];
       const keyForProgress = `${start}-${end}-${transport}-${attempts}`;
       try {
         const result = await client.sendChunk(
           info.uploadId,
           start,
-          file.slice(start, end, 'application/octet-stream'),
+          file.slice(start, end, "application/octet-stream"),
           digest,
           transport,
           {
@@ -901,11 +878,11 @@ export async function uploadFile({
             ackTimeoutMs: info.ackTimeoutMs || ackTimeoutMs,
             filename: name,
             signal,
-            onProgress: loaded => {
+            onProgress: (loaded) => {
               inFlight.set(keyForProgress, Math.min(loaded, end - start));
               reportInFlight();
             },
-            onPhase: phase => {
+            onPhase: (phase) => {
               setState(phase);
             },
           },
@@ -923,7 +900,7 @@ export async function uploadFile({
         }
         publishSession();
         diagnostic({
-          event: 'chunk-ok',
+          event: "chunk-ok",
           status: 200,
           attempts,
           retries: attempts,
@@ -933,30 +910,29 @@ export async function uploadFile({
       } catch (error) {
         inFlight.delete(keyForProgress);
         reportInFlight();
-        const uploadError = error instanceof UploadError
-          ? error
-          : new UploadError(error?.message || 'Upload failed', { retryable: true });
+        const uploadError =
+          error instanceof UploadError
+            ? error
+            : new UploadError(error?.message || "Upload failed", { retryable: true });
         uploadError.transport = uploadError.transport || transport;
 
         if (
-          uploadError.code === 'ABORTED' ||
-          uploadError.code === 'AUTH_REQUIRED' ||
-          uploadError.code === 'NOT_OWNER'
+          uploadError.code === "ABORTED" ||
+          uploadError.code === "AUTH_REQUIRED" ||
+          uploadError.code === "NOT_OWNER"
         ) {
           throw uploadError;
         }
-        if (uploadError.status === 413 || uploadError.code === 'CHUNK_TOO_LARGE') {
+        if (uploadError.status === 413 || uploadError.code === "CHUNK_TOO_LARGE") {
           const windowBytes = end - start;
           if (windowBytes <= minChunkBytes) throw uploadError;
-          throw new ShrinkWindow(
-            Math.max(minChunkBytes, Math.floor(windowBytes / 2)),
-          );
+          throw new ShrinkWindow(Math.max(minChunkBytes, Math.floor(windowBytes / 2)));
         }
 
         const transportFailure =
           TRANSPORT_CODES.has(uploadError.code) ||
           uploadError.status === 405 ||
-          uploadError.code === 'UPLOAD_FAILED' && uploadError.status === 0;
+          (uploadError.code === "UPLOAD_FAILED" && uploadError.status === 0);
         if (transportFailure) consecutiveTransportFailures += 1;
         if (transportFailure) transportFailures += 1;
         if (
@@ -967,9 +943,7 @@ export async function uploadFile({
           // Every request shape was dropped at this size. Halve the window
           // before spending the full retry budget on a body the proxy is
           // refusing to pass.
-          throw new ShrinkWindow(
-            Math.max(minChunkBytes, Math.floor((end - start) / 2)),
-          );
+          throw new ShrinkWindow(Math.max(minChunkBytes, Math.floor((end - start) / 2)));
         }
         if (
           transportFailure &&
@@ -984,12 +958,12 @@ export async function uploadFile({
           consecutiveTransportFailures = 0;
           callbacks.onRetry?.({
             attempt: transportRotations,
-            code: 'TRANSPORT_FALLBACK',
-            message: `${transport.replaceAll('_', ' ')} was blocked; trying ${transportOrder[transportState.index].replaceAll('_', ' ')}`,
+            code: "TRANSPORT_FALLBACK",
+            message: `${transport.replaceAll("_", " ")} was blocked; trying ${transportOrder[transportState.index].replaceAll("_", " ")}`,
             transport: transportOrder[transportState.index],
           });
           diagnostic({
-            event: 'transport-fallback',
+            event: "transport-fallback",
             status: uploadError.status,
             code: uploadError.code,
             message: uploadError.message,
@@ -1011,7 +985,7 @@ export async function uploadFile({
           transport,
         });
         diagnostic({
-          event: 'chunk-retry',
+          event: "chunk-retry",
           status: uploadError.status,
           code: uploadError.code,
           message: uploadError.message,
@@ -1064,10 +1038,10 @@ export async function uploadFile({
       } catch (error) {
         const uploadError = error;
         if (
-          uploadError.code === 'ABORTED' ||
-          uploadError.code === 'AUTH_REQUIRED' ||
-          uploadError.code === 'NOT_OWNER' ||
-          uploadError.code === 'SESSION_LOST'
+          uploadError.code === "ABORTED" ||
+          uploadError.code === "AUTH_REQUIRED" ||
+          uploadError.code === "NOT_OWNER" ||
+          uploadError.code === "SESSION_LOST"
         ) {
           throw uploadError;
         }
@@ -1078,8 +1052,8 @@ export async function uploadFile({
         lastCommitted = committed;
         callbacks.onRetry?.({
           attempt: pass + 2,
-          code: 'INCOMPLETE',
-          message: 'Some upload windows still need another pass',
+          code: "INCOMPLETE",
+          message: "Some upload windows still need another pass",
         });
         continue;
       }
@@ -1089,7 +1063,7 @@ export async function uploadFile({
         workers = Math.max(1, Math.floor(workers / 2));
         callbacks.onRetry?.({
           attempt: pass + 2,
-          code: 'CHUNK_TOO_LARGE',
+          code: "CHUNK_TOO_LARGE",
           message: `The proxy rejected a ${Math.round(windowSize / 1024)} KiB window`,
         });
         publishSession();
@@ -1105,12 +1079,12 @@ export async function uploadFile({
       if (pass + 1 >= MAX_PASSES) break;
       callbacks.onRetry?.({
         attempt: pass + 2,
-        code: 'INCOMPLETE',
-        message: 'Server did not accept every byte',
+        code: "INCOMPLETE",
+        message: "Server did not accept every byte",
       });
     }
-    throw new UploadError('Server never accepted every byte of the upload', {
-      code: 'INCOMPLETE',
+    throw new UploadError("Server never accepted every byte of the upload", {
+      code: "INCOMPLETE",
       retryable: true,
     });
   }
@@ -1121,14 +1095,13 @@ export async function uploadFile({
       try {
         return await client.complete(info.uploadId);
       } catch (error) {
-        const uploadError = error instanceof UploadError
-          ? error
-          : new UploadError(String(error), {});
+        const uploadError =
+          error instanceof UploadError ? error : new UploadError(String(error), {});
         attempts += 1;
         if (
-          uploadError.code === 'ABORTED' ||
-          uploadError.code === 'AUTH_REQUIRED' ||
-          uploadError.code === 'SESSION_LOST' ||
+          uploadError.code === "ABORTED" ||
+          uploadError.code === "AUTH_REQUIRED" ||
+          uploadError.code === "SESSION_LOST" ||
           !uploadError.retryable ||
           attempts >= Math.min(3, maxAttempts)
         ) {
@@ -1152,18 +1125,16 @@ export async function uploadFile({
       result = await runEverything();
     } catch (error) {
       const uploadError = error;
-      if (uploadError.code !== 'SESSION_LOST' || !restartOnSessionLoss || restartUsed) {
+      if (uploadError.code !== "SESSION_LOST" || !restartOnSessionLoss || restartUsed) {
         throw uploadError;
       }
       restartUsed = true;
       restarted = true;
       await initSession();
-      result = info.state === 'complete'
-        ? { path: name, verified: true }
-        : await runEverything();
+      result = info.state === "complete" ? { path: name, verified: true } : await runEverything();
     }
     setState(UploadState.DONE);
-    diagnostic({ event: 'complete', status: 200, attempts: 0, retries: 0 });
+    diagnostic({ event: "complete", status: 200, attempts: 0, retries: 0 });
     return {
       ok: true,
       path: result?.path ?? name,
@@ -1176,14 +1147,14 @@ export async function uploadFile({
     };
   } catch (error) {
     const uploadError = error;
-    if (uploadError.code !== 'ABORTED' && info?.uploadId) {
+    if (uploadError.code !== "ABORTED" && info?.uploadId) {
       const status = await client.status(info.uploadId).catch(() => null);
       if (status?.ranges) {
         ranges = status.ranges;
         reportProgress(0);
       }
       diagnostic({
-        event: 'failed',
+        event: "failed",
         status: uploadError.status,
         code: uploadError.code,
         message: uploadError.message,

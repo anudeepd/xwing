@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 
 import { pathToFileURL } from "node:url";
 
@@ -46,13 +46,7 @@ export function evaluateSonarMetrics(measures) {
  * @param {{host: string, project: string, token?: string, pullRequest?: string, fetcher?: typeof fetch}} options
  * @returns {Promise<Record<string, string>>}
  */
-export async function fetchSonarMetrics({
-  host,
-  project,
-  token,
-  pullRequest,
-  fetcher = fetch,
-}) {
+export async function fetchSonarMetrics({ host, project, token, pullRequest, fetcher = fetch }) {
   const url = new URL("/api/measures/component", host);
   url.searchParams.set("component", project);
   url.searchParams.set("metricKeys", METRICS.join(","));
@@ -71,10 +65,7 @@ export async function fetchSonarMetrics({
   }
   const payload = await response.json();
   return Object.fromEntries(
-    (payload?.component?.measures ?? []).map((measure) => [
-      measure.metric,
-      measure.value,
-    ]),
+    (payload?.component?.measures ?? []).map((measure) => [measure.metric, measure.value]),
   );
 }
 
@@ -98,10 +89,7 @@ export async function main() {
   );
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
     console.error(`Sonar quality guard failed: ${error.message}`);
     process.exitCode = 1;

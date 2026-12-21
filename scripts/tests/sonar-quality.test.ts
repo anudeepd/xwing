@@ -1,9 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
-import {
-  evaluateSonarMetrics,
-  fetchSonarMetrics,
-} from "../check-sonar-quality.mjs";
+import { evaluateSonarMetrics, fetchSonarMetrics } from "../check-sonar-quality.mjs";
 
 const passing = {
   coverage: "100.0",
@@ -19,12 +16,12 @@ describe("Sonar quality guard", () => {
   });
 
   it("rejects incomplete coverage", () => {
-    expect(
-      evaluateSonarMetrics({ ...passing, coverage: "99.1" }),
-    ).toContain("coverage must be 100.0 (got 99.1)");
-    expect(
-      evaluateSonarMetrics({ ...passing, branch_coverage: "97.2" }),
-    ).toContain("branch_coverage must be 100.0 (got 97.2)");
+    expect(evaluateSonarMetrics({ ...passing, coverage: "99.1" })).toContain(
+      "coverage must be 100.0 (got 99.1)",
+    );
+    expect(evaluateSonarMetrics({ ...passing, branch_coverage: "97.2" })).toContain(
+      "branch_coverage must be 100.0 (got 97.2)",
+    );
   });
 
   it("rejects any duplicated lines", () => {

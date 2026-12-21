@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -46,15 +46,27 @@ const adminData = {
   "/api/admin/trash": { transactions: [] },
   "/api/admin/activity": {
     events,
-    summary: { event_count: events.length, active_users: 1, by_user: [{ username: "admin", event_count: events.length }] },
+    summary: {
+      event_count: events.length,
+      active_users: 1,
+      by_user: [{ username: "admin", event_count: events.length }],
+    },
   },
 };
 
 describe("admin bulk activity details", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
@@ -88,18 +100,15 @@ describe("admin bulk activity details", () => {
     await import("../../frontend/src/admin.tsx?admin-activity-details-regression");
     await vi.waitFor(() => expect(document.querySelectorAll(".xw-action-chip")).toHaveLength(2));
 
-    expect([...document.querySelectorAll(".xw-action-chip")].map((element) => element.textContent)).toEqual([
-      "Moved selected items to trash",
-      "Downloaded selected items",
-    ]);
+    expect(
+      [...document.querySelectorAll(".xw-action-chip")].map((element) => element.textContent),
+    ).toEqual(["Moved selected items to trash", "Downloaded selected items"]);
     const detailButtons = [...document.querySelectorAll('button[aria-label^="Show 50 paths for"]')];
     expect(detailButtons).toHaveLength(2);
     await act(async () => {
       detailButtons[0].click();
     });
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("/selected-50.txt"),
-    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("/selected-50.txt"));
     expect(document.body.textContent).toContain("/selected-1.txt");
     expect(document.querySelectorAll(".mantine-Popover-dropdown p")).toHaveLength(50);
   });

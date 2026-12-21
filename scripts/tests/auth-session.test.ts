@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import {
   createAuthSession,
   currentAuthRedirectTarget,
@@ -23,7 +23,8 @@ function fakeWindow(href = "http://files.example/releases/?sort=name#top") {
     }),
     // The module clears the timer it re-armed; a no-op here would let the
     // stale timer fire and look like an idle timeout.
-    clearTimeout: ((handle: number) => globalThis.clearTimeout(handle)) as unknown as typeof clearTimeout,
+    clearTimeout: ((handle: number) =>
+      globalThis.clearTimeout(handle)) as unknown as typeof clearTimeout,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   };
@@ -65,7 +66,9 @@ describe("login redirect targets", () => {
     expect(isLoginResponseUrl("http://files.example/_auth/login", "http://files.example/")).toBe(
       true,
     );
-    expect(isLoginResponseUrl("http://files.example/_auth/login?redirect=%2F", "http://files.example/")).toBe(true);
+    expect(
+      isLoginResponseUrl("http://files.example/_auth/login?redirect=%2F", "http://files.example/"),
+    ).toBe(true);
     expect(isLoginResponseUrl("http://files.example/releases/", "http://files.example/")).toBe(
       false,
     );
@@ -190,7 +193,7 @@ describe("idle timeout", () => {
     session.wireAuthIdleTimer();
 
     const activity = windowRef.addEventListener.mock.calls.find(
-      call => call[0] === "keydown",
+      (call) => call[0] === "keydown",
     )?.[1] as () => void;
     for (let step = 0; step < 4; step += 1) {
       vi.advanceTimersByTime(4000);
@@ -215,7 +218,7 @@ describe("idle timeout", () => {
     session.wireAuthIdleTimer();
 
     const activity = windowRef.addEventListener.mock.calls.find(
-      call => call[0] === "xwing:auth-activity",
+      (call) => call[0] === "xwing:auth-activity",
     )?.[1] as () => void;
     vi.advanceTimersByTime(4000);
     activity();

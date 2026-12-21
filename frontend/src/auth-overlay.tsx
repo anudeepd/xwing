@@ -28,7 +28,11 @@ export function AuthOverlay({ kind }: { kind: keyof typeof AUTH_OVERLAY_COPY }):
             <Stack gap="md">
               <Stack gap={4}>
                 <span className="xw-auth-icon" aria-hidden="true">
-                  {copy.action ? <IconLock size={17} stroke={1.6} /> : <Loader size="xs" color="var(--xw-accent)" />}
+                  {copy.action ? (
+                    <IconLock size={17} stroke={1.6} />
+                  ) : (
+                    <Loader size="xs" color="var(--xw-accent)" />
+                  )}
                 </span>
                 <Title order={2} fz={16} fw={700} lh={1.25}>
                   {copy.title}

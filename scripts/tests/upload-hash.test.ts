@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 
 import { bytesToHex, sha256Blob, sha256Bytes } from "../../frontend/src/sha256.js";
 
@@ -40,9 +40,9 @@ describe("upload chunk hashing", () => {
       }
     }
     vi.stubGlobal("FileReader", Reader);
-    expect(
-      await sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null),
-    ).toBe(expected(bytes));
+    expect(await sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null)).toBe(
+      expected(bytes),
+    );
   });
 
   it("reports a FileReader failure", async () => {
@@ -56,9 +56,9 @@ describe("upload chunk hashing", () => {
       }
     }
     vi.stubGlobal("FileReader", Reader);
-    await expect(
-      sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null),
-    ).rejects.toThrow("read failed");
+    await expect(sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null)).rejects.toThrow(
+      "read failed",
+    );
   });
 
   it("uses a fallback message when FileReader reports no error", async () => {
@@ -72,8 +72,8 @@ describe("upload chunk hashing", () => {
       }
     }
     vi.stubGlobal("FileReader", Reader);
-    await expect(
-      sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null),
-    ).rejects.toThrow("Could not read upload chunk");
+    await expect(sha256Blob({ arrayBuffer: undefined } as unknown as Blob, null)).rejects.toThrow(
+      "Could not read upload chunk",
+    );
   });
 });

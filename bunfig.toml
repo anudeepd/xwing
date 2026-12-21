@@ -1,0 +1,43 @@
+[lint]
+ignorePatterns = [
+  "assets/**",
+  "target/**",
+  "coverage/**",
+  "scripts/coverage/**",
+  "scripts/coverage-bun/**",
+  "scripts/coverage-e2e/**",
+  "scripts/playwright-report/**",
+  "scripts/test-results/**",
+]
+
+[lint.rules]
+"typescript/no-unused-vars" = ["error", { argsIgnorePattern = "^_", varsIgnorePattern = "^_" }]
+"react/rules-of-hooks" = "error"
+"react/exhaustive-deps" = "off"
+
+[fmt]
+printWidth = 100
+ignorePatterns = [
+  "assets/**",
+  "benchmark/**",
+  "docs/**",
+  "target/**",
+  "coverage/**",
+  "scripts/coverage/**",
+  "scripts/coverage-bun/**",
+  "scripts/coverage-e2e/**",
+  "scripts/playwright-report/**",
+  "scripts/test-results/**",
+  "**/*.md",
+  "Dockerfile",
+  "Makefile",
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  "pyproject.toml",
+  ".github/**",
+  "**/*.yml",
+  "**/*.yaml",
+  "scripts/e2e/fixtures/**",
+  "scripts/e2e/xwing.spec.ts-snapshots/**",
+]

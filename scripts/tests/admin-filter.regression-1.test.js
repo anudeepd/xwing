@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -36,8 +36,16 @@ function setInputValue(input, value) {
 describe("admin activity filters", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();
@@ -134,7 +142,9 @@ describe("admin activity filters", () => {
     await vi.waitFor(() => expect(document.querySelector(".xw-danger-alert")).toBeNull(), {
       timeout: 5000,
     });
-    await vi.waitFor(() => expect(document.querySelector(".xw-action-chip")?.textContent).toBe("Uploaded"));
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-action-chip")?.textContent).toBe("Uploaded"),
+    );
   });
 
   it("preserves username and date filters after refresh", async () => {
@@ -171,7 +181,9 @@ describe("admin activity filters", () => {
       ),
     );
     await vi.waitFor(() => {
-      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("since=2026-08-01"))).toBe(true);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("since=2026-08-01"))).toBe(
+        true,
+      );
       expect(document.getElementById("activity-user").value).toBe("admin");
       expect(document.getElementById("activity-since").value).toBe("2026-08-01");
     });

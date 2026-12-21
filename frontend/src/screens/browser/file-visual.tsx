@@ -63,7 +63,9 @@ export function fileFormatLabel(file: GlyphFile): string {
   if (VIDEO_EXTENSION.test(file.name)) return "Video";
   if (AUDIO_EXTENSION.test(file.name)) return "Audio";
   if (ARCHIVE_EXTENSION.test(file.name)) return "Archive";
-  const extension = file.name.includes(".") ? file.name.split(".").pop()?.toLowerCase() ?? "" : "";
+  const extension = file.name.includes(".")
+    ? (file.name.split(".").pop()?.toLowerCase() ?? "")
+    : "";
   const label = extension ? FORMAT_LABELS[extension] : undefined;
   if (label && Object.prototype.hasOwnProperty.call(FORMAT_LABELS, extension)) return label;
   if (file.editable) return "Text";
@@ -92,10 +94,7 @@ export function FileGlyph({
   className?: string;
 }): React.JSX.Element {
   return (
-    <span
-      className={className ? `xw-file-glyph ${className}` : "xw-file-glyph"}
-      aria-hidden="true"
-    >
+    <span className={className ? `xw-file-glyph ${className}` : "xw-file-glyph"} aria-hidden="true">
       <Glyph file={file} size={size} />
     </span>
   );

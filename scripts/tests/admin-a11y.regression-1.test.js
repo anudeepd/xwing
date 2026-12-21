@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 
 afterEach(async () => {
   await act(async () => {
@@ -12,8 +12,24 @@ afterEach(async () => {
 });
 
 const events = [
-  { occurred_at: "2026-09-01T10:00:00+00:00", username: "alice", method: "download", path: "/readme.txt", details: null, status_code: 200, duration_ms: 2 },
-  { occurred_at: "2026-09-01T09:59:00+00:00", username: "alice", method: "delete", path: "/old.txt", details: null, status_code: 200, duration_ms: 3 },
+  {
+    occurred_at: "2026-09-01T10:00:00+00:00",
+    username: "alice",
+    method: "download",
+    path: "/readme.txt",
+    details: null,
+    status_code: 200,
+    duration_ms: 2,
+  },
+  {
+    occurred_at: "2026-09-01T09:59:00+00:00",
+    username: "alice",
+    method: "delete",
+    path: "/old.txt",
+    details: null,
+    status_code: 200,
+    duration_ms: 3,
+  },
 ];
 
 const adminData = {
@@ -29,7 +45,11 @@ const adminData = {
   "/api/admin/trash": { transactions: [] },
   "/api/admin/activity": {
     events,
-    summary: { event_count: events.length, active_users: 1, by_user: [{ username: "alice", event_count: events.length }] },
+    summary: {
+      event_count: events.length,
+      active_users: 1,
+      by_user: [{ username: "alice", event_count: events.length }],
+    },
   },
 };
 
@@ -48,8 +68,16 @@ function fetchMock() {
 describe("admin console announcements and confirm focus", () => {
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-    globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
     globalThis.requestAnimationFrame = (callback) => setTimeout(() => callback(Date.now()), 0);
     globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
     vi.resetModules();

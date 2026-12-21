@@ -157,7 +157,11 @@ function BreadcrumbTrail({
   const nodes: React.ReactNode[] = [];
   visible.forEach((crumb, index) => {
     if (collapsed && index === 1) {
-      nodes.push(<span key="crumb-ellipsis" className="xw-crumb-ellipsis" aria-hidden="true">…</span>);
+      nodes.push(
+        <span key="crumb-ellipsis" className="xw-crumb-ellipsis" aria-hidden="true">
+          …
+        </span>,
+      );
     }
     const current = crumb.path === currentPath;
     const label = crumbLabel(crumb.name, crumb.path);
