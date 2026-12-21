@@ -290,6 +290,26 @@ describe("admin coverage edges", () => {
     );
   });
 
+  it("uses the X-wing storage fallback when volume capacity is unavailable", async () => {
+    await mount("overview", {
+      overrides: {
+        metrics: {
+          configured_users: 2,
+          active_users: 1,
+          activity_events: 6,
+          active_window_minutes: 5,
+          storage: { files: 2, bytes: 4096 },
+          trash: { items: 3, bytes: 2048 },
+          volume: { total_bytes: 0, available_bytes: 0, root: "/data" },
+        },
+      },
+    });
+
+    await vi.waitFor(() => expect(document.querySelectorAll(".metric-card")).toHaveLength(4));
+    expect(document.body.textContent).not.toContain("available on /data");
+    expect(document.body.textContent).toContain("in X-wing storage");
+  });
+
   it("shows a skeleton while overview metrics are pending, then replaces it", async () => {
     let release;
     const gate = new Promise((resolve) => {

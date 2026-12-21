@@ -164,8 +164,8 @@ function VolumeCard({ metrics }: { metrics: Metrics }): React.JSX.Element {
           ))}
         </Box>
         <Text className="xw-mono-meta" style={{ overflowWrap: "anywhere" }}>
-          {volume
-            ? `${formatBytes(available)} available on ${volume.root ?? "/"}`
+          {total > 0
+            ? `${formatBytes(available)} available on ${volume?.root ?? "/"}`
             : `${formatBytes(active + trash)} in X-wing storage`}
         </Text>
       </Stack>

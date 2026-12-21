@@ -16,6 +16,10 @@ function proxyPort(projectName: string): number {
   return projectName === "webkit-upload" ? 8996 : 8995;
 }
 
+function fileInput(page: Page) {
+  return page.locator('input[type="file"][hidden]:not([webkitdirectory])');
+}
+
 async function configure(port: number, patch: Record<string, unknown>): Promise<void> {
   const response = await fetch(`http://127.0.0.1:${port}/__config`, {
     method: "POST",
@@ -36,18 +40,19 @@ async function pageThroughProxy(
   });
   const page = await context.newPage();
   await page.goto("http://xwing.test:8994/");
-  await expect(page.getByLabel("Files and folders")).toBeVisible();
+  await expect(page.locator("#file-list")).toBeVisible();
   return { context, page };
 }
 
 async function uploadAndWait(page: Page, name: string, bytes: Buffer): Promise<void> {
-  await page.locator('input[type="file"]').first().setInputFiles({
+  await fileInput(page).setInputFiles({
     name,
     mimeType: "application/octet-stream",
     buffer: bytes,
   });
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("1 complete", { timeout: 120_000 });
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText("Upload complete", { timeout: 120_000 });
+  await expect(dock).toContainText("SHA-256 verified");
 }
 
 async function expectFixture(name: string, bytes: Buffer): Promise<void> {
@@ -140,9 +145,9 @@ test("a 1 MiB proxy body cap shrinks the window and completes", async ({ browser
     : (await writeFile(source, bytes!), createHash("sha256").update(bytes!).digest("hex"));
 
   const started = Date.now();
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("1 complete", { timeout: 180_000 });
+  await fileInput(page).setInputFiles(source);
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText("Upload complete", { timeout: 180_000 });
   const elapsedMs = Date.now() - started;
   console.log(
     `[upload-perf] browser=${test.info().project.name} bytes=${limitBytes} bodyCap=${bodyCap} elapsedMs=${elapsedMs}`,
@@ -163,8 +168,8 @@ test("a browser reload resumes from the server's committed ranges", async ({ bro
   uploaded.push(source);
 
   await configure(port, { holdResponseMs: 6000 });
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  const dock = page.getByRole("complementary", { name: "Uploads" });
+  await fileInput(page).setInputFiles(source);
+  const dock = page.getByRole("region", { name: "Upload progress" });
   await expect(dock).toContainText("Waiting for server", { timeout: 10_000 });
   await expect
     .poll(
@@ -189,9 +194,9 @@ test("a browser reload resumes from the server's committed ranges", async ({ bro
   const beforeReload = events.events.length;
   await configure(port, { holdResponseMs: 0 });
   await page.reload();
-  await expect(page.getByLabel("Files and folders")).toBeVisible();
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  await expect(dock).toContainText("1 complete", { timeout: 60_000 });
+  await expect(page.locator("#file-list")).toBeVisible();
+  await fileInput(page).setInputFiles(source);
+  await expect(dock).toContainText("Upload complete", { timeout: 60_000 });
   await expectFixture(name, bytes);
 
   const after = (await fetch(`http://127.0.0.1:${port}/__events`).then((r) => r.json())) as {
@@ -229,16 +234,12 @@ test("a proxy login page fails clearly instead of hanging", async ({ browser }) 
   const { context, page } = await pageThroughProxy(browser, port);
   const bytes = probeBytes(1024 * 1024, 17);
 
-  await page
-    .locator('input[type="file"]')
-    .first()
-    .setInputFiles({
-      name: `fault-login-${Date.now()}.bin`,
-      mimeType: "application/octet-stream",
-      buffer: bytes,
-    });
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("failed", { timeout: 10_000 });
-  await expect(dock).toContainText(/sign in|proxy/i);
+  await fileInput(page).setInputFiles({
+    name: `fault-login-${Date.now()}.bin`,
+    mimeType: "application/octet-stream",
+    buffer: bytes,
+  });
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText(/sign in again or check the proxy/i, { timeout: 10_000 });
   await context.close();
 });

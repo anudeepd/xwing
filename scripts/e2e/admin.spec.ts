@@ -14,10 +14,10 @@ test.use({
 
 test("the console mounts and is painted, not merely present", async ({ page }) => {
   await page.goto("/admin");
-  await expect(page.getByRole("heading", { name: "Workspace administration" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Admin Console" })).toBeVisible();
   // `motion/react-m` components stay at their initial state without a
   // `LazyMotion` provider, which renders a mounted surface at opacity 0.
-  await expect(page.locator(".admin-shell")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".xw-admin-shell")).toHaveCSS("opacity", "1");
   await expect(page.locator(".metric-card").first()).toBeVisible();
 });
 
@@ -29,59 +29,68 @@ test("console controls are styled, not just present", async ({ page }) => {
   await page.goto("/admin?tab=users");
   const save = page.getByRole("button", { name: "Save user" });
   await expect(save).toHaveCSS("background-color", "rgb(124, 58, 237)");
-  await expect(save).toHaveCSS("border-radius", "6px");
+  await expect(save).toHaveCSS("border-radius", "8px");
   await expect(save).not.toHaveClass(/\[object/);
 
   const clear = page.getByRole("button", { name: "Clear" });
-  await expect(clear).toHaveCSS("background-color", "rgb(18, 24, 39)");
+  await expect(clear).toHaveCSS("background-color", "rgb(24, 28, 40)");
 });
 
 test("every tab loads, announces one line and owns its URL", async ({ page }) => {
   await page.goto("/admin?tab=overview");
   await expect(page.locator("#admin-status")).toHaveText(/Overview loaded:/);
 
-  await page.getByRole("link", { name: "Users" }).click();
+  await page.getByRole("tab", { name: "Users", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=users$/);
-  await expect(page.locator(".admin-tab.active")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("tab", { name: "Users", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await expect(page.locator("#admin-status")).toHaveText(/Users loaded:/);
 
-  await page.getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
   await expect(page.locator("#admin-status")).toHaveText(/Activity loaded: \d+ events?\./);
-  await expect(page.locator(".activity-table")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Audit log" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Trash" }).click();
+  await page.getByRole("tab", { name: "Trash", exact: true }).click();
   await expect(page.locator("#admin-status")).toHaveText(/Trash loaded: \d+ transactions?\./);
 
   await page.goBack();
   await expect(page).toHaveURL(/\?tab=activity$/);
-  await expect(page.locator(".admin-tab.active")).toHaveText("Activity");
+  await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });
 
 test("the console opens from the file browser without a loading card", async ({ page }) => {
   await page.goto("/");
-  await page.locator(".account-trigger").click();
-  await page.getByRole("link", { name: "Admin panel" }).click();
+  await page.getByRole("link", { name: "Admin", exact: true }).click();
 
   await expect(page).toHaveURL(/\/admin$/);
-  await expect(page.locator(".admin-shell")).toBeVisible();
+  await expect(page.locator(".xw-admin-shell")).toBeVisible();
   // The handover marker keeps the cold-load card off the arriving console.
   expect(await page.locator(".boot-loading").count()).toBe(0);
 });
 
 test("the overview paints its skeleton while metrics are pending", async ({ page }) => {
+  const { promise: pending, resolve: release } = Promise.withResolvers<void>();
   await page.route("**/api/admin/metrics", async (route) => {
-    const response = await route.fetch();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await route.fulfill({ response });
+    await pending;
+    await route.continue();
   });
   await page.goto("/admin");
-  await expect(page.locator(".loading-card")).toBeVisible();
+  const skeleton = page.locator('#admin-view [aria-busy="true"]');
+  await expect(skeleton).toBeVisible();
+  await expect(page.locator(".metric-card")).toHaveCount(0);
+  release();
   await expect(page.locator(".metric-card").first()).toBeVisible();
+  await expect(skeleton).toHaveCount(0);
 });
 
 test("the console hands back to the file browser", async ({ page }) => {
   await page.goto("/admin");
-  await page.locator(".brand").click();
+  await page.getByRole("link", { name: "Back to files", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("table", { name: "Files" })).toBeVisible();
 });
@@ -89,7 +98,7 @@ test("the console hands back to the file browser", async ({ page }) => {
 test("the console hands back with reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/admin");
-  await page.locator(".brand").click();
+  await page.getByRole("link", { name: "Back to files", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
 });
 
@@ -97,14 +106,12 @@ test("a destructive confirmation opens on Cancel", async ({ page }) => {
   await page.goto("/admin?tab=activity");
   // A retention no event can fall outside, so the purge deletes nothing: this is
   // about which control the dialog hands focus to.
-  // The retention field is labelled "Older than" inside the "Purge audit
-  // history" section, so the destructive action is not the field's label.
-  await page.getByLabel("Older than").fill("36500");
   await page.getByRole("button", { name: "Purge history" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Purge audit history?" });
+  const dialog = page.getByRole("alertdialog", { name: "Purge audit history?" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByLabel("Older than (days)").fill("36500");
 
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -113,7 +120,7 @@ test("a destructive confirmation opens on Cancel", async ({ page }) => {
 
 test("the user form explains a rejected name on the field", async ({ page }) => {
   await page.goto("/admin?tab=users");
-  const username = page.getByLabel("Username", { exact: true });
+  const username = page.locator("#username");
   await username.fill("alice/bob");
   await page.getByRole("button", { name: "Save user" }).click();
 
@@ -121,7 +128,7 @@ test("the user form explains a rejected name on the field", async ({ page }) => 
   await expect(error).toBeVisible();
   await expect(error).toHaveText("A username cannot contain a slash.");
   await expect(username).toHaveAttribute("aria-invalid", "true");
-  await expect(username).toHaveAttribute("aria-describedby", "user-form-help user-form-error");
+  await expect(username).toHaveAttribute("aria-describedby", "user-form-error");
   await expect(username).toBeFocused();
 });
 
@@ -134,14 +141,11 @@ test("the date filter keeps its calendar button at the edge of the field", async
   await expect(since).toHaveCSS("padding-right", "12px");
   await expect(since).toHaveCSS("padding-left", "12px");
   // The select still reserves its chevron's room.
-  await expect(page.getByLabel("Show")).toHaveCSS("padding-right", "32px");
+  await expect(page.getByRole("combobox", { name: "Show" })).toHaveCSS("padding-right", "34px");
 });
 
-// The console's only scroll surface is `.admin-shell`. The visually hidden
-// status line at the end of its content is absolutely positioned; while the
-// shell was static, that line's containing block was the viewport, so long
-// content made the document scroll too. The user got a second scrollbar, and
-// scrolling it walked the 100dvh shell up off screen, leaving black below it.
+// The console's scroll surface is its 100dvh main. Long activity content must
+// scroll there while the shell stays pinned to the viewport.
 test("long activity content scrolls the console, not the document", async ({ page }) => {
   const events = Array.from({ length: 200 }, (_, index) => ({
     occurred_at: new Date(Date.UTC(2026, 7, 1, 12, 0, 0) - index * 60_000).toISOString(),
@@ -165,37 +169,38 @@ test("long activity content scrolls the console, not the document", async ({ pag
     }),
   );
   await page.goto("/admin?tab=activity");
-  await expect(page.locator(".activity-action")).toHaveCount(events.length);
+  await expect(page.getByRole("table", { name: "Audit log" })).toBeVisible();
 
   const scroll = await page.evaluate(() => {
-    const shell = document.querySelector<HTMLElement>(".admin-shell")!;
-    const documentScroller = document.scrollingElement!;
-    window.scrollTo(0, 500);
+    const shell = document.querySelector<HTMLElement>(".xw-admin-shell")!;
+    const main = document.querySelector<HTMLElement>(".mantine-AppShell-main")!;
+    main.scrollTo(0, 500);
     return {
-      documentOverflow: documentScroller.scrollHeight - documentScroller.clientHeight,
-      windowScrollY: window.scrollY,
-      shellOverflow: shell.scrollHeight - shell.clientHeight,
+      mainOverflow: main.scrollHeight - main.clientHeight,
+      mainScrollTop: main.scrollTop,
+      shellHeight: shell.getBoundingClientRect().height,
+      viewportHeight: window.innerHeight,
     };
   });
-  expect(scroll.documentOverflow).toBe(0);
-  expect(scroll.windowScrollY).toBe(0);
-  expect(scroll.shellOverflow).toBeGreaterThan(0);
+  expect(scroll.mainOverflow).toBeGreaterThan(0);
+  expect(scroll.mainScrollTop).toBeGreaterThan(0);
+  expect(scroll.shellHeight).toBe(scroll.viewportHeight);
 });
 
-// The account wrapper was not positioned, so its menu was pinned to the viewport
-// edge and sat on top of the Sign out button instead of under its own trigger.
-test("the account menu opens under its trigger and clear of Sign out", async ({ page }) => {
+// The account identity and Sign out share the sidebar footer; the user name
+// must stay on its side of the divider instead of crowding Sign out off the rail.
+test("the sidebar account stays clear of Sign out", async ({ page }) => {
   await page.goto("/admin");
-  await page.locator(".account-trigger").click();
-  const [trigger, menu, signOut] = await Promise.all([
-    page.locator(".account-trigger").boundingBox(),
-    page.locator("#account-menu").boundingBox(),
-    page.getByRole("button", { name: "Sign out" }).boundingBox(),
+  const account = page.locator(".xw-nav-user");
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true });
+  await expect(account).toContainText("e2e-admin");
+  await expect(signOut).toBeVisible();
+  const [accountBox, signOutBox] = await Promise.all([
+    account.boundingBox(),
+    signOut.boundingBox(),
   ]);
-  expect(trigger && menu && signOut).toBeTruthy();
-  expect(Math.round(menu!.x + menu!.width)).toBe(Math.round(trigger!.x + trigger!.width));
-  expect(menu!.y).toBeGreaterThanOrEqual(trigger!.y + trigger!.height);
-  expect(menu!.x + menu!.width).toBeLessThanOrEqual(signOut!.x);
+  expect(accountBox && signOutBox).toBeTruthy();
+  expect(accountBox!.x + accountBox!.width).toBeLessThanOrEqual(signOutBox!.x);
 });
 
 // An error toast has no countdown to match a timer that is not running: it stays
@@ -210,7 +215,7 @@ test("an error toast stays until it is dismissed", async ({ page }) => {
   );
   await page.goto("/admin?tab=activity");
   await page.getByRole("button", { name: "Purge history" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Purge history" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Purge history" }).click();
 
   const toast = page.getByRole("alert").filter({ hasText: "Purge failed" });
   await expect(toast).toBeVisible();

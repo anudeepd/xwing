@@ -1,5 +1,5 @@
 import { expect, test } from "./coverage-fixture";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * The writable root for the tests that create or delete real files — a server of
@@ -53,58 +53,82 @@ async function gotoWithBootstrap(page: Page, patch: BootstrapPatch): Promise<voi
   await page.goto("/");
 }
 
+async function openTransfers(page: Page): Promise<Locator> {
+  if (await page.getByRole("button", { name: "Toggle navigation" }).isVisible()) {
+    await page.getByRole("button", { name: "Toggle navigation" }).click();
+  }
+  await page.getByRole("link", { name: "Transfers", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Transfers" });
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
+async function closeTransfers(page: Page): Promise<void> {
+  const drawer = page.getByRole("dialog", { name: "Transfers" });
+  await drawer.getByRole("button", { name: "Close transfers" }).click();
+  await expect(drawer).not.toBeVisible();
+}
+
 async function chooseParallel(page: Page, value: number): Promise<void> {
-  await page.getByRole("button", { name: /Parallel uploads:/ }).click();
-  const menu = page.getByRole("group", { name: "Parallel uploads" });
-  await menu.getByRole("radio", { name: String(value) }).click();
-  await expect(page.getByRole("button", { name: `Parallel uploads: ${value}` })).toBeVisible();
+  const drawer = await openTransfers(page);
+  const parallel = drawer.getByRole("radiogroup", { name: "Parallel uploads" });
+  await parallel.getByText(String(value), { exact: true }).click();
+  await expect(parallel.locator(`input[type="radio"][value="${value}"]`)).toBeChecked();
+  await closeTransfers(page);
+}
+
+function fileRow(page: Page, name: string) {
+  return page.getByRole("row").filter({
+    has: page.getByRole("checkbox", { name: `Select ${name}` }),
+  });
 }
 
 test("daily browser workflow is keyboard-accessible", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("img", { name: "X-wing logo" })).toBeVisible();
   await expect(page.getByText("X-wing", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Breadcrumb").getByText("workspace", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Breadcrumb").getByText("Root", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Parallel uploads: 2" }).click();
-  const menu = page.getByRole("group", { name: "Parallel uploads" });
-  await expect(menu).toBeVisible();
-  await menu.getByRole("radio", { name: "8" }).click();
-  await expect(page.getByRole("button", { name: "Parallel uploads: 8" })).toBeVisible();
+  const transfers = await openTransfers(page);
+  const parallel = transfers.getByRole("radiogroup", { name: "Parallel uploads" });
+  await expect(parallel).toBeVisible();
+  await parallel.getByText("8", { exact: true }).click();
+  await expect(parallel.locator('input[type="radio"][value="8"]')).toBeChecked();
+  await closeTransfers(page);
 
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
-  await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-  await expect
-    .poll(() => readme.evaluate((element) => document.activeElement === element))
-    .toBe(true);
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const readme = fileRow(page, "README.md");
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  const readmeCheckbox = page.getByRole("checkbox", { name: "Select README.md" });
+  await readmeCheckbox.click();
+  await expect(selection).toContainText("1 selected");
+  await expect(readmeCheckbox).toBeFocused();
+  await readme.focus();
+  const releases = fileRow(page, "releases");
   await releases.click({ modifiers: ["Shift"] });
-  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("2 selected");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
   await releases.click();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("1 selected");
   await releases.press("ArrowDown");
   await page.keyboard.press("Space");
-  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("2 selected");
   await page.keyboard.press("Delete");
-  await expect(page.getByRole("dialog")).toContainText("Delete 2 items?");
+  const deleteDialog = page.getByRole("alertdialog", { name: "Move 2 items to trash?" });
+  await expect(deleteDialog).toContainText("Move 2 items to trash?");
   await page.getByRole("button", { name: "Cancel" }).click();
   await releases.focus();
   await releases.press("Escape");
-  await expect(page.getByText("2 selected", { exact: true })).not.toBeVisible();
+  await expect(selection).not.toBeVisible();
   await releases.focus();
   await releases.press("Enter");
   await expect(page).toHaveURL(/\/releases\/$/);
   await expect
     .poll(() =>
-      page
-        .getByRole("row", { name: /^checksums\.txt,/ })
-        .evaluate((element) => document.activeElement === element),
+      fileRow(page, "checksums.txt").evaluate((element) => document.activeElement === element),
     )
     .toBe(true);
   await page.goBack();
-  await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeVisible();
+  await expect(fileRow(page, "README.md")).toBeVisible();
 });
 
 test("file keyboard commands respect focus ownership", async ({ page }) => {
@@ -227,25 +251,27 @@ test("mouse and keyboard transitions keep layer and trigger ownership", async ({
   await expect(folderDialog).toBeVisible();
   await page.keyboard.press("Escape");
 
-  const parallel = page.getByRole("button", { name: /Parallel uploads:/ });
-  await parallel.click();
-  const parallelDialog = page.getByRole("group", { name: "Parallel uploads" });
+  const transfers = page.getByRole("link", { name: "Transfers", exact: true });
+  await transfers.click();
+  const transfersDrawer = page.getByRole("dialog", { name: "Transfers" });
+  await expect(transfersDrawer).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(parallelDialog).not.toBeVisible();
-  await expect(parallel).toBeFocused();
+  await expect(transfersDrawer).not.toBeVisible();
+  await expect(transfers).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(parallelDialog).toBeVisible();
+  await expect(transfersDrawer).toBeVisible();
   await page.keyboard.press("Escape");
 
   const anonymous = page.getByText("anonymous", { exact: true });
-  await expect(anonymous).toHaveCSS("font-size", "12px");
-  await page.getByRole("row", { name: /^releases,/ }).click();
+  await expect(anonymous).toHaveCSS("font-size", "13px");
+  await fileRow(page, "releases").click();
   await expect(anonymous).toBeVisible();
   await expect(page.getByRole("button", { name: "Account: anonymous" })).toHaveCount(0);
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  await expect(selection).toContainText("1 selected");
   await page.keyboard.press("Escape");
-  await expect(page.getByText("1 selected", { exact: true })).not.toBeVisible();
+  await expect(selection).not.toBeVisible();
 });
 
 test("dragging files exposes feedback and a delayed-drop fallback", async ({ page }) => {
@@ -767,8 +793,9 @@ test("approved visual states", async ({ page, browserName }) => {
   // screenshot still protects layout, not the value of a product default.
   await chooseParallel(page, 4);
   await expect(page).toHaveScreenshot("browser-desktop.png", { fullPage: true });
-  await page.getByRole("button", { name: "Parallel uploads: 4" }).click();
+  await openTransfers(page);
   await expect(page).toHaveScreenshot("parallel-menu-desktop.png", { fullPage: true });
+  await closeTransfers(page);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto("/");
   await chooseParallel(page, 4);

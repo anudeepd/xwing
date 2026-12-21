@@ -12,7 +12,7 @@
     "build:app": "bun run build-frontend.mjs",
     "build:editor": "bun run bundle-editor.mjs",
     "check": "bun check --no-script -p ../tsconfig.json",
-    "compile": "mkdir -p ../target && bun compile release_version.mjs --outfile ../target/xwing-release-version",
+    "compile": "mkdir -p ../target && bun compile --no-script release_version.mjs --outfile ../target/xwing-release-version",
     "fmt": "cd .. && bun fmt --no-script",
     "fmt:check": "cd .. && bun fmt --no-script --check",
     "lint": "cd .. && bun lint --no-script",
@@ -22,6 +22,12 @@
     "test:e2e:coverage": "playwright test --config=playwright.coverage.config.ts",
     "test:e2e:update": "playwright test --project=chromium --update-snapshots",
     "typecheck": "bun check --no-script -p ../tsconfig.json"
+  },
+  "dependencies": {
+    "ast-v8-to-istanbul": "^1.0.8",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-reports": "^3.2.0"
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",

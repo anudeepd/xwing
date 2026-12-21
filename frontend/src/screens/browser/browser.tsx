@@ -1006,8 +1006,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   };
 
   const openFile = (file: XwingFile): void => {
-    if (file.kind === "directory") void navigate(file.path);
-    else openDocument(`${file.path}${file.editable ? "?edit" : ""}`, file.editable);
+    if (file.kind === "directory") {
+      pendingFocus.current = { kind: "path", path: null };
+      void navigate(file.path);
+    } else {
+      openDocument(`${file.path}${file.editable ? "?edit" : ""}`, file.editable);
+    }
   };
 
   const openDetails = (file: XwingFile): void => {
