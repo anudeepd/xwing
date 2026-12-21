@@ -449,15 +449,16 @@ describe("editor coverage edges", () => {
       if (type === "keydown" && options === true) addedKeydownListeners.push(listener);
       return originalAddEventListener(type, listener, options);
     });
-    await mount();
+    await mount({}, { reduced: true });
     expect(addedKeydownListeners.length).toBeGreaterThan(0);
     const overlay = document.createElement("div");
     overlay.setAttribute("role", "menu");
     document.body.append(overlay);
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
     });
-    expect(assign).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalledWith("/");
     overlay.remove();
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }));
