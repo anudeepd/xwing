@@ -332,11 +332,15 @@ async fn health(State(state): State<AppState>) -> Response {
     response
 }
 
-async fn ready(State(state): State<AppState>) -> Response {
-    let root_ok = tokio::fs::metadata(&state.settings.root_dir)
+pub(crate) async fn root_ready(root: &std::path::Path) -> bool {
+    tokio::fs::metadata(root)
         .await
         .map(|metadata| metadata.is_dir())
-        .unwrap_or(false);
+        .unwrap_or(false)
+}
+
+async fn ready(State(state): State<AppState>) -> Response {
+    let root_ok = root_ready(&state.settings.root_dir).await;
     let status = if root_ok {
         StatusCode::OK
     } else {
@@ -1062,11 +1066,13 @@ proxy:
                 audit: crate::audit::AuditStore::disabled(),
                 #[cfg(feature = "ldap")]
                 auth: None,
-                metrics: Metrics::default(),
+                metrics: Arc::new(Metrics::default()),
                 templates: minijinja::Environment::new(),
                 zip_slots: Arc::new(tokio::sync::Semaphore::new(1)),
                 diagnostics: parking_lot::Mutex::new(std::collections::VecDeque::new()),
                 storage_cache: parking_lot::Mutex::new(None),
+                storage_refresh: tokio::sync::Mutex::new(()),
+                storage_refreshing: std::sync::atomic::AtomicBool::new(false),
                 started_unix: 0,
             }),
         }

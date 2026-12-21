@@ -387,6 +387,7 @@ pub async fn metrics(
         .unwrap_or(state.started_unix);
     let uptime_seconds = now.saturating_sub(state.started_unix);
     let (total_bytes, available_bytes) = volume_stats(&state.settings.root_dir);
+    let healthy = crate::routes::root_ready(&state.settings.root_dir).await;
     Ok(Json(json!({
         "configured_users": configured_users,
         "active_users": summary["active_users"],
@@ -398,12 +399,12 @@ pub async fn metrics(
             "bytes": trash["size"],
         },
         "system": {
-            "healthy": true,
+            "healthy": healthy,
             "version": env!("CARGO_PKG_VERSION"),
             "uptime_seconds": uptime_seconds,
             "memory_rss_bytes": crate::metrics::memory_rss_bytes(),
             "memory_budget_bytes": 512_u64 * 1024 * 1024,
-            "active_connections": state.metrics.active.load(std::sync::atomic::Ordering::Relaxed),
+            "active_connections": state.metrics.connections.load(std::sync::atomic::Ordering::Relaxed),
             "max_connections": crate::server::MAX_CONNECTIONS,
         },
         "volume": {
@@ -644,9 +645,39 @@ fn normalize_username(value: &str) -> AppResult<String> {
     Ok(username)
 }
 
-pub(crate) async fn storage_metrics(state: &AppState) -> AppResult<Value> {
+const STORAGE_CACHE_TTL: Duration = Duration::from_secs(30);
+
+pub(crate) fn storage_snapshot(state: &AppState) -> Option<Value> {
+    let cached = state.storage_cache.lock().clone();
+    if !cached
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() < STORAGE_CACHE_TTL)
+    {
+        let _ = request_storage_refresh(state);
+    }
+    cached.map(|(_, value)| value)
+}
+
+fn request_storage_refresh(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
+    if state
+        .storage_refreshing
+        .swap(true, std::sync::atomic::Ordering::AcqRel)
+    {
+        return None;
+    }
+    let state = state.clone();
+    Some(tokio::spawn(async move {
+        let _ = refresh_storage_metrics(&state).await;
+        state
+            .storage_refreshing
+            .store(false, std::sync::atomic::Ordering::Release);
+    }))
+}
+
+async fn refresh_storage_metrics(state: &AppState) -> AppResult<Value> {
+    let _guard = state.storage_refresh.lock().await;
     if let Some((at, value)) = state.storage_cache.lock().as_ref()
-        && at.elapsed() < Duration::from_secs(30)
+        && at.elapsed() < STORAGE_CACHE_TTL
     {
         return Ok(value.clone());
     }
@@ -671,19 +702,20 @@ pub(crate) async fn storage_metrics(state: &AppState) -> AppResult<Value> {
     Ok(value)
 }
 
+pub(crate) async fn storage_metrics(state: &AppState) -> AppResult<Value> {
+    refresh_storage_metrics(state).await
+}
+
 /// Filesystem capacity and available bytes for the volume holding `root`.
 /// Returns zeros on platforms without POSIX statvfs.
+#[cfg_attr(unix, allow(clippy::unnecessary_cast))]
 pub(crate) fn volume_stats(root: &std::path::Path) -> (u64, u64) {
     #[cfg(unix)]
     {
         if let Ok(stat) = nix::sys::statvfs::statvfs(root) {
             let fragment = stat.fragment_size() as u64;
-            let total = u64::try_from(stat.blocks())
-                .unwrap_or(0)
-                .saturating_mul(fragment);
-            let available = u64::try_from(stat.blocks_available())
-                .unwrap_or(0)
-                .saturating_mul(fragment);
+            let total = (stat.blocks() as u64).saturating_mul(fragment);
+            let available = (stat.blocks_available() as u64).saturating_mul(fragment);
             return (total, available);
         }
     }
@@ -697,6 +729,12 @@ fn scan_storage(settings: &crate::config::Settings) -> Value {
     for entry in walkdir::WalkDir::new(&settings.root_dir)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !(settings.is_internal_path(entry.path())
+                    || is_ignored_path(&settings.root_dir, entry.path())
+                    || is_sensitive_path(&settings.root_dir, entry.path()))
+        })
         .filter_map(Result::ok)
     {
         let path = entry.path();
@@ -704,12 +742,6 @@ fn scan_storage(settings: &crate::config::Settings) -> Value {
             continue;
         };
         if !metadata.is_file() {
-            continue;
-        }
-        if settings.is_internal_path(path)
-            || is_ignored_path(&settings.root_dir, path)
-            || is_sensitive_path(&settings.root_dir, path)
-        {
             continue;
         }
         files += 1;
@@ -1856,6 +1888,70 @@ proxy:
             .unwrap_err();
         assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(!test_hooks::take_storage_scan_failure());
+    }
+
+    #[tokio::test]
+    async fn storage_snapshot_uses_cache_and_starts_background_refresh() {
+        let empty = users_fixture(USERS);
+        assert!(storage_snapshot(&empty.state).is_none());
+
+        let fx = users_fixture(USERS);
+        *fx.state.storage_cache.lock() = Some((Instant::now(), json!({"files": 2, "bytes": 8})));
+        let fresh = storage_snapshot(&fx.state).unwrap();
+        assert_eq!(fresh["files"], 2);
+
+        *fx.state.storage_cache.lock() = Some((
+            Instant::now() - Duration::from_secs(31),
+            json!({"files": 3, "bytes": 9}),
+        ));
+        let stale = storage_snapshot(&fx.state).unwrap();
+        assert_eq!(stale["files"], 3);
+    }
+
+    #[tokio::test]
+    async fn storage_refresh_is_single_flight_and_updates_the_cache() {
+        let fx = users_fixture(USERS);
+        std::fs::write(fx.root.join("scan.txt"), b"abc").unwrap();
+        fx.state
+            .storage_refreshing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(request_storage_refresh(&fx.state).is_none());
+        fx.state
+            .storage_refreshing
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+
+        let handle = request_storage_refresh(&fx.state).expect("refresh starts");
+        handle.await.unwrap();
+        let cached = storage_snapshot(&fx.state).unwrap();
+        assert_eq!(cached["files"], 1);
+        assert_eq!(cached["bytes"], 3);
+        assert!(
+            !fx.state
+                .storage_refreshing
+                .load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn metrics_reports_root_readiness_and_volume_fallback() {
+        let fx = users_fixture(USERS);
+        let response = metrics(State(fx.state.clone()), axum::Extension(admin()))
+            .await
+            .unwrap();
+        let payload = json_body(response).await;
+        assert_eq!(payload["system"]["healthy"], true);
+        assert_eq!(payload["system"]["active_connections"], 0);
+        assert!(payload["volume"]["total_bytes"].is_u64());
+
+        std::fs::remove_dir_all(&fx.root).unwrap();
+        let response = metrics(State(fx.state), axum::Extension(admin()))
+            .await
+            .unwrap();
+        let payload = json_body(response).await;
+        assert_eq!(payload["system"]["healthy"], false);
+        assert_eq!(payload["volume"]["total_bytes"], 0);
+        assert_eq!(payload["volume"]["available_bytes"], 0);
     }
 
     #[tokio::test]

@@ -34,7 +34,8 @@ struct Bootstrap {
     permissions: PermissionsPayload,
     files: Vec<files::FilePayload>,
     upload: UploadPayload,
-    storage: StoragePayload,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    storage: Option<StoragePayload>,
 }
 
 #[derive(Debug, Serialize)]
@@ -184,11 +185,18 @@ pub async fn serve_directory(
     } else {
         format!("/{}", resolved.rel.trim_matches('/'))
     };
-    let storage_snapshot = crate::routes::admin::storage_metrics(state).await?;
-    let storage_bytes = storage_snapshot["bytes"].as_u64().unwrap_or(0);
-    let storage_files = storage_snapshot["files"].as_u64().unwrap_or(0);
-    let (capacity_bytes, available_bytes) =
-        crate::routes::admin::volume_stats(&state.settings.root_dir);
+    let storage = crate::routes::admin::storage_snapshot(state).map(|snapshot| {
+        let storage_bytes = snapshot["bytes"].as_u64().unwrap_or(0);
+        let storage_files = snapshot["files"].as_u64().unwrap_or(0);
+        let (capacity_bytes, available_bytes) =
+            crate::routes::admin::volume_stats(&state.settings.root_dir);
+        StoragePayload {
+            files: storage_files,
+            bytes: storage_bytes,
+            capacity_bytes,
+            available_bytes,
+        }
+    });
     let bootstrap = Bootstrap {
         version: 1,
         path: normalized_path,
@@ -208,12 +216,7 @@ pub async fn serve_directory(
             chunk_size: state.settings.max_chunk_bytes,
             parallel_default: state.settings.upload_concurrency as u8,
         },
-        storage: StoragePayload {
-            files: storage_files,
-            bytes: storage_bytes,
-            capacity_bytes,
-            available_bytes,
-        },
+        storage,
     };
 
     let mut response = if wants_json {
@@ -1035,6 +1038,9 @@ mod tests {
     #[tokio::test]
     async fn directory_json_payload_lists_entries_and_breadcrumbs() {
         let fx = fixture();
+        fx.state
+            .storage_refreshing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         std::fs::create_dir(fx.root.join("sub")).unwrap();
         std::fs::create_dir(fx.root.join("sub/deep")).unwrap();
         std::fs::write(fx.root.join("sub/a.txt"), b"hello").unwrap();
@@ -1072,6 +1078,7 @@ mod tests {
             value["upload"]["chunkSize"],
             fx.state.settings.max_chunk_bytes
         );
+        assert!(value.get("storage").is_none());
         let files = value["files"].as_array().unwrap();
         let sub = files.iter().find(|file| file["name"] == "sub").unwrap();
         assert_eq!(sub["kind"], "directory");
@@ -1101,6 +1108,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert!(body_bytes(response).await.is_empty());
 
+        *fx.state.storage_cache.lock() =
+            Some((std::time::Instant::now(), json!({"files": 4, "bytes": 12})));
         let value = json_body(
             serve_directory(
                 &fx.state,
@@ -1115,6 +1124,10 @@ mod tests {
         )
         .await;
         assert_eq!(value["path"], "/sub");
+        assert_eq!(value["storage"]["files"], 4);
+        assert_eq!(value["storage"]["bytes"], 12);
+        assert!(value["storage"]["capacityBytes"].is_u64());
+        assert!(value["storage"]["availableBytes"].is_u64());
         assert_eq!(value["breadcrumbs"].as_array().unwrap().len(), 2);
         assert_eq!(value["breadcrumbs"][1]["name"], "sub");
         assert_eq!(value["breadcrumbs"][1]["path"], "/sub/");

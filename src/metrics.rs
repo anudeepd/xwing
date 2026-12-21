@@ -1,5 +1,6 @@
 //! Process counters exposed to operators without adding a metrics dependency.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 pub struct Metrics {
     pub requests: AtomicU64,
     pub active: AtomicU64,
+    pub connections: AtomicU64,
     pub status_2xx: AtomicU64,
     pub status_3xx: AtomicU64,
     pub status_4xx: AtomicU64,
@@ -20,15 +22,11 @@ pub struct Metrics {
     pub auth_denied: AtomicU64,
 }
 
-/// Resident set size of the current process in bytes (peak RSS from getrusage).
-/// Linux reports kilobytes; macOS reports bytes.
 #[cfg(unix)]
-pub fn memory_rss_bytes() -> u64 {
-    use nix::sys::resource::{UsageWho, getrusage};
-    let Ok(usage) = getrusage(UsageWho::RUSAGE_SELF) else {
-        return 0;
-    };
-    let raw = u64::try_from(usage.max_rss()).unwrap_or(0);
+fn rss_bytes_from_max_rss(max_rss: Option<i64>) -> u64 {
+    let raw = max_rss
+        .and_then(|value| u64::try_from(value).ok())
+        .unwrap_or(0);
     #[cfg(target_os = "macos")]
     {
         raw
@@ -37,6 +35,18 @@ pub fn memory_rss_bytes() -> u64 {
     {
         raw.saturating_mul(1024)
     }
+}
+
+/// Resident set size of the current process in bytes (peak RSS from getrusage).
+/// Linux reports kilobytes; macOS reports bytes.
+#[cfg(unix)]
+pub fn memory_rss_bytes() -> u64 {
+    use nix::sys::resource::{UsageWho, getrusage};
+    rss_bytes_from_max_rss(
+        getrusage(UsageWho::RUSAGE_SELF)
+            .ok()
+            .map(|usage| usage.max_rss()),
+    )
 }
 
 #[cfg(not(unix))]
@@ -99,6 +109,21 @@ impl Drop for ActiveGuard<'_> {
     }
 }
 
+pub struct ConnectionGuard(Arc<Metrics>);
+
+impl ConnectionGuard {
+    pub fn new(metrics: Arc<Metrics>) -> Self {
+        metrics.connections.fetch_add(1, Ordering::Relaxed);
+        Self(metrics)
+    }
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +147,23 @@ mod tests {
         metrics.active.fetch_add(1, Ordering::Relaxed);
         drop(guard);
         assert_eq!(metrics.active.load(Ordering::Relaxed), 0);
+
+        let metrics = Arc::new(metrics);
+        let connection = ConnectionGuard::new(metrics.clone());
+        assert_eq!(metrics.connections.load(Ordering::Relaxed), 1);
+        drop(connection);
+        assert_eq!(metrics.connections.load(Ordering::Relaxed), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rss_bytes_handles_failure_negative_and_positive_values() {
+        assert_eq!(rss_bytes_from_max_rss(None), 0);
+        assert_eq!(rss_bytes_from_max_rss(Some(-1)), 0);
+        #[cfg(target_os = "macos")]
+        let expected = 4096;
+        #[cfg(not(target_os = "macos"))]
+        let expected = 4096 * 1024;
+        assert_eq!(rss_bytes_from_max_rss(Some(4096)), expected);
     }
 }

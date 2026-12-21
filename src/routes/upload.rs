@@ -563,6 +563,9 @@ pub async fn complete(
         session.state.lock().closing = false;
         return Err(err);
     }
+    let existed = tokio::fs::metadata(session.directory.join(&session.filename))
+        .await
+        .is_ok();
     let result = tokio::task::spawn_blocking({
         let session = session.clone();
         let mode = state.settings.default_file_mode;
@@ -595,10 +598,11 @@ pub async fn complete(
         &state.settings.root_dir,
         &session.directory.join(&session.filename),
     );
+    let action = if existed { "edit" } else { "upload" };
     crate::routes::ops::semantic_audit(
         &state,
         &meta,
-        "upload",
+        action,
         &audit_path,
         Some(json!({ "bytes": session.size, "resumable": true })),
         200,
@@ -2843,6 +2847,7 @@ mod http_tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
         std::fs::create_dir_all(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested/hello.txt"), b"before").unwrap();
         let audit_db = dir.path().join("audit.db");
         let mut settings = Settings::new(root.clone());
         settings.audit_db = Some(audit_db.clone());
@@ -2910,7 +2915,7 @@ mod http_tests {
         .unwrap();
         let items = events.as_array().unwrap();
         assert_eq!(items.len(), 1, "{items:?}");
-        assert_eq!(items[0]["method"], "upload");
+        assert_eq!(items[0]["method"], "edit");
         assert_eq!(items[0]["path"], "/nested/hello.txt");
     }
 }

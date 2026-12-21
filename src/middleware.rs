@@ -30,32 +30,25 @@ fn is_browser_ui_request(method: &axum::http::Method, headers: &axum::http::Head
     let basic_auth = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("basic "));
+        .is_some_and(|value| {
+            value
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with("basic ")
+        });
     if basic_auth {
         return false;
     }
-    const INDICATOR_HEADERS: [&str; 6] = [
+    const INDICATOR_HEADERS: [&str; 5] = [
         "sec-fetch-mode",
         "sec-fetch-site",
         "sec-fetch-dest",
         "origin",
         "referer",
-        "cookie",
     ];
-    if INDICATOR_HEADERS
+    INDICATOR_HEADERS
         .iter()
         .any(|name| headers.contains_key(*name))
-    {
-        return true;
-    }
-    headers
-        .get_all(header::ACCEPT)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .any(|value| {
-            let lower = value.to_ascii_lowercase();
-            lower.contains("text/html") || lower.contains("application/json")
-        })
 }
 
 #[cfg(feature = "ldap")]
@@ -1293,6 +1286,40 @@ mod tests {
             .unwrap();
         assert_eq!(browser.status(), StatusCode::UNAUTHORIZED);
         assert!(!browser.headers().contains_key(header::WWW_AUTHENTICATE));
+
+        let json_client = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/data.json")
+                    .header("accept", "application/json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(json_client.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            json_client.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
+
+        let cookie_client = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/data.json")
+                    .header("cookie", "theme=dark")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cookie_client.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            cookie_client.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
 
         let webdav = app
             .clone()
