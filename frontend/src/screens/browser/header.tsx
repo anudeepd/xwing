@@ -46,8 +46,8 @@ export interface BrowserHeaderProps {
 }
 
 /** The server calls the root crumb "Home"; DESIGN.md renders it "Root". */
-export function crumbLabel(name: string): string {
-  return name === "Home" || !name ? "Root" : name;
+export function crumbLabel(name: string, path: string): string {
+  return path === "/" || !name ? "Root" : name;
 }
 
 function modShortcut(key: string): string {
@@ -160,7 +160,7 @@ function BreadcrumbTrail({
       nodes.push(<span key="crumb-ellipsis" className="xw-crumb-ellipsis" aria-hidden="true">…</span>);
     }
     const current = crumb.path === currentPath;
-    const label = crumbLabel(crumb.name);
+    const label = crumbLabel(crumb.name, crumb.path);
     nodes.push(
       current ? (
         <Text

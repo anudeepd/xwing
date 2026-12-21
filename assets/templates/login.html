@@ -512,32 +512,25 @@
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', computed === 'dark' ? '#0b0d13' : '#f8f9fb');
     }
-    let initialThemePreference = 'auto';
+    let themePreference = 'auto';
     try {
       const storedTheme = window.localStorage.getItem('xwing-color-scheme');
       if (storedTheme === 'auto' || storedTheme === 'light' || storedTheme === 'dark') {
-        initialThemePreference = storedTheme;
+        themePreference = storedTheme;
       }
     } catch (error) {}
-    applyThemePreference(initialThemePreference);
+    applyThemePreference(themePreference);
     const colorPreference = window.matchMedia('(prefers-color-scheme: dark)');
     if (colorPreference.addEventListener) {
       colorPreference.addEventListener('change', function () {
-        let stored = null;
-        try { stored = window.localStorage.getItem('xwing-color-scheme'); } catch (error) {}
-        const preference = stored === 'light' || stored === 'dark' || stored === 'auto' ? stored : 'auto';
-        if (preference === 'auto') applyThemePreference('auto');
+        if (themePreference === 'auto') applyThemePreference('auto');
       });
     }
     if (themeButton) {
       themeButton.addEventListener('click', function () {
-        let current = document.documentElement.getAttribute('data-theme-mode') || 'auto';
-        let stored = null;
-        try { stored = window.localStorage.getItem('xwing-color-scheme'); } catch (error) {}
-        if (stored === 'auto' || stored === 'light' || stored === 'dark') current = stored;
-        const next = themeOrder[(themeOrder.indexOf(current) + 1) % themeOrder.length];
-        try { window.localStorage.setItem('xwing-color-scheme', next); } catch (error) {}
-        applyThemePreference(next);
+        themePreference = themeOrder[(themeOrder.indexOf(themePreference) + 1) % themeOrder.length];
+        try { window.localStorage.setItem('xwing-color-scheme', themePreference); } catch (error) {}
+        applyThemePreference(themePreference);
       });
     }
 

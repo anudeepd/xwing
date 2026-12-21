@@ -57,6 +57,90 @@ describe("admin trash selection labels", () => {
     `;
   });
 
+  it("range-selects rows when shift-clicking a dispatched selection-cell checkbox", async () => {
+    const fetchMock = vi.fn(async (input) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      return {
+        ok: true,
+        status: 200,
+        url: `${window.location.origin}${path}`,
+        json: async () => adminData[path],
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../../frontend/src/admin.tsx?admin-trash-range-regression");
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('input[aria-label^="Select trash transaction for"]')).toHaveLength(3),
+    );
+    const firstRow = document.querySelector("tbody tr[data-row-index]");
+    const firstPath = [...firstRow.querySelectorAll("td")].find((cell) =>
+      cell.textContent.includes("/third.txt"),
+    );
+    await act(async () => {
+      firstPath.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 1 selected"));
+
+    const lastCheckbox = document.querySelector(
+      'input[aria-label="Select trash transaction for /first.txt"]',
+    );
+    await act(async () => {
+      lastCheckbox.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }),
+      );
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 3 selected"));
+    expect(
+      [...document.querySelectorAll('input[aria-label^="Select trash transaction for"]')].map(
+        (input) => input.checked,
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("selects mobile trash rows and keeps row actions from toggling selection", async () => {
+    window.matchMedia = (query) => ({
+      matches: query.includes("max-width"),
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const fetchMock = vi.fn(async (input) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      return {
+        ok: true,
+        status: 200,
+        url: `${window.location.origin}${path}`,
+        json: async () => adminData[path],
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../../frontend/src/admin.tsx?admin-trash-mobile-guard-regression");
+    await vi.waitFor(() => expect(document.querySelector(".xw-mobile-trash-list")).not.toBeNull());
+    const rows = [...document.querySelectorAll(".xw-mobile-trash-row")];
+    expect(rows).toHaveLength(3);
+
+    const checkbox = rows[0].querySelector('input[type="checkbox"]');
+    await act(async () => {
+      checkbox.click();
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 1 selected"));
+
+    const menuButton = rows[1].querySelector('button[aria-label^="Actions for trash deleted by"]');
+    const menuClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    menuClick.preventDefault();
+    await act(async () => {
+      menuButton.dispatchEvent(menuClick);
+    });
+    expect(document.body.textContent).toContain("· 1 selected");
+
+    const rowClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => {
+      rows[1].dispatchEvent(rowClick);
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 2 selected"));
+  });
+
   it("identifies each trash selection by deleted path", async () => {
     const fetchMock = vi.fn(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;

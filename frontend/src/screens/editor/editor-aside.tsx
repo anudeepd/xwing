@@ -111,6 +111,15 @@ export function FolderFilesSidebar({
                     aria-current={active ? "page" : undefined}
                     title={file.name}
                     onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      ) {
+                        return;
+                      }
                       event.preventDefault();
                       if (!active) onOpenFile(file);
                     }}

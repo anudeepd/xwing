@@ -414,6 +414,61 @@ describe("editor coverage edges", () => {
     expect(view.destroyed).toBeUndefined();
   });
 
+  it("caches document line-ending metadata across cursor renders", async () => {
+    await mount({ content: "a\r\nb\r\nc" });
+    const matchSpy = vi.spyOn(String.prototype, "match");
+    const replaceSpy = vi.spyOn(String.prototype, "replace");
+    await act(async () => {
+      updateListener?.({
+        docChanged: false,
+        selectionSet: true,
+        state: {
+          doc: { toString: () => "a\r\nb\r\nc", lineAt: () => ({ number: 2, from: 3 }) },
+          selection: { main: { anchor: 4, head: 4 } },
+        },
+      });
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-editor-footer").textContent).toContain("Ln 2, Col 2"),
+    );
+    const patterns = (spy) =>
+      spy.mock.calls.map(([pattern]) => (pattern instanceof RegExp ? pattern.source : String(pattern)));
+    expect(patterns(matchSpy)).not.toContain("\\r\\n");
+    expect(patterns(matchSpy)).not.toContain("\\n");
+    expect(patterns(matchSpy)).not.toContain("\\r");
+    expect(patterns(replaceSpy)).not.toContain("\\r\\n?");
+    expect(document.querySelector(".xw-editor-footer").textContent).toContain("CRLF");
+  });
+
+  it("ignores overlay Escape only while an overlay is open", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, href: "http://xwing.test/README.md?edit" });
+    const addedKeydownListeners = [];
+    const originalAddEventListener = window.addEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+      if (type === "keydown" && options === true) addedKeydownListeners.push(listener);
+      return originalAddEventListener(type, listener, options);
+    });
+    await mount();
+    expect(addedKeydownListeners.length).toBeGreaterThan(0);
+    const overlay = document.createElement("div");
+    overlay.setAttribute("role", "menu");
+    document.body.append(overlay);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(assign).not.toHaveBeenCalled();
+    overlay.remove();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener("keydown", addedKeydownListeners[0], true);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  });
+
   it("lists folder siblings in the 240px sidebar and guards navigation when dirty", async () => {
     const directory = {
       version: 1,
@@ -445,6 +500,12 @@ describe("editor coverage edges", () => {
     const notes = [...document.querySelectorAll(".xw-folder-file")].find(
       (link) => link.textContent === "notes.txt",
     );
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      const modified = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+      await act(async () => notes.dispatchEvent(modified));
+      expect(modified.defaultPrevented).toBe(false);
+      expect(document.querySelector(".mantine-Modal-content")).toBeNull();
+    }
     await act(async () => notes.click());
     await vi.waitFor(() => expect(document.querySelector(".mantine-Modal-content")).not.toBeNull());
     expect(document.querySelector(".mantine-Modal-content").textContent).toContain("Discard unsaved changes?");

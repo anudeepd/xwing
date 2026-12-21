@@ -117,10 +117,11 @@ if (typeof window !== "undefined") {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape") return;
-      escapeOverlayAtKeydown = Boolean(
-        document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Modal-content'),
-      );
+      escapeOverlayAtKeydown =
+        event.key === "Escape" &&
+        Boolean(
+          document.querySelector('[role="menu"], .mantine-Drawer-content, .mantine-Modal-content'),
+        );
     },
     true,
   );
@@ -159,6 +160,26 @@ const LANGUAGE_LABELS: Record<string, string> = {
   log: "Log",
   txt: "Text",
 };
+
+interface EditorBootstrapMeta {
+  saved: string;
+  eol: LineEnding;
+  languageLabel: string;
+  eolText: string;
+}
+
+function bootstrapMeta(boot: EditorBootstrap): EditorBootstrapMeta {
+  const eol = detectEol(boot.content);
+  const extension = boot.extension.toLowerCase();
+  return {
+    saved: normalizeEol(boot.content),
+    eol,
+    languageLabel:
+      LANGUAGE_LABELS[extension] ??
+      (boot.extension ? boot.extension.toUpperCase() : "Text"),
+    eolText: eolLabel(eol),
+  };
+}
 
 type StatusTone = "neutral" | "pending" | "muted" | "danger";
 
@@ -242,8 +263,9 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
   const moreRef = useRef<HTMLButtonElement>(null);
   const view = useRef<CodeMirrorView | null>(null);
   const closingRef = useRef(false);
-  const saved = useRef(normalizeEol(boot.content));
-  const eol = useRef<LineEnding>(detectEol(boot.content));
+  const [meta] = useState(() => bootstrapMeta(boot));
+  const saved = useRef(meta.saved);
+  const eol = useRef<LineEnding>(meta.eol);
   const allowLeave = useRef(false);
   const keyboardArrival = useRef(false);
 
@@ -265,10 +287,6 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
     : `/${boot.displayPath}`;
   const backTarget = boot.directory === "/" ? "/" : boot.directory.replace(/\/$/, "");
   const backLabel = `Back to ${backTarget}`;
-  const languageLabel =
-    LANGUAGE_LABELS[boot.extension.toLowerCase()] ??
-    (boot.extension ? boot.extension.toUpperCase() : "Text");
-  const eolText = eolLabel(detectEol(boot.content));
 
   useEffect(() => {
     const onPointerDown = (): void => {
@@ -429,7 +447,6 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
           body: content,
           headers: {
             "Content-Type": "text/plain; charset=utf-8",
-            "X-Xwing-Action": "edit",
           },
         });
         requireAuthOk(response);
@@ -963,8 +980,8 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
           <Box component="footer" className="xw-editor-footer">
             <Text fz={12} ff="monospace" c="var(--xw-text-muted)" truncate>
               <span className="xw-footer-path">{displayPath} · </span>
-              {languageLabel} · <span className="xw-footer-size">{formatBytes(boot.totalSize)} · </span>
-              UTF-8<span className="xw-footer-eol"> · {eolText}</span>
+              {meta.languageLabel} · <span className="xw-footer-size">{formatBytes(boot.totalSize)} · </span>
+              UTF-8<span className="xw-footer-eol"> · {meta.eolText}</span>
             </Text>
             <Text
               id="editor-footer-hint"

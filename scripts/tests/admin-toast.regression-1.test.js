@@ -93,6 +93,18 @@ describe("admin toast shape", () => {
     expect(toast.textContent).toContain("Purged 0 audit events.");
     expect(toast.querySelector(".xw-toast-icon svg")).not.toBeNull();
     expect(toast.querySelector('button[aria-label="Dismiss"]')).not.toBeNull();
+    const timer = toast.querySelector(".xw-toast-timer");
+    expect(timer).not.toBeNull();
+    expect(timer.style.animationDuration).toBe("4000ms");
+
+    await act(async () => {
+      toast.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(timer.style.animationPlayState).toBe("paused");
+    await act(async () => {
+      toast.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(timer.style.animationPlayState).toBe("running");
   });
 
   it("announces a failed purge as an alert carrying the danger tone", async () => {
@@ -102,5 +114,6 @@ describe("admin toast shape", () => {
     expect(toast.getAttribute("role")).toBe("alert");
     expect(toast.textContent).toContain("Purge failed");
     expect(toast.querySelector(".xw-toast-icon svg")).not.toBeNull();
+    expect(toast.querySelector(".xw-toast-timer")).toBeNull();
   });
 });

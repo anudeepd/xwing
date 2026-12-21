@@ -37,7 +37,8 @@ function notificationText(node: React.ReactNode): string {
  * 5200/15000ms defaults; those resolve to the DESIGN.md §6 per-tone values,
  * while a genuinely custom caller duration (e.g. editor save 2500ms) is kept.
  */
-function resolveToastDuration(item: TimedNotification, isError: boolean): number {
+function resolveToastDuration(item: TimedNotification, isError: boolean): number | null {
+  if (item.autoClose === false) return null;
   const fullText = `${notificationText(item.title)} ${notificationText(item.message)}`;
   const fallback = isError
     ? ERROR_DURATION_MS
@@ -65,12 +66,12 @@ function ToastItem({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
-  const remaining = useRef(duration);
+  const remaining = useRef(duration ?? 0);
   const startedAt = useRef(0);
   const timer = useRef<number | null>(null);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || duration === null) return;
     startedAt.current = Date.now();
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -83,7 +84,7 @@ function ToastItem({
       timer.current = null;
       remaining.current = Math.max(0, remaining.current - (Date.now() - startedAt.current));
     };
-  }, [item.id, onDismiss, paused]);
+  }, [duration, item.id, onDismiss, paused]);
 
   return (
     <m.div
@@ -153,14 +154,16 @@ function ToastItem({
             </ActionIcon>
           ) : null}
         </Group>
-        <span
-          className="xw-toast-timer toast-timer"
-          aria-hidden="true"
-          style={{
-            animationDuration: `${duration}ms`,
-            animationPlayState: paused ? "paused" : "running",
-          }}
-        />
+        {duration !== null ? (
+          <span
+            className="xw-toast-timer toast-timer"
+            aria-hidden="true"
+            style={{
+              animationDuration: `${duration}ms`,
+              animationPlayState: paused ? "paused" : "running",
+            }}
+          />
+        ) : null}
       </Paper>
     </m.div>
   );

@@ -33,6 +33,7 @@ export function MotionPress({
   return (
     <m.div
       whileTap={{ scale: 0.98 }}
+      tabIndex={-1}
       transition={{ duration: 0.1, ease: "easeOut" }}
       style={base as never}
     >

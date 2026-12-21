@@ -36,11 +36,9 @@ const TONE_CLASS: Record<keyof PermissionSet, string> = {
 export function PermissionPill({
   permission,
   granted,
-  showCheck = false,
 }: {
   permission: keyof PermissionSet;
   granted: boolean;
-  showCheck?: boolean;
 }): React.JSX.Element {
   const label = PERMISSIONS.find((item) => item.key === permission)?.label ?? permission;
   return (
@@ -49,16 +47,16 @@ export function PermissionPill({
       aria-label={`${label}: ${granted ? "granted" : "revoked"}`}
       style={{ width: "100%", justifyContent: "center" }}
     >
-      {showCheck && granted ? "✓ " : ""}
+      {granted ? "✓ " : ""}
       {label}
     </span>
   );
 }
 
 const PERMISSION_PILL_WIDTH: Record<keyof PermissionSet, number> = {
-  read: 44,
-  write: 48,
-  delete: 52,
+  read: 56,
+  write: 60,
+  delete: 66,
 };
 
 export function PermissionBadges({

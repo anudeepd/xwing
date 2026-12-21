@@ -83,27 +83,23 @@ requirement: {{ technical.requirement }}
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', computed === 'dark' ? '#0b0d13' : '#f8f9fb');
       }
-      var initial = 'auto';
+      var themePreference = 'auto';
       try {
         var stored = window.localStorage.getItem('xwing-color-scheme');
-        if (stored === 'auto' || stored === 'light' || stored === 'dark') initial = stored;
+        if (stored === 'auto' || stored === 'light' || stored === 'dark') themePreference = stored;
       } catch (error) {}
-      applyThemePreference(initial);
+      applyThemePreference(themePreference);
       var colorPreference = window.matchMedia('(prefers-color-scheme: dark)');
       if (colorPreference.addEventListener) {
         colorPreference.addEventListener('change', function () {
-          var stored = null;
-          try { stored = window.localStorage.getItem('xwing-color-scheme'); } catch (error) {}
-          var preference = stored === 'light' || stored === 'dark' || stored === 'auto' ? stored : 'auto';
-          if (preference === 'auto') applyThemePreference('auto');
+          if (themePreference === 'auto') applyThemePreference('auto');
         });
       }
       if (button) {
         button.addEventListener('click', function () {
-          var current = document.documentElement.getAttribute('data-theme-mode') || 'auto';
-          var next = order[(order.indexOf(current) + 1) % order.length];
-          try { window.localStorage.setItem('xwing-color-scheme', next); } catch (error) {}
-          applyThemePreference(next);
+          themePreference = order[(order.indexOf(themePreference) + 1) % order.length];
+          try { window.localStorage.setItem('xwing-color-scheme', themePreference); } catch (error) {}
+          applyThemePreference(themePreference);
         });
       }
     })();

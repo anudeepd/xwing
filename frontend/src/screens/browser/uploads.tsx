@@ -11,9 +11,9 @@ import {
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import {
+  IconCancel,
   IconChevronDown,
   IconFolderUp,
-  IconPlayerPause,
   IconRefresh,
   IconUpload,
 } from "@tabler/icons-react";
@@ -198,12 +198,13 @@ export function UploadBar({
   const itemPct = itemPercent(item);
   const working = isWorking(item);
   const failed = item.status === "failed";
+  const completed = item.status === "completed";
+  const label = uploadItemLabel(item);
+  const verified = completed ? " · SHA-256 verified" : "";
   const meta =
     variant === "mobile"
-      ? working
-        ? `Uploading ${percent}% · SHA-256`
-        : `${uploadItemLabel(item)}`
-      : `${formatBytes(item.status === "completed" ? item.size : item.uploaded)} / ${formatBytes(item.size)} (${itemPct}%) · SHA-256 verified`;
+      ? `${label}${verified}`
+      : `${formatBytes(completed ? item.size : item.uploaded)} / ${formatBytes(item.size)} (${itemPct}%) · ${label}${verified}`;
 
   if (variant === "mobile") {
     return (
@@ -229,15 +230,15 @@ export function UploadBar({
                 </ActionIcon>
               </Tooltip>
             ) : working ? (
-              <Tooltip label="Pause upload" withArrow>
+              <Tooltip label="Cancel upload" withArrow>
                 <ActionIcon
                   variant="subtle"
                   color="gray"
                   size={30}
-                  aria-label="Pause upload"
+                  aria-label="Cancel upload"
                   onClick={() => onCancel(item.id)}
                 >
-                  <IconPlayerPause size={14} aria-hidden />
+                  <IconCancel size={14} aria-hidden />
                 </ActionIcon>
               </Tooltip>
             ) : null}
@@ -276,15 +277,15 @@ export function UploadBar({
               </ActionIcon>
             </Tooltip>
           ) : working ? (
-            <Tooltip label="Pause upload" withArrow openDelay={400} closeDelay={100}>
+            <Tooltip label="Cancel upload" withArrow openDelay={400} closeDelay={100}>
               <ActionIcon
                 variant="subtle"
                 color="gray"
                 size={28}
-                aria-label={`Pause ${item.relativePath}`}
+                aria-label={`Cancel ${item.relativePath}`}
                 onClick={() => onCancel(item.id)}
               >
-                <IconPlayerPause size={14} aria-hidden />
+                <IconCancel size={14} aria-hidden />
               </ActionIcon>
             </Tooltip>
           ) : null}
@@ -332,15 +333,15 @@ function UploadRow({
             </Tooltip>
           ) : null}
           {working ? (
-            <Tooltip label="Pause upload" withArrow>
+            <Tooltip label="Cancel upload" withArrow>
               <ActionIcon
                 variant="subtle"
                 color="gray"
                 size={30}
-                aria-label={`Pause ${item.relativePath}`}
+                aria-label={`Cancel ${item.relativePath}`}
                 onClick={() => onCancel(item.id)}
               >
-                <IconPlayerPause size={14} aria-hidden />
+                <IconCancel size={14} aria-hidden />
               </ActionIcon>
             </Tooltip>
           ) : null}

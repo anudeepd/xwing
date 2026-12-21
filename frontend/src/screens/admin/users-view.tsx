@@ -113,7 +113,8 @@ export function UsersView({
           ? `Saved ${values.username}. Restart X-wing to apply LDAP access changes.`
           : `Saved ${values.username}. Access updated live.`,
       );
-      clearForm();
+      // Mantine replaces the form values object on edits; identity detects a newer draft.
+      if (form.getValues() === values) clearForm();
     },
     onError: (error) => {
       setServerError(errorMessage(error));

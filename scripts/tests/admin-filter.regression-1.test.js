@@ -56,6 +56,87 @@ describe("admin activity filters", () => {
     `;
   });
 
+  it("keeps filters mounted with an error and retries after a failed filter query", async () => {
+    const events = [
+      {
+        occurred_at: "2026-08-02T10:00:00+00:00",
+        username: "alice",
+        method: "upload",
+        path: "/after-retry.txt",
+        details: JSON.stringify({ bytes: 2048 }),
+        status_code: 200,
+        duration_ms: 1,
+      },
+    ];
+    let failFilter = true;
+    const fetchMock = vi.fn(async (input) => {
+      const url = new URL(String(input), window.location.origin);
+      const username = url.searchParams.get("username");
+      if (url.pathname === "/api/admin/activity" && username === "broken") {
+        if (failFilter) {
+          return {
+            ok: false,
+            status: 500,
+            url: url.href,
+            json: async () => ({ detail: "Filter request failed" }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          url: url.href,
+          json: async () => ({
+            events,
+            summary: { event_count: events.length, active_users: 1, by_user: [] },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        url: url.href,
+        json: async () => adminData[url.pathname] ?? adminData["/api/admin/activity"],
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../../frontend/src/admin.tsx?admin-filter-failure-regression");
+    await vi.waitFor(() => expect(document.getElementById("activity-filter")).not.toBeNull());
+    await act(async () => {
+      setInputValue(document.getElementById("activity-user"), "broken");
+    });
+    await act(async () => {
+      document
+        .getElementById("activity-filter")
+        .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const alert = await vi.waitFor(
+      () => {
+        const node = document.querySelector(".xw-danger-alert");
+        expect(node).not.toBeNull();
+        return node;
+      },
+      { timeout: 5000 },
+    );
+    expect(alert.textContent).toContain("Filter request failed");
+    expect(document.getElementById("activity-filter")).not.toBeNull();
+    expect(document.getElementById("activity-user").value).toBe("broken");
+    expect(document.querySelector(".xw-table-shell")).not.toBeNull();
+
+    failFilter = false;
+    const retry = [...alert.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Retry",
+    );
+    await act(async () => {
+      retry.click();
+    });
+    await vi.waitFor(() => expect(document.querySelector(".xw-danger-alert")).toBeNull(), {
+      timeout: 5000,
+    });
+    await vi.waitFor(() => expect(document.querySelector(".xw-action-chip")?.textContent).toBe("Uploaded"));
+  });
+
   it("preserves username and date filters after refresh", async () => {
     const fetchMock = vi.fn(async (input) => {
       const path = new URL(String(input), window.location.origin).pathname;

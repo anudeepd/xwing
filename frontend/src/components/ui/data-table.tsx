@@ -92,13 +92,11 @@ export function DataTable<T extends RowData>({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
-  const [scrollbarWidth, setScrollbarWidth] = useState(0);
   const updateScrollCues = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
     setCanScrollUp(element.scrollTop > 2);
     setCanScrollDown(element.scrollTop + element.clientHeight < element.scrollHeight - 2);
-    setScrollbarWidth(Math.max(0, element.offsetWidth - element.clientWidth));
   }, []);
   const [internalSelection, setInternalSelection] = useState<RowSelectionState>({});
   const selection = rowSelection ?? internalSelection;
@@ -138,6 +136,10 @@ export function DataTable<T extends RowData>({
   });
 
   const rows = table.getRowModel().rows;
+  const hasActiveRow =
+    activeRowId !== null &&
+    activeRowId !== undefined &&
+    rows.some((row) => row.id === activeRowId);
   const selectedCount = rows.filter((row) => selection[row.id]).length;
   const allSelected = rows.length > 0 && selectedCount === rows.length;
   const someSelected = selectedCount > 0 && !allSelected;
@@ -292,7 +294,7 @@ export function DataTable<T extends RowData>({
         data-selectable={enableRowSelection || undefined}
         data-selected={selected || undefined}
         aria-selected={enableRowSelection ? selected : undefined}
-        tabIndex={isActive || (!activeRowId && index === 0) ? 0 : -1}
+        tabIndex={isActive || (!hasActiveRow && index === 0) ? 0 : -1}
         className="xw-table-row"
         style={{
           ...selectedStyle,
@@ -386,53 +388,6 @@ export function DataTable<T extends RowData>({
 
   return (
     <Box className="xw-table-shell" data-scroll-top={canScrollUp || undefined}>
-      <Box className="xw-table-head-bar" style={{ paddingRight: scrollbarWidth }}>
-        <Table className="xw-table xw-table--head" style={{ tableLayout: "fixed", width: "100%" }}>
-          {colgroup}
-          <Table.Thead className="xw-table-head" data-tone={headTone}>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <Table.Tr key={headerGroup.id}>
-                {enableRowSelection ? (
-                  <Table.Th w={44} scope="col" className="xw-select-cell">
-                    <VisuallyHidden>Select</VisuallyHidden>
-                    <div className="xw-cell-center">
-                      <Checkbox
-                        color="var(--xw-accent)"
-                        size="sm"
-                        aria-label="Select all"
-                        checked={allSelected}
-                        indeterminate={someSelected}
-                        onChange={(event) => toggleAll(event.currentTarget.checked)}
-                      />
-                    </div>
-                  </Table.Th>
-                ) : null}
-                {headerGroup.headers.map((header) => {
-                  const column = columnMeta.get(header.column.id);
-                  if (!column) return null;
-                  return (
-                    <Table.Th
-                      key={header.id}
-                      scope="col"
-                      w={column.width}
-                      ta={column.align === "end" ? "right" : undefined}
-                      aria-sort={column.ariaSort}
-                      data-hide-mobile={column.hideMobile || undefined}
-                    >
-                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
-                    </Table.Th>
-                  );
-                })}
-                {rowMenu ? (
-                  <Table.Th w={52} scope="col" className="xw-actions-cell">
-                    <VisuallyHidden>Actions</VisuallyHidden>
-                  </Table.Th>
-                ) : null}
-              </Table.Tr>
-            ))}
-          </Table.Thead>
-        </Table>
-      </Box>
       <Box className="xw-table-viewport" data-scroll-bottom={canScrollDown || undefined}>
         <Box
           ref={scrollRef}
@@ -443,10 +398,52 @@ export function DataTable<T extends RowData>({
         >
           <Table
             aria-label={label}
-            className="xw-table xw-table--body"
+            className="xw-table"
             style={{ tableLayout: "fixed", width: "100%" }}
           >
             {colgroup}
+            <Table.Thead className="xw-table-head" data-tone={headTone}>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <Table.Tr key={headerGroup.id}>
+                  {enableRowSelection ? (
+                    <Table.Th w={44} scope="col" className="xw-select-cell">
+                      <VisuallyHidden>Select</VisuallyHidden>
+                      <div className="xw-cell-center">
+                        <Checkbox
+                          color="var(--xw-accent)"
+                          size="sm"
+                          aria-label="Select all"
+                          checked={allSelected}
+                          indeterminate={someSelected}
+                          onChange={(event) => toggleAll(event.currentTarget.checked)}
+                        />
+                      </div>
+                    </Table.Th>
+                  ) : null}
+                  {headerGroup.headers.map((header) => {
+                    const column = columnMeta.get(header.column.id);
+                    if (!column) return null;
+                    return (
+                      <Table.Th
+                        key={header.id}
+                        scope="col"
+                        w={column.width}
+                        ta={column.align === "end" ? "right" : undefined}
+                        aria-sort={column.ariaSort}
+                        data-hide-mobile={column.hideMobile || undefined}
+                      >
+                        {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                      </Table.Th>
+                    );
+                  })}
+                  {rowMenu ? (
+                    <Table.Th w={52} scope="col" className="xw-actions-cell">
+                      <VisuallyHidden>Actions</VisuallyHidden>
+                    </Table.Th>
+                  ) : null}
+                </Table.Tr>
+              ))}
+            </Table.Thead>
             <Table.Tbody>
               {rows.length === 0 ? (
                 <Table.Tr>

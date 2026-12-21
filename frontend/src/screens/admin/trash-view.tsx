@@ -159,8 +159,8 @@ export function TrashView({ transactions }: { transactions: TrashTransaction[] }
 
   const handleRowClick = useCallback(
     (transaction: TrashTransaction, event?: ReactMouseEvent<HTMLElement>): void => {
-      const target = event?.target instanceof HTMLElement ? event.target : null;
-      if (target?.closest("button, a, input, label, [role='menuitem']")) return;
+      const target = event?.target instanceof Element ? event.target : null;
+      if (target?.closest("button, a, [role='menuitem']")) return;
       const id = transaction.transaction_id;
       if (event?.shiftKey) {
         const anchor = selectionAnchor.current ?? id;

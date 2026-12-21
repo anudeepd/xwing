@@ -6,6 +6,7 @@ import {
   IconExternalLink,
   IconFile,
   IconFolder,
+  IconPencil,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
@@ -269,9 +270,11 @@ const softButtonStyles = {
 
 export function InspectorActions({
   file,
+  canRename,
   canDelete,
   policyHint,
   onOpen,
+  onRename,
   onDelete,
   compact = false,
 }: InspectorActionsProps): React.JSX.Element {
@@ -356,6 +359,22 @@ export function InspectorActions({
           </Button>
         </MotionPress>
       </Tooltip>
+      <MotionPress fill={!compact}>
+        <Button
+          variant="default"
+          size="sm"
+          h={38}
+          leftSection={<IconPencil size={15} stroke={1.6} aria-hidden />}
+          disabled={!canRename}
+          aria-describedby={!canRename ? policyHint : undefined}
+          className="xw-default-control"
+          styles={softButtonStyles}
+          fullWidth={!compact}
+          onClick={() => onRename(file)}
+        >
+          Rename
+        </Button>
+      </MotionPress>
       <MotionPress fill={!compact}>
         <Button
           variant="light"

@@ -158,26 +158,47 @@ function toastText() {
 }
 
 function matchMediaStub(overrides = {}) {
-  return vi.fn((query) => {
-    let matches = false;
-    if (query.includes("min-width: 64em")) matches = overrides.desktop ?? true;
-    else if (query.includes("max-width")) matches = overrides.mobile ?? false;
-    else if (query.includes("pointer: coarse")) matches = overrides.coarse ?? false;
-    else if (query.includes("prefers-reduced-motion")) matches = overrides.reduced ?? false;
-    else if (query.includes("prefers-color-scheme: dark")) matches = overrides.dark ?? true;
-    return {
-      matches,
-      media: query,
-      addEventListener() {},
-      removeEventListener() {},
-      addListener() {},
-      removeListener() {},
-      onchange: null,
-      dispatchEvent() {
-        return false;
-      },
-    };
-  });
+  let state = { ...overrides };
+  const listeners = new Map();
+  const matchesFor = (query) => {
+    if (query.includes("min-width: 64em")) return state.desktop ?? true;
+    if (query.includes("max-width")) return state.mobile ?? false;
+    if (query.includes("pointer: coarse")) return state.coarse ?? false;
+    if (query.includes("prefers-reduced-motion")) return state.reduced ?? false;
+    if (query.includes("prefers-color-scheme: dark")) return state.dark ?? true;
+    return false;
+  };
+  const stub = vi.fn((query) => ({
+    get matches() {
+      return matchesFor(query);
+    },
+    media: query,
+    addEventListener(type, handler) {
+      if (type !== "change") return;
+      const handlers = listeners.get(query) ?? new Set();
+      handlers.add(handler);
+      listeners.set(query, handlers);
+    },
+    removeEventListener(type, handler) {
+      if (type !== "change") return;
+      listeners.get(query)?.delete(handler);
+    },
+    addListener() {},
+    removeListener() {},
+    onchange: null,
+    dispatchEvent() {
+      return false;
+    },
+  }));
+  stub.set = (next) => {
+    state = { ...state, ...next };
+    for (const [query, handlers] of listeners) {
+      for (const handler of [...handlers]) {
+        handler({ matches: matchesFor(query), media: query });
+      }
+    }
+  };
+  return stub;
 }
 
 async function mount(options = {}) {
@@ -196,7 +217,8 @@ async function mount(options = {}) {
     <form id="logout-form" method="post" action="/_auth/logout" hidden></form>
     <script id="xwing-bootstrap" type="application/json">${JSON.stringify(options.bootstrap ?? baseBootstrap)}</script>
   `;
-  window.matchMedia = matchMediaStub(options.media ?? {});
+  const media = matchMediaStub(options.media ?? {});
+  window.matchMedia = media;
   const harness = installFetch({ ...options, root: options.root ?? baseBootstrap });
   const { notifications } = await import("../../frontend/node_modules/@mantine/notifications/esm/index.mjs");
   notifications.clean();
@@ -207,7 +229,7 @@ async function mount(options = {}) {
   if (options.waitForRows !== false) {
     await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0));
   }
-  return harness;
+  return { ...harness, media };
 }
 
 beforeEach(() => {
@@ -687,5 +709,123 @@ describe("file browser coverage edges", () => {
     await vi.waitFor(() => expect(calls.filter((call) => call.method === "MKCOL")).toHaveLength(1));
     await act(async () => release());
     await vi.waitFor(() => expect(toastText()).toContain("Created slow"));
+  });
+
+  it("keeps encoded popstate paths intact instead of decoding them twice", async () => {
+    const { calls } = await mount();
+    const directoryCalls = () =>
+      calls.filter((call) => call.headers.get("accept")?.includes(DIRECTORY_TYPE));
+    await act(async () => {
+      window.history.pushState(null, "", "/a%2523b/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await vi.waitFor(() =>
+      expect(directoryCalls().some((call) => call.url.pathname === "/a%2523b/")).toBe(true),
+    );
+    await act(async () => {
+      window.history.pushState(null, "", "/a%25b/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await vi.waitFor(() =>
+      expect(directoryCalls().some((call) => call.url.pathname === "/a%25b/")).toBe(true),
+    );
+  });
+
+  it("clears the overlay Escape guard on the next keydown so shortcuts work again", async () => {
+    await mount();
+    const overlay = document.createElement("div");
+    overlay.setAttribute("role", "menu");
+    document.body.append(overlay);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    overlay.remove();
+    const search = document.querySelector('input[aria-label="Filter files"]');
+    search.blur();
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(search));
+  });
+
+  it("renders the root crumb as Root without renaming a real Home folder", async () => {
+    const homeBootstrap = {
+      ...baseBootstrap,
+      path: "/Home",
+      breadcrumbs: [
+        { name: "Home", path: "/" },
+        { name: "Home", path: "/Home" },
+      ],
+      files: [
+        { name: "inside.txt", path: "/Home/inside.txt", kind: "file", size: 12, modified: null, editable: true },
+      ],
+    };
+    await mount({ bootstrap: homeBootstrap, root: homeBootstrap, path: "/Home" });
+    const crumbs = [...document.querySelectorAll('.xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-link, .xw-browser-topbar [aria-label="Breadcrumb"] .xw-crumb-current')]
+      .map((node) => node.textContent.trim());
+    expect(crumbs).toEqual(["Root", "Home"]);
+    expect(document.querySelector("h1").textContent).toBe("Home");
+  });
+
+  it("falls back to Root when a directory has no breadcrumbs", async () => {
+    const noCrumbs = { ...baseBootstrap, breadcrumbs: [] };
+    await mount({ bootstrap: noCrumbs, root: noCrumbs });
+    expect(document.querySelector("h1").textContent).toBe("Root");
+  });
+
+  it("renames the selected grid tile from the inspector", async () => {
+    await mount();
+    const gridRadio = document.querySelector('input[type="radio"][value="grid"]');
+    await act(async () => gridRadio.click());
+    await vi.waitFor(() => expect(document.querySelector("[data-file-grid]")).not.toBeNull());
+    const tile = document.querySelector('.xw-file-tile[data-path="/alpha.txt"]');
+    await act(async () => tile.click());
+    await vi.waitFor(() => expect(document.querySelector(".xw-inspector-rail").textContent).toContain("alpha.txt"));
+    const rename = buttonByText("Rename", document.querySelector(".xw-inspector-rail"));
+    expect(rename).not.toBeNull();
+    await act(async () => rename.click());
+    const dialog = await waitForModal();
+    expect(dialog.textContent).toContain("Rename item");
+  });
+
+  it("keeps the visible filter input focusable after resizing from mobile to desktop", async () => {
+    const { media } = await mount({
+      media: { desktop: false, mobile: true },
+      waitForRows: false,
+    });
+    await vi.waitFor(() => expect(document.querySelector(".xw-mobile-filters input")).not.toBeNull());
+    const mobileSearch = document.querySelector(".xw-mobile-filters input");
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(mobileSearch));
+
+    await act(async () => {
+      media.set({ desktop: true, mobile: false });
+    });
+    await vi.waitFor(() => expect(document.querySelector(".xw-mobile-filters")).toBeNull());
+    await vi.waitFor(() => expect(document.querySelectorAll("tbody tr[data-row-index]").length).toBeGreaterThan(0));
+    const desktopSearch = document.querySelector('.xw-browser-topbar input[aria-label="Filter files"]');
+    expect(desktopSearch).not.toBeNull();
+
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+    await vi.waitFor(() => expect(document.activeElement).toBe(desktopSearch));
+
+    desktopSearch.blur();
+    await act(async () => {
+      desktopSearch.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(desktopSearch);
   });
 });

@@ -1,5 +1,6 @@
 import {
   ActionIcon,
+  Alert,
   Box,
   Button,
   Group,
@@ -40,6 +41,8 @@ export interface ActivityViewProps {
   onApplyFilters: (next: ActivityFilters) => void;
   onResetFilters: () => void;
   onRefresh: () => void;
+  error: string | null;
+  onRetry: () => void;
 }
 
 function ActivityActionCell({ event }: { event: ActivityEvent }): React.JSX.Element {
@@ -174,6 +177,8 @@ export function ActivityView({
   onApplyFilters,
   onResetFilters,
   onRefresh,
+  error,
+  onRetry,
 }: ActivityViewProps): React.JSX.Element {
   const queryClient = useQueryClient();
   const filterForm = useForm<ActivityFilters>({ initialValues: filters });
@@ -313,6 +318,27 @@ export function ActivityView({
           </Group>
         ) : null}
       </Box>
+
+      {error ? (
+        <Alert className="xw-danger-alert" color="red" variant="light" role="alert">
+          <Group justify="space-between" align="center" gap="sm" wrap="wrap">
+            <Text size="sm">{error}</Text>
+            <MotionPress>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                h={32}
+                px={12}
+                className="xw-default-control"
+                onClick={onRetry}
+              >
+                Retry
+              </Button>
+            </MotionPress>
+          </Group>
+        </Alert>
+      ) : null}
 
       <ConsoleCard className="xw-table-card xw-activity-table-card" padding={0}>
         {mobile ? (

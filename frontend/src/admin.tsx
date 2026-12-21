@@ -118,6 +118,10 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
     queryFn: () => adminApi<ActivityPayload>(activityQueryString(filters)),
     placeholderData: keepPreviousData,
   });
+  const [lastActivity, setLastActivity] = useState<ActivityPayload | null>(null);
+  useEffect(() => {
+    if (activityQuery.data) setLastActivity(activityQuery.data);
+  }, [activityQuery.data]);
 
   useEffect(() => {
     dismissBootCard(document, window, handover);
@@ -242,6 +246,8 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
       </Box>
     );
   }
+
+  const activity = activityQuery.data ?? lastActivity;
 
   const storage = metricsQuery.data
     ? {
@@ -393,14 +399,16 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
                         <ViewSkeleton />
                       )
                     ) : tab === "activity" ? (
-                      activityQuery.data ? (
+                      activity ? (
                         <ActivityView
-                          events={activityQuery.data.events}
-                          summary={activityQuery.data.summary}
+                          events={activity.events}
+                          summary={activity.summary}
                           filters={filters}
                           onApplyFilters={applyFilters}
                           onResetFilters={resetFilters}
                           onRefresh={() => refreshTab("activity")}
+                          error={activityQuery.isError ? errorMessage(activityQuery.error) : null}
+                          onRetry={() => void activityQuery.refetch()}
                         />
                       ) : (
                         <ViewSkeleton rows={8} />

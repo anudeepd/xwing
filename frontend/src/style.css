@@ -1879,16 +1879,7 @@ button:not(:disabled),
   border-radius: 0;
 }
 
-.xw-table-head-bar {
-  position: relative;
-  z-index: 3;
-  width: 100%;
-  border-radius: 0;
-  border-bottom: 1px solid var(--xw-divider);
-  background: var(--xw-raised);
-}
-
-.xw-table-shell[data-scroll-top] .xw-table-head-bar {
+.xw-table-shell[data-scroll-top] .xw-table thead th {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
@@ -1974,10 +1965,8 @@ button:not(:disabled),
   -webkit-user-select: none;
 }
 
-.xw-table--head thead th {
-  position: static;
-  background: transparent;
-  border-bottom: 0;
+.xw-table-head[data-tone="panel"] th {
+  background: var(--xw-raised);
 }
 
 .xw-table-head[data-tone="canvas"] th {

@@ -338,7 +338,7 @@ export const theme = createTheme({
         events: { hover: true, focus: true, touch: true },
         radius: "sm",
         offset: 6,
-        zIndex: 300,
+        zIndex: 360,
         transitionProps: TOOLTIP_TRANSITION,
       },
       styles: {

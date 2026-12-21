@@ -121,12 +121,13 @@ if (typeof window !== "undefined") {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape") return;
-      escapeOverlayAtKeydown = Boolean(
-        document.querySelector(
-          '[role="menu"], .mantine-Drawer-content, .mantine-Modal-content, .mantine-Popover-dropdown',
-        ),
-      );
+      escapeOverlayAtKeydown =
+        event.key === "Escape" &&
+        Boolean(
+          document.querySelector(
+            '[role="menu"], .mantine-Drawer-content, .mantine-Modal-content, .mantine-Popover-dropdown',
+          ),
+        );
     },
     true,
   );
@@ -346,7 +347,9 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
+  const desktopSearchInput = useRef<HTMLInputElement>(null);
+  const mobileSearchInput = useRef<HTMLInputElement>(null);
+  const searchInput = isMobile ? mobileSearchInput : desktopSearchInput;
   const suppressSlashUntil = useRef(0);
   const logoutForm = useRef<HTMLFormElement>(null);
   const dragDepth = useRef(0);
@@ -647,7 +650,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     history.replaceState({ path: initial.path }, "", location.href);
     const onPop = (): void => {
       setQuery(new URLSearchParams(location.search).get("q") ?? "");
-      setPath(decodeURI(location.pathname));
+      setPath(location.pathname);
       selectionAnchor.current = null;
       setRowSelection({});
       setActiveRowId(null);
@@ -1189,6 +1192,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     selectedCount,
     selectedFile,
     selectedPaths,
+    isMobile,
   ]);
 
   const handleTableKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -1332,9 +1336,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   );
 
   const failure = listing.error ? errorFailure(listing.error) : null;
-  const folderName = crumbLabel(
-    directory.breadcrumbs[directory.breadcrumbs.length - 1]?.name ?? "",
-  );
+  const currentCrumb = directory.breadcrumbs[directory.breadcrumbs.length - 1];
+  const folderName = crumbLabel(currentCrumb?.name ?? "", currentCrumb?.path ?? "");
   const pending = mkdirMutation.isPending || renameMutation.isPending || deleteMutation.isPending;
   const deleteDialog = dialog?.kind === "delete" ? dialog : null;
   const deleteTitle = deleteDialog
@@ -1487,7 +1490,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
         breadcrumbs={directory.breadcrumbs}
         query={query}
         onQueryChange={updateQuery}
-        searchRef={searchInput}
+        searchRef={mobileSearchInput}
         onCrumbClick={(event, target) => spaActivate(event, () => void navigate(target))}
       />
       {notice ? (
@@ -1663,7 +1666,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
                 folderName={folderName}
                 query={query}
                 onQueryChange={updateQuery}
-                searchRef={searchInput}
+                searchRef={desktopSearchInput}
                 view={view}
                 onViewChange={changeView}
                 onNewFolder={openMkdir}

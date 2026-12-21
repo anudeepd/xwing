@@ -297,6 +297,19 @@ describe("admin coverage edges", () => {
     expect(document.body.textContent).toContain("Configured users");
   });
 
+  it("visibly marks granted permissions in directory rows and the defaults footer", async () => {
+    await mount("users");
+    await vi.waitFor(() => expect(document.querySelectorAll(".xw-pill[aria-label]").length).toBeGreaterThan(0));
+
+    const pills = [...document.querySelectorAll(".xw-pill[aria-label]")];
+    expect(pills.find((pill) => pill.getAttribute("aria-label") === "Read: granted")?.textContent).toBe("✓ Read");
+    expect(pills.find((pill) => pill.getAttribute("aria-label") === "Write: revoked")?.textContent).toBe("Write");
+
+    const footer = document.querySelector(".xw-table-card-foot");
+    expect(footer.querySelector('[aria-label="Read: granted"]')?.textContent).toBe("✓ Read");
+    expect(footer.querySelector('[aria-label="Write: revoked"]')?.textContent).toBe("Write");
+  });
+
   it("edits, validates, saves, clears and removes users with inline errors", async () => {
     const { fetchMock, calls } = await mount("users");
     await vi.waitFor(() => expect(document.querySelector("#user-form")).not.toBeNull());

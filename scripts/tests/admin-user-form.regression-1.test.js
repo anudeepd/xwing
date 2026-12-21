@@ -136,6 +136,40 @@ describe("admin user form errors", () => {
     expect(document.querySelector(".xw-toast")).toBeNull();
   });
 
+  it("keeps a newer draft when an earlier save finishes", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const calls = await mount({
+      save: async () => {
+        await gate;
+        return {
+          user: { username: "bob", permissions: { read: true, write: false, delete: false } },
+        };
+      },
+    });
+    await submit("bob");
+    await vi.waitFor(() => expect(calls.some((call) => call.startsWith("POST"))).toBe(true));
+
+    const edit = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    await act(async () => {
+      edit.click();
+    });
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Edit user: alice");
+    expect(document.getElementById("username").value).toBe("alice");
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await vi.waitFor(() => expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"));
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Edit user: alice");
+    expect(document.getElementById("username").value).toBe("alice");
+  });
+
   it("saves a valid username and clears the message", async () => {
     const calls = await mount({
       save: async () => ({ user: { username: "bob", permissions: { read: true, write: false, delete: false } } }),
