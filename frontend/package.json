@@ -10,9 +10,7 @@
     "dev": "vite build --watch --mode development",
     "typecheck": "tsc --noEmit -p ../tsconfig.json",
     "check": "tsc --noEmit -p ../tsconfig.json",
-    "lint": "npm --prefix ../scripts run lint",
-    "fmt": "bun --cwd .. fmt --no-script frontend",
-    "fmt:check": "bun --cwd .. fmt --no-script --check frontend"
+    "lint": "npm --prefix ../scripts run lint"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
