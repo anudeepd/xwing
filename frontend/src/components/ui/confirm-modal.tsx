@@ -47,6 +47,17 @@ export function ConfirmModal({
     };
   }, [opened, danger]);
 
+  // Disabling the confirm button while a request runs drops focus to <body>
+  // in Chromium. When the request settles, hand focus back to Cancel if it did
+  // not land on another control inside the dialog.
+  useEffect(() => {
+    if (!opened || loading) return;
+    const dialog = document.querySelector<HTMLElement>(".mantine-Modal-content");
+    const active = document.activeElement;
+    if (!dialog || (active instanceof HTMLElement && dialog.contains(active))) return;
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+  }, [opened, loading]);
+
   return (
     <Modal
       opened={opened}
