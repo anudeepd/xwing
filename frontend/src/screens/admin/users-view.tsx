@@ -86,6 +86,7 @@ export function UsersView({
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
+  const editSession = useRef(0);
 
   const initialPermissions = (): PermissionSet => ({
     ...(defaultPermissions ?? EMPTY_PERMISSIONS),
@@ -113,11 +114,11 @@ export function UsersView({
       usernameRef.current?.focus();
       return;
     }
-    saveMutation.mutate(form.values);
+    saveMutation.mutate({ values: form.values, session: editSession.current });
   };
 
   const saveMutation = useMutation({
-    mutationFn: (values: UserFormValues) =>
+    mutationFn: ({ values }: { values: UserFormValues; session: number }) =>
       adminApi<{ restart_required: boolean }>("/api/admin/users", {
         method: "POST",
         body: JSON.stringify({
@@ -126,7 +127,7 @@ export function UsersView({
           permissions: values.permissions,
         }),
       }),
-    onSuccess: (result, values) => {
+    onSuccess: (result, { values, session }) => {
       invalidateAdmin(queryClient, "users");
       notifySuccess(
         result.restart_required
@@ -134,7 +135,14 @@ export function UsersView({
           : `Saved ${values.username}. Access updated live.`,
       );
       // Mantine replaces the form values object on edits; identity detects a newer draft.
-      if (form.getValues() === values) clearForm();
+      if (form.getValues() === values) {
+        clearForm();
+        return;
+      }
+      if (editSession.current === session && values.originalUsername !== null) {
+        form.setFieldValue("originalUsername", values.username);
+        setEditing(values.username);
+      }
     },
     onError: (error) => {
       setServerError(errorMessage(error));
@@ -159,6 +167,7 @@ export function UsersView({
   });
 
   function clearForm(): void {
+    editSession.current += 1;
     setEditing(null);
     setServerError(null);
     form.setValues({
@@ -170,6 +179,7 @@ export function UsersView({
   }
 
   const openEdit = (user: UserRecord): void => {
+    editSession.current += 1;
     setEditing(user.username);
     setServerError(null);
     form.setValues({

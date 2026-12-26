@@ -56,5 +56,6 @@ describe("upload status copy", () => {
     expect(uploadItemLabel(item("uploading"))).toBe("Uploading…");
     expect(uploadItemLabel(item("cancelled"))).toBe("Upload cancelled");
     expect(uploadItemLabel(item("failed", "Network unavailable"))).toBe("Network unavailable");
+    expect(uploadItemLabel({ ...item("completed"), ignored: true })).toBe("Skipped");
   });
 });

@@ -2,6 +2,32 @@ export interface SelectableFile {
   path: string;
 }
 
+export interface SelectionChange {
+  added: string | undefined;
+  anchor: string | null;
+  keys: string[];
+}
+
+/**
+ * Track the Shift anchor after a selection change. A newly selected row wins;
+ * an emptied selection clears the anchor; a deselected anchor moves to the
+ * last selected row.
+ */
+export function trackSelectionChange(
+  previous: Record<string, boolean>,
+  next: Record<string, boolean>,
+  currentAnchor: string | null,
+): SelectionChange {
+  const keys = Object.keys(next);
+  const added = keys.find((key) => !previous[key]);
+  if (added) return { added, anchor: added, keys };
+  if (!keys.length) return { added, anchor: null, keys };
+  if (currentAnchor && !next[currentAnchor]) {
+    return { added, anchor: keys[keys.length - 1]!, keys };
+  }
+  return { added, anchor: currentAnchor, keys };
+}
+
 export function selectionRange(
   files: SelectableFile[],
   anchorPath: string | null,

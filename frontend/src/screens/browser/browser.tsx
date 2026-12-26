@@ -56,7 +56,7 @@ import {
 import { contentSwap } from "../../components/ui/motion";
 import { formatBytes, formatFileDate, formatShortDate, prefersReducedMotion } from "../../format";
 import { isMacPlatform } from "../../platform";
-import { nearestSurvivor, selectionRange } from "../../selection";
+import { nearestSurvivor, selectionRange, trackSelectionChange } from "../../selection";
 import { nextSort, sortFiles } from "../../sort";
 import type { SortEntry, SortKey } from "../../sort";
 import { permissionNotice } from "../../permissions";
@@ -1134,14 +1134,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   const handleRowSelectionChange = useCallback(
     (next: RowSelectionState): void => {
       setRowSelection(next);
-      const keys = Object.keys(next);
-      const added = keys.find((key) => !rowSelection[key]);
-      if (added) selectionAnchor.current = added;
-      else if (!keys.length) selectionAnchor.current = null;
-      else {
-        const anchor = selectionAnchor.current;
-        if (anchor && !next[anchor]) selectionAnchor.current = keys[keys.length - 1]!;
-      }
+      const { added, anchor, keys } = trackSelectionChange(
+        rowSelection,
+        next,
+        selectionAnchor.current,
+      );
+      selectionAnchor.current = anchor;
       const focus = added ?? (keys.length ? keys[keys.length - 1]! : null);
       if (focus) {
         setInspectedPath(focus);

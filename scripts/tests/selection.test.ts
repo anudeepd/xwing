@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
+import {
+  nearestSurvivor,
+  selectionRange,
+  trackSelectionChange,
+} from "../../frontend/src/selection";
 
 describe("file selection transitions", () => {
   it("keeps the Shift anchor attached to its file after sorting", () => {
@@ -26,5 +30,39 @@ describe("file selection transitions", () => {
         files.map((file) => file.path),
       ),
     ).toBeNull();
+  });
+
+  it("tracks the selection anchor through additions, removals, and clearing", () => {
+    expect(trackSelectionChange({}, { first: true, second: true }, null)).toEqual({
+      added: "first",
+      anchor: "first",
+      keys: ["first", "second"],
+    });
+    expect(trackSelectionChange({ first: true }, {}, "first")).toEqual({
+      added: undefined,
+      anchor: null,
+      keys: [],
+    });
+    expect(trackSelectionChange({ first: true, second: true }, { first: true }, "first")).toEqual({
+      added: undefined,
+      anchor: "first",
+      keys: ["first"],
+    });
+    expect(
+      trackSelectionChange(
+        { first: true, second: true, third: true },
+        { second: true, third: true },
+        "first",
+      ),
+    ).toEqual({
+      added: undefined,
+      anchor: "third",
+      keys: ["second", "third"],
+    });
+    expect(trackSelectionChange({ first: true }, { first: true }, null)).toEqual({
+      added: undefined,
+      anchor: null,
+      keys: ["first"],
+    });
   });
 });

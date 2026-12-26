@@ -34,7 +34,7 @@ function aggregatePercent(items: readonly UploadItem[]): number {
   let sent = 0;
   for (const item of items) {
     total += item.size;
-    sent += item.status === "completed" ? item.size : item.uploaded;
+    sent += item.status === "completed" && !item.ignored ? item.size : item.uploaded;
   }
   return total > 0 ? Math.round((sent / total) * 100) : 0;
 }
@@ -200,11 +200,12 @@ export function UploadBar({
   const failed = item.status === "failed";
   const completed = item.status === "completed";
   const label = uploadItemLabel(item);
-  const verified = completed ? " · SHA-256 verified" : "";
+  const verified = completed && !item.ignored ? " · SHA-256 verified" : "";
+  const sent = completed && !item.ignored ? item.size : item.uploaded;
   const meta =
     variant === "mobile"
       ? `${label}${verified}`
-      : `${formatBytes(completed ? item.size : item.uploaded)} / ${formatBytes(item.size)} (${itemPct}%) · ${label}${verified}`;
+      : `${formatBytes(sent)} / ${formatBytes(item.size)} (${itemPct}%) · ${label}${verified}`;
 
   if (variant === "mobile") {
     return (
@@ -319,6 +320,8 @@ function UploadRow({
 }): React.JSX.Element {
   const percent = itemPercent(item);
   const working = isWorking(item);
+  const completed = item.status === "completed";
+  const statusText = item.ignored ? "Skipped" : completed ? "Done" : `${percent}%`;
   return (
     <Stack gap={6}>
       <Group justify="space-between" wrap="nowrap" gap="xs">
@@ -332,7 +335,7 @@ function UploadRow({
             c="var(--xw-text-muted)"
             style={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {item.status === "completed" ? "Done" : `${percent}%`}
+            {statusText}
           </Text>
           {item.status === "failed" || item.status === "cancelled" ? (
             <Tooltip label="Retry chunk" withArrow>
@@ -364,7 +367,7 @@ function UploadRow({
       </Group>
       <AnimatedProgress value={percent} label={`${item.relativePath}: ${percent}%`} height={5} />
       <Text fz={11} c={item.status === "failed" ? "var(--xw-danger-text)" : "var(--xw-text-muted)"}>
-        {item.status === "completed"
+        {completed && !item.ignored
           ? `${formatBytes(item.size)} · SHA-256 verified`
           : uploadItemLabel(item)}
       </Text>

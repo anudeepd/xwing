@@ -28,6 +28,7 @@ import {
   type DataTableColumn,
 } from "../../components/ui";
 import { formatBytes } from "../../format";
+import { trackSelectionChange } from "../../selection";
 import { adminApi, invalidateAdmin, notifyError, notifySuccess } from "./api";
 import { ConsoleCard, count, formatTimestamp } from "./shared";
 import type { TrashTransaction } from "./types";
@@ -215,6 +216,23 @@ export function TrashView({
     },
     [transactions],
   );
+
+  const handleSelectionChange = useCallback(
+    (next: RowSelectionState): void => {
+      setSelection(next);
+      selectionAnchor.current = trackSelectionChange(
+        selection,
+        next,
+        selectionAnchor.current,
+      ).anchor;
+    },
+    [selection],
+  );
+
+  const handleRowRangeSelect = useCallback((next: RowSelectionState, anchorId: string): void => {
+    selectionAnchor.current = anchorId;
+    setSelection(next);
+  }, []);
 
   const restoreMutation = useMutation({
     mutationFn: (transactionId: string) =>
@@ -459,7 +477,8 @@ export function TrashView({
               getRowId={(transaction) => transaction.transaction_id}
               enableRowSelection
               rowSelection={selection}
-              onRowSelectionChange={setSelection}
+              onRowSelectionChange={handleSelectionChange}
+              onRowRangeSelect={handleRowRangeSelect}
               selectionLabel={(transaction) =>
                 `Select trash transaction for ${transaction.items.map((item) => item.path).join(", ")}`
               }

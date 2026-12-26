@@ -30,6 +30,7 @@ export interface UploadItem {
   speed: number;
   status: UploadStatus;
   phase?: UploadPhase | undefined;
+  ignored?: boolean | undefined;
   error?: string | undefined;
   transport?: string | undefined;
   protocol?: string | undefined;
@@ -284,7 +285,7 @@ export class UploadManager {
         fetchImpl: this.fetcher,
         signal: item.controller.signal,
       });
-      await uploadFile({
+      const result = await uploadFile({
         client,
         file: item.file,
         destDir: destination,
@@ -337,8 +338,10 @@ export class UploadManager {
           },
         },
       });
+      const ignored = "ignored" in result && result.ignored === true;
       item.status = "completed";
-      item.uploaded = item.size;
+      item.ignored = ignored;
+      item.uploaded = ignored ? 0 : item.size;
       item.speed = 0;
       item.phase = undefined;
       item.session = undefined;
@@ -459,6 +462,7 @@ export class UploadManager {
         status: item.status,
       };
       if (item.phase !== undefined) published.phase = item.phase;
+      if (item.ignored !== undefined) published.ignored = item.ignored;
       if (item.error !== undefined) published.error = item.error;
       if (item.transport !== undefined) published.transport = item.transport;
       if (item.protocol !== undefined) published.protocol = item.protocol;

@@ -245,4 +245,52 @@ describe("upload status strip and drawer", () => {
     await act(async () => cancel.click());
     expect(onCancel).toHaveBeenCalledWith("row");
   });
+
+  it("labels ignored uploads as skipped without claiming verification", async () => {
+    const ignored = upload({
+      id: "ignored",
+      name: "Thumbs.db",
+      relativePath: "Thumbs.db",
+      status: "completed",
+      uploaded: 0,
+      ignored: true,
+    });
+    const onRetry = vi.fn();
+    await render(
+      createElement(UploadBar, {
+        snapshot: snapshot(ignored),
+        onRetry,
+        onCancel: vi.fn(),
+      }),
+    );
+    const desktop = container.querySelector(".xw-upload-bar")!;
+    expect(desktop.textContent).toContain("0 B / 1.0 KB (0%) · Skipped");
+    expect(desktop.textContent).not.toContain("SHA-256 verified");
+
+    await render(
+      createElement(UploadBar, {
+        snapshot: snapshot(ignored),
+        variant: "mobile",
+        onRetry,
+        onCancel: vi.fn(),
+      }),
+    );
+    const mobile = container.querySelector(".xw-mobile-upload-bar")!;
+    expect(mobile.textContent).toContain("Skipped");
+    expect(mobile.textContent).not.toContain("SHA-256 verified");
+
+    await render(
+      createElement(UploadsDrawer, {
+        opened: true,
+        onClose: vi.fn(),
+        snapshot: snapshot(ignored),
+        onRetry,
+        onCancel: vi.fn(),
+        onClearFinished: vi.fn(),
+      }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Thumbs.db"));
+    expect(document.body.textContent).toContain("Skipped");
+    expect(document.body.textContent).not.toContain("SHA-256 verified");
+  });
 });

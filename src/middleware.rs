@@ -105,7 +105,7 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         }
     };
     identity.perms = state.permissions.perms_for(&identity.user);
-    let nonce = if public_asset {
+    let nonce = if public_asset && path != "/static" {
         None
     } else {
         Some(uuid::Uuid::new_v4().simple().to_string())
@@ -719,6 +719,31 @@ mod tests {
             .await
             .unwrap();
         assert!(body_text(response).await.contains("nonce=-"));
+
+        let response = app
+            .clone()
+            .oneshot(request(Method::GET, "/static", Body::empty()))
+            .await
+            .unwrap();
+        let static_csp = response
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let static_body = body_text(response).await;
+        let static_nonce = static_body
+            .split("nonce=")
+            .nth(1)
+            .and_then(|rest| rest.split('\n').next())
+            .unwrap()
+            .to_string();
+        assert_eq!(static_nonce.len(), 32, "{static_body}");
+        assert!(
+            static_csp.contains(&format!("script-src 'self' 'nonce-{static_nonce}'")),
+            "{static_csp}"
+        );
 
         let response = app
             .clone()

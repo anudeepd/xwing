@@ -521,6 +521,8 @@ describe("admin coverage edges", () => {
     expect(
       [...document.querySelectorAll(".xw-action-chip")].map((chip) => chip.textContent),
     ).toEqual(["Uploaded", "Saved user", "Moved selected items to trash", "custom thing"]);
+    expect(document.body.textContent).toContain("200 · 1ms · 2.0 KB");
+    expect(document.body.textContent).toContain("404 · 1ms");
     const detailButtons = [...document.querySelectorAll('button[aria-label^="Show 2 paths for"]')];
     expect(detailButtons).toHaveLength(1);
     await act(async () => detailButtons[0].click());

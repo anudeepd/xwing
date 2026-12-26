@@ -174,6 +174,20 @@ describe("UploadManager scheduling", () => {
     expect(manager.hasActive()).toBe(false);
   });
 
+  it("records ignored uploads as skipped without marking bytes transferred", async () => {
+    const { manager } = managerWith();
+    manager.add([new File(["ignored"], "Thumbs.db")], "/docs", 1024);
+    const call = await pendingCall(0);
+    call.resolve({ ok: true, ignored: true, bytes: 0 });
+    await vi.waitFor(() =>
+      expect(manager.getSnapshot().items[0]).toMatchObject({
+        status: "completed",
+        ignored: true,
+        uploaded: 0,
+      }),
+    );
+  });
+
   it("reports upload progress as auth activity", async () => {
     const dispatch = vi.spyOn(window, "dispatchEvent");
     const { manager } = managerWith();

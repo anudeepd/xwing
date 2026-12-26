@@ -50,43 +50,55 @@ function ActivityActionCell({ event }: { event: ActivityEvent }): React.JSX.Elem
   const detail = activityDetails(event);
   const failed = event.status_code >= 400;
   const label = activityLabel(event.method);
+  const status = `${event.status_code} · ${event.duration_ms}ms${detail.summary ? ` · ${detail.summary}` : ""}`;
   return (
     <Group gap={6} wrap="nowrap" miw={0} w="100%">
-      <Box
-        component="span"
-        className={`xw-action-chip${failed ? " xw-action-chip--danger" : ""}`}
-        title={`${label} · ${event.status_code} · ${event.duration_ms}ms${detail.summary ? ` · ${detail.summary}` : ""}`}
-      >
-        {label}
-      </Box>
-      {detail.paths.length > 1 ? (
-        <Popover
-          position="bottom-start"
-          width={420}
-          withinPortal
-          styles={{ dropdown: { maxWidth: "calc(100vw - 24px)" } }}
-        >
-          <Popover.Target>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="sm"
-              aria-label={`Show ${count(detail.paths.length, "path")} for ${event.path}`}
+      <Stack gap={2} miw={0} flex={1}>
+        <Group gap={6} wrap="nowrap" miw={0}>
+          <Box
+            component="span"
+            className={`xw-action-chip${failed ? " xw-action-chip--danger" : ""}`}
+          >
+            {label}
+          </Box>
+          {detail.paths.length > 1 ? (
+            <Popover
+              position="bottom-start"
+              width={420}
+              withinPortal
+              styles={{ dropdown: { maxWidth: "calc(100vw - 24px)" } }}
             >
-              <IconListDetails size={14} aria-hidden />
-            </ActionIcon>
-          </Popover.Target>
-          <Popover.Dropdown className="xw-panel-surface">
-            <Stack gap={4}>
-              {detail.paths.map((path) => (
-                <Text key={path} fz={11} ff="monospace" style={{ overflowWrap: "anywhere" }}>
-                  {path}
-                </Text>
-              ))}
-            </Stack>
-          </Popover.Dropdown>
-        </Popover>
-      ) : null}
+              <Popover.Target>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="sm"
+                  aria-label={`Show ${count(detail.paths.length, "path")} for ${event.path}`}
+                >
+                  <IconListDetails size={14} aria-hidden />
+                </ActionIcon>
+              </Popover.Target>
+              <Popover.Dropdown className="xw-panel-surface">
+                <Stack gap={4}>
+                  {detail.paths.map((path) => (
+                    <Text key={path} fz={11} ff="monospace" style={{ overflowWrap: "anywhere" }}>
+                      {path}
+                    </Text>
+                  ))}
+                </Stack>
+              </Popover.Dropdown>
+            </Popover>
+          ) : null}
+        </Group>
+        <Text
+          fz={11}
+          ff="monospace"
+          c={failed ? "var(--xw-danger-text)" : "var(--xw-text-muted)"}
+          truncate
+        >
+          {status}
+        </Text>
+      </Stack>
     </Group>
   );
 }

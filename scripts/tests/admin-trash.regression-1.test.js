@@ -126,6 +126,92 @@ describe("admin trash selection labels", () => {
     ).toEqual([true, true, true]);
   });
 
+  it("range-selects rows from an ordinary checkbox selection", async () => {
+    const fetchMock = vi.fn(async (input) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      return {
+        ok: true,
+        status: 200,
+        url: `${window.location.origin}${path}`,
+        json: async () => adminData[path],
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../../frontend/src/admin.tsx?admin-trash-checkbox-anchor-regression");
+    await vi.waitFor(() =>
+      expect(
+        document.querySelectorAll('input[aria-label^="Select trash transaction for"]'),
+      ).toHaveLength(3),
+    );
+    const firstCheckbox = document.querySelector(
+      'input[aria-label="Select trash transaction for /third.txt"]',
+    );
+    await act(async () => {
+      firstCheckbox.click();
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 1 selected"));
+
+    const lastCheckbox = document.querySelector(
+      'input[aria-label="Select trash transaction for /first.txt"]',
+    );
+    await act(async () => {
+      lastCheckbox.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }),
+      );
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 3 selected"));
+    expect(
+      [...document.querySelectorAll('input[aria-label^="Select trash transaction for"]')].map(
+        (input) => input.checked,
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("preserves the anchor across shift-keyboard range selections", async () => {
+    const fetchMock = vi.fn(async (input) => {
+      const path = new URL(String(input), window.location.origin).pathname;
+      return {
+        ok: true,
+        status: 200,
+        url: `${window.location.origin}${path}`,
+        json: async () => adminData[path],
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await import("../../frontend/src/admin.tsx?admin-trash-keyboard-anchor-regression");
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll("tbody tr[data-row-index]")).toHaveLength(3),
+    );
+    const rows = [...document.querySelectorAll("tbody tr[data-row-index]")];
+    rows[0].focus();
+    await act(async () => {
+      rows[0].dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 2 selected"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(rows[1]));
+
+    await act(async () => {
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("· 3 selected"));
+  });
+
   it("selects mobile trash rows and keeps row actions from toggling selection", async () => {
     window.matchMedia = (query) => ({
       matches: query.includes("max-width"),

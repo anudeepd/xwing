@@ -208,4 +208,95 @@ describe("admin user form errors", () => {
       expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"),
     );
   });
+
+  it("updates the retained draft's original username after a pending rename succeeds", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const bodies = [];
+    await mount({
+      save: async (body) => {
+        bodies.push(body);
+        if (bodies.length === 1) await gate;
+        return { user: { username: body.username, permissions: body.permissions } };
+      },
+    });
+    const edit = [...document.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    await act(async () => {
+      edit.click();
+    });
+    const input = document.getElementById("username");
+    await act(async () => {
+      setInputValue(input, "bob");
+    });
+    await act(async () => {
+      document
+        .getElementById("user-form")
+        .dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    });
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+
+    await act(async () => {
+      setInputValue(input, "carol");
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"),
+    );
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Edit user: bob");
+    expect(input.value).toBe("carol");
+
+    await act(async () => {
+      document
+        .getElementById("user-form")
+        .dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    });
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[0]).toMatchObject({ username: "bob", original_username: "alice" });
+    expect(bodies[1]).toMatchObject({ username: "carol", original_username: "bob" });
+  });
+
+  it("keeps a newer add draft as an add when an earlier save finishes", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const bodies = [];
+    await mount({
+      save: async (body) => {
+        bodies.push(body);
+        if (bodies.length === 1) await gate;
+        return { user: { username: body.username, permissions: body.permissions } };
+      },
+    });
+    await submit("bob");
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    const input = document.getElementById("username");
+    await act(async () => {
+      setInputValue(input, "carol");
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector(".xw-toast")?.textContent).toContain("Saved bob"),
+    );
+    expect(document.getElementById("user-form").getAttribute("aria-label")).toBe("Add user");
+    expect(input.value).toBe("carol");
+
+    await act(async () => {
+      document
+        .getElementById("user-form")
+        .dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    });
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({ username: "carol", original_username: null });
+  });
 });

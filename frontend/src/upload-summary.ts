@@ -43,6 +43,7 @@ export function uploadSummaryKind(
 
 export function uploadItemLabel(item: UploadItem): string {
   if (item.error) return item.error;
+  if (item.status === "completed" && item.ignored) return "Skipped";
   // A DLP scanner (ForcePoint, Menlo) holds the response after the browser has
   // finished sending. Say so instead of showing a frozen "Uploading…".
   if (item.status === "uploading" && item.phase === "processing") return "Waiting for server…";
