@@ -142,23 +142,6 @@ pub fn render_admin(
     )
 }
 
-fn login_error_code(message: &str) -> &'static str {
-    match message {
-        "Invalid username or password." | "Invalid username or password" => "invalid",
-        "Enter a username and password." | "Username and password required." => "required",
-        "Too many attempts. Try again later."
-        | "Too many failed attempts. Please try again later." => "locked",
-        _ => "",
-    }
-}
-
-fn login_error_display(message: &str) -> &str {
-    match message {
-        "Invalid form submission" => "Your sign-in page expired. Please try again.",
-        other => other,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn render_login(
     env: &Environment<'static>,
@@ -169,8 +152,6 @@ pub fn render_login(
     csrf_token: &str,
     csrf_nonce: &str,
 ) -> AppResult<String> {
-    let error_display = error.map(login_error_display).unwrap_or("");
-    let error_code = error.map(login_error_code).unwrap_or("");
     render(
         env,
         "login.html",
@@ -178,8 +159,8 @@ pub fn render_login(
             app_name,
             login_path,
             redirect,
-            error => error_display,
-            error_code,
+            error => error.unwrap_or(""),
+            login_script => ldapgate::login_script(csrf_nonce),
             csrf_token,
             csrf_nonce,
         },
@@ -303,50 +284,14 @@ mod tests {
     }
 
     #[test]
-    fn login_errors_map_to_codes_and_friendly_csrf_text() {
+    fn login_page_embeds_the_shared_submit_script() {
         let env = environment();
-        for (message, code) in [
-            ("Invalid username or password.", "invalid"),
-            ("Invalid username or password", "invalid"),
-            ("Enter a username and password.", "required"),
-            ("Username and password required.", "required"),
-            ("Too many attempts. Try again later.", "locked"),
-            (
-                "Too many failed attempts. Please try again later.",
-                "locked",
-            ),
-            ("Invalid form submission", ""),
-            ("Something else", ""),
-        ] {
-            let page = render_login(
-                &env,
-                "X-wing",
-                "/_auth/login",
-                "/",
-                Some(message),
-                "csrf",
-                "nonce",
-            )
-            .unwrap();
-            assert!(
-                page.contains(&format!("const errorCode = '{code}';")),
-                "{message}"
-            );
-        }
-        let page = render_login(
-            &env,
-            "X-wing",
-            "/_auth/login",
-            "/",
-            Some("Invalid form submission"),
-            "csrf",
-            "nonce",
-        )
-        .unwrap();
-        assert!(page.contains("Your sign-in page expired. Please try again."));
-        assert!(!page.contains("Invalid form submission"));
-        assert!(page.contains("const hasError = true;"));
-        assert!(page.contains("const errorCode = '';"));
+        let page =
+            render_login(&env, "X-wing", "/_auth/login", "/", None, "csrf", "nonce").unwrap();
+        assert!(page.contains("const csrfRefreshTimeoutMs = 5000;"));
+        assert!(page.contains("refreshCsrfToken()"));
+        assert!(!page.contains("__LOGIN_SCRIPT__"));
+        assert!(!page.contains("history.replaceState"));
     }
 
     #[test]

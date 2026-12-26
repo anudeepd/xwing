@@ -436,22 +436,7 @@
     const password = document.getElementById('password');
     const passwordToggle = document.getElementById('password-toggle');
     const storageKey = 'xwing:login:username';
-    const csrfRefreshTimeoutMs = 5000;
     const hasError = {{ 'true' if error else 'false' }};
-    const errorCode = '{{ error_code }}';
-    let loginSubmitting = false;
-
-    // A failed POST renders this document directly. Rewrite the history entry
-    // to the equivalent GET so reloading does not resubmit the one-time CSRF
-    // token that the server has already consumed.
-    if (hasError) {
-      const params = new URLSearchParams();
-      const redirectInput = loginForm.querySelector('input[name="redirect"]');
-      if (redirectInput && redirectInput.value) params.set('redirect', redirectInput.value);
-      if (errorCode) params.set('error', errorCode);
-      const query = params.toString();
-      history.replaceState(null, '', location.pathname + (query ? `?${query}` : ''));
-    }
 
     // Firefox draws its own reveal button inside <input type="password"> when
     // layout.forms.reveal-password-button.enabled is on (Nightly, some forks, any
@@ -516,67 +501,14 @@
       });
     }
 
-    // The one-time CSRF token can expire or belong to an earlier client binding.
-    // Load a fresh login page from the same origin before posting, copy its token,
-    // then submit the form. On failure, submit with the current token and let the
-    // server reply normally.
-    async function refreshCsrfToken() {
-      // A stalled refresh must not keep the form disabled. On timeout, the
-      // rejection falls through to submitForm with the current token.
-      const controller = new AbortController();
-      const deadline = setTimeout(function() {
-        controller.abort();
-      }, csrfRefreshTimeoutMs);
-      try {
-        const response = await fetch(loginForm.action, {
-          credentials: 'same-origin',
-          headers: { Accept: 'text/html' },
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        // Parse only the token input. A full-page DOMParser parse makes Chromium
-        // report a CSP violation for the fetched page's inline style block.
-        const field = (await response.text()).match(
-          /<input\b[^>]*\bname=["']csrf_token["'][^>]*>/i
-        );
-        const current = loginForm.querySelector('input[name="csrf_token"]');
-        if (!field || !current) return;
-        const template = document.createElement('template');
-        template.innerHTML = field[0];
-        const fresh = template.content.querySelector('input[name="csrf_token"]');
-        if (fresh && fresh.value) current.value = fresh.value;
-      } finally {
-        clearTimeout(deadline);
-      }
-    }
-
-    loginForm.addEventListener('submit', function(event) {
-      event.preventDefault();
-      if (loginSubmitting) return;
-      const btn = document.getElementById('submit-btn');
-      const label = btn.querySelector('.submit-label');
-
+    loginForm.addEventListener('submit', function() {
       try {
         sessionStorage.setItem(storageKey, username.value);
       } catch (error) {
         // Storage is a convenience only and must never block authentication.
       }
-      label.textContent = 'Signing in…';
-      btn.disabled = true;
-      loginForm.setAttribute('aria-busy', 'true');
-      btn.classList.add('loading');
-
-      loginSubmitting = true;
-      const submitForm = function() {
-        requestAnimationFrame(function() {
-          requestAnimationFrame(function() {
-            HTMLFormElement.prototype.submit.call(loginForm);
-          });
-        });
-      };
-      refreshCsrfToken().then(submitForm, submitForm);
     });
   </script>
+  {{ login_script|safe }}
 </body>
 </html>
