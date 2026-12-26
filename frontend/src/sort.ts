@@ -2,7 +2,10 @@ import type { XwingFile } from "./types";
 
 export type SortKey = "name" | "size" | "modified";
 export type SortDirection = "asc" | "desc";
-export interface SortEntry { key: SortKey; direction: SortDirection }
+export interface SortEntry {
+  key: SortKey;
+  direction: SortDirection;
+}
 
 export const DEFAULT_SORT: SortEntry[] = [{ key: "modified", direction: "desc" }];
 
@@ -25,12 +28,12 @@ export function normalizeSortPreference(value: unknown): SortEntry[] {
 }
 
 export function nextSort(entries: SortEntry[], key: SortKey): SortEntry[] {
-  const existing = entries.find(entry => entry.key === key);
+  const existing = entries.find((entry) => entry.key === key);
   if (!existing) return [...entries, { key, direction: "asc" }];
   if (existing.direction === "asc") {
-    return entries.map(entry => entry.key === key ? { key, direction: "desc" } : entry);
+    return entries.map((entry) => (entry.key === key ? { key, direction: "desc" } : entry));
   }
-  const next = entries.filter(entry => entry.key !== key);
+  const next = entries.filter((entry) => entry.key !== key);
   return next.length ? next : [{ key: "name", direction: "asc" }];
 }
 
@@ -50,9 +53,14 @@ export function sortFiles(files: XwingFile[], entries: SortEntry[]): XwingFile[]
         a = left.modified ?? "";
         b = right.modified ?? "";
       }
-      const result = typeof a === "string" && typeof b === "string" && entry.key === "name"
-        ? nameCollator.compare(a, b)
-        : a < b ? -1 : a > b ? 1 : 0;
+      const result =
+        typeof a === "string" && typeof b === "string" && entry.key === "name"
+          ? nameCollator.compare(a, b)
+          : a < b
+            ? -1
+            : a > b
+              ? 1
+              : 0;
       if (result) return entry.direction === "asc" ? result : -result;
     }
     return nameCollator.compare(left.name, right.name);

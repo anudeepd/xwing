@@ -104,11 +104,11 @@ cargo test --workspace --release --features ldap
 ./benchmark/verify.sh
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice SMOKE_UPLOAD=1 \
-  node scripts/ui-smoke.mjs
+  bun scripts/ui-smoke.mjs
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
-  node scripts/ui-login-smoke.mjs
+  bun scripts/ui-login-smoke.mjs
 PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
-  node scripts/ui-auth-e2e.mjs
+  bun scripts/ui-auth-e2e.mjs
 ```
 
 The Linux VM run uses the same commands with the source tree copied to

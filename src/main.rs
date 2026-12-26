@@ -255,7 +255,12 @@ async fn serve_with(
 
     let shutdown_state = state.clone();
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let server = tokio::spawn(xwing::server::serve(listener, app, shutdown_rx));
+    let server = tokio::spawn(xwing::server::serve(
+        listener,
+        app,
+        shutdown_rx,
+        state.metrics.clone(),
+    ));
     shutdown.await;
     let _ = shutdown_tx.send(true);
     let _ = server.await;

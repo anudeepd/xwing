@@ -18,10 +18,15 @@ const FOCUSABLE = [
  * `shouldRestore` is asked at teardown; answer false when whatever closed the
  * modal is about to put focus somewhere of its own.
  */
-export function trapFocus(root: HTMLElement, options: { onEscape?: () => void; shouldRestore?: () => boolean } = {}): () => void {
+export function trapFocus(
+  root: HTMLElement,
+  options: { onEscape?: () => void; shouldRestore?: () => boolean } = {},
+): () => void {
   const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const focusable = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    .filter(element => element.getClientRects().length > 0);
+  const focusable = (): HTMLElement[] =>
+    [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (element) => element.getClientRects().length > 0,
+    );
   const initial = root.querySelector<HTMLElement>("[data-autofocus]") ?? focusable()[0];
   initial?.focus();
 
@@ -40,10 +45,16 @@ export function trapFocus(root: HTMLElement, options: { onEscape?: () => void; s
     }
     const first = controls[0]!;
     const last = controls[controls.length - 1]!;
-    if (event.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) {
+    if (
+      event.shiftKey &&
+      (document.activeElement === first || !root.contains(document.activeElement))
+    ) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !root.contains(document.activeElement))) {
+    } else if (
+      !event.shiftKey &&
+      (document.activeElement === last || !root.contains(document.activeElement))
+    ) {
       event.preventDefault();
       first.focus();
     }
@@ -59,6 +70,7 @@ export function trapFocus(root: HTMLElement, options: { onEscape?: () => void; s
     // its focus ring and left a window in which a stray Enter reopened the dialog.
     const active = document.activeElement;
     const focusStillHere = !active || active === document.body || root.contains(active);
-    if (focusStillHere && options.shouldRestore?.() !== false && previous?.isConnected) previous.focus();
+    if (focusStillHere && options.shouldRestore?.() !== false && previous?.isConnected)
+      previous.focus();
   };
 }

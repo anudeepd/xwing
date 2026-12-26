@@ -20,8 +20,44 @@ pub struct PeerAddr(pub Option<SocketAddr>);
 pub const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=()";
 
 #[cfg(feature = "ldap")]
+fn is_browser_ui_request(method: &axum::http::Method, headers: &axum::http::HeaderMap) -> bool {
+    if matches!(
+        method.as_str(),
+        "PROPFIND" | "PROPPATCH" | "MKCOL" | "COPY" | "MOVE" | "LOCK" | "UNLOCK" | "OPTIONS"
+    ) {
+        return false;
+    }
+    let basic_auth = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with("basic ")
+        });
+    if basic_auth {
+        return false;
+    }
+    const INDICATOR_HEADERS: [&str; 5] = [
+        "sec-fetch-mode",
+        "sec-fetch-site",
+        "sec-fetch-dest",
+        "origin",
+        "referer",
+    ];
+    INDICATOR_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
+#[cfg(feature = "ldap")]
 pub async fn normalize_permissions_policy(request: Request, next: Next) -> Response {
+    let browser_ui = is_browser_ui_request(request.method(), request.headers());
     let mut response = next.run(request).await;
+    if browser_ui && response.status() == axum::http::StatusCode::UNAUTHORIZED {
+        response.headers_mut().remove(header::WWW_AUTHENTICATE);
+    }
     response.headers_mut().insert(
         HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static(PERMISSIONS_POLICY),
@@ -69,10 +105,10 @@ pub async fn context(State(state): State<AppState>, mut request: Request, next: 
         }
     };
     identity.perms = state.permissions.perms_for(&identity.user);
-    let nonce = if request.uri().query().unwrap_or("").contains("edit") {
-        Some(uuid::Uuid::new_v4().simple().to_string())
-    } else {
+    let nonce = if public_asset && path != "/static" {
         None
+    } else {
+        Some(uuid::Uuid::new_v4().simple().to_string())
     };
     let request_id = request
         .headers()
@@ -158,13 +194,17 @@ fn apply_security_headers(
     response: &mut Response,
 ) {
     if !path.starts_with("/_auth/") {
-        let mut csp = String::from(
-            "default-src 'self'; form-action 'self'; script-src 'self'; style-src 'self'",
-        );
-        if let Some(nonce) = &meta.csp_nonce {
-            csp.push_str(&format!(" 'nonce-{nonce}'"));
+        let mut csp = String::from("default-src 'self'; form-action 'self'");
+        for directive in ["script-src 'self'", "style-src 'self'"] {
+            csp.push_str("; ");
+            csp.push_str(directive);
+            if let Some(nonce) = &meta.csp_nonce {
+                csp.push_str(&format!(" 'nonce-{nonce}'"));
+            }
         }
-        csp.push_str("; img-src 'self' data:; font-src 'self' data:");
+        csp.push_str(
+            "; img-src 'self' data:; font-src 'self' data:; style-src-attr 'unsafe-inline'",
+        );
         response
             .headers_mut()
             .entry(header::CONTENT_SECURITY_POLICY)
@@ -630,23 +670,80 @@ mod tests {
 
         let response = app
             .clone()
-            .oneshot(request(Method::GET, "/?edit=1", Body::empty()))
-            .await
-            .unwrap();
-        let body = body_text(response).await;
-        let nonce = body
-            .split("nonce=")
-            .nth(1)
-            .and_then(|rest| rest.split('\n').next())
-            .unwrap();
-        assert_eq!(nonce.len(), 32, "{body}");
-
-        let response = app
-            .clone()
             .oneshot(request(Method::GET, "/?view=1", Body::empty()))
             .await
             .unwrap();
+        let csp = response
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let first_body = body_text(response).await;
+        let first = first_body
+            .split("nonce=")
+            .nth(1)
+            .and_then(|rest| rest.split('\n').next())
+            .unwrap()
+            .to_string();
+        assert_eq!(first.len(), 32, "{first_body}");
+        assert!(
+            csp.contains(&format!("script-src 'self' 'nonce-{first}'")),
+            "{csp}"
+        );
+        assert!(
+            csp.contains(&format!("style-src 'self' 'nonce-{first}'")),
+            "{csp}"
+        );
+        assert!(csp.contains("style-src-attr 'unsafe-inline'"), "{csp}");
+
+        let response = app
+            .clone()
+            .oneshot(request(Method::GET, "/?edit=1", Body::empty()))
+            .await
+            .unwrap();
+        let second_body = body_text(response).await;
+        let second = second_body
+            .split("nonce=")
+            .nth(1)
+            .and_then(|rest| rest.split('\n').next())
+            .unwrap()
+            .to_string();
+        assert_eq!(second.len(), 32, "{second_body}");
+        assert_ne!(first, second, "nonce is derived per request");
+
+        let response = app
+            .clone()
+            .oneshot(request(Method::GET, "/static/assets/app.js", Body::empty()))
+            .await
+            .unwrap();
         assert!(body_text(response).await.contains("nonce=-"));
+
+        let response = app
+            .clone()
+            .oneshot(request(Method::GET, "/static", Body::empty()))
+            .await
+            .unwrap();
+        let static_csp = response
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        let static_body = body_text(response).await;
+        let static_nonce = static_body
+            .split("nonce=")
+            .nth(1)
+            .and_then(|rest| rest.split('\n').next())
+            .unwrap()
+            .to_string();
+        assert_eq!(static_nonce.len(), 32, "{static_body}");
+        assert!(
+            static_csp.contains(&format!("script-src 'self' 'nonce-{static_nonce}'")),
+            "{static_csp}"
+        );
 
         let response = app
             .clone()
@@ -1186,5 +1283,100 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.headers()["permissions-policy"], PERMISSIONS_POLICY);
+    }
+
+    #[cfg(feature = "ldap")]
+    #[tokio::test]
+    async fn ldap_normalize_permissions_policy_hides_basic_challenge_from_browsers() {
+        let app = axum::Router::new()
+            .fallback(|| async {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    [("www-authenticate", "Basic realm=\"xwing\"")],
+                    "unauthorized",
+                )
+            })
+            .layer(axum::middleware::from_fn(normalize_permissions_policy));
+
+        let browser = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/files")
+                    .header("sec-fetch-mode", "cors")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(browser.status(), StatusCode::UNAUTHORIZED);
+        assert!(!browser.headers().contains_key(header::WWW_AUTHENTICATE));
+
+        let json_client = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/data.json")
+                    .header("accept", "application/json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(json_client.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            json_client.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
+
+        let cookie_client = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/data.json")
+                    .header("cookie", "theme=dark")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cookie_client.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            cookie_client.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
+
+        let webdav = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PROPFIND")
+                    .uri("/files")
+                    .header("sec-fetch-mode", "cors")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(webdav.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            webdav.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
+
+        let bare = app
+            .oneshot(
+                Request::builder()
+                    .uri("/files")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bare.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            bare.headers()[header::WWW_AUTHENTICATE],
+            "Basic realm=\"xwing\""
+        );
     }
 }

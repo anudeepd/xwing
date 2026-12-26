@@ -16,6 +16,10 @@ function proxyPort(projectName: string): number {
   return projectName === "webkit-upload" ? 8996 : 8995;
 }
 
+function fileInput(page: Page) {
+  return page.locator('input[type="file"][hidden]:not([webkitdirectory])');
+}
+
 async function configure(port: number, patch: Record<string, unknown>): Promise<void> {
   const response = await fetch(`http://127.0.0.1:${port}/__config`, {
     method: "POST",
@@ -36,18 +40,19 @@ async function pageThroughProxy(
   });
   const page = await context.newPage();
   await page.goto("http://xwing.test:8994/");
-  await expect(page.getByLabel("Files and folders")).toBeVisible();
+  await expect(page.locator("#file-list")).toBeVisible();
   return { context, page };
 }
 
 async function uploadAndWait(page: Page, name: string, bytes: Buffer): Promise<void> {
-  await page.locator('input[type="file"]').first().setInputFiles({
+  await fileInput(page).setInputFiles({
     name,
     mimeType: "application/octet-stream",
     buffer: bytes,
   });
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("1 complete", { timeout: 120_000 });
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText("Upload complete", { timeout: 120_000 });
+  await expect(dock).toContainText("SHA-256 verified");
 }
 
 async function expectFixture(name: string, bytes: Buffer): Promise<void> {
@@ -110,13 +115,13 @@ test("a dropped binary POST falls back to multipart and lands intact", async ({ 
   await uploadAndWait(page, name, bytes);
   await expectFixture(name, bytes);
 
-  const events = await fetch(`http://127.0.0.1:${port}/__events`).then(r => r.json()) as {
+  const events = (await fetch(`http://127.0.0.1:${port}/__events`).then((r) => r.json())) as {
     events: Array<{ type: string; contentType?: string }>;
   };
-  expect(events.events.some(event => event.type === "drop")).toBe(true);
+  expect(events.events.some((event) => event.type === "drop")).toBe(true);
   expect(
     events.events.some(
-      event => event.type === "request" && event.contentType?.startsWith("multipart/form-data"),
+      (event) => event.type === "request" && event.contentType?.startsWith("multipart/form-data"),
     ),
   ).toBe(true);
   await context.close();
@@ -140,9 +145,9 @@ test("a 1 MiB proxy body cap shrinks the window and completes", async ({ browser
     : (await writeFile(source, bytes!), createHash("sha256").update(bytes!).digest("hex"));
 
   const started = Date.now();
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("1 complete", { timeout: 180_000 });
+  await fileInput(page).setInputFiles(source);
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText("Upload complete", { timeout: 180_000 });
   const elapsedMs = Date.now() - started;
   console.log(
     `[upload-perf] browser=${test.info().project.name} bytes=${limitBytes} bodyCap=${bodyCap} elapsedMs=${elapsedMs}`,
@@ -163,45 +168,48 @@ test("a browser reload resumes from the server's committed ranges", async ({ bro
   uploaded.push(source);
 
   await configure(port, { holdResponseMs: 6000 });
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  const dock = page.getByRole("complementary", { name: "Uploads" });
+  await fileInput(page).setInputFiles(source);
+  const dock = page.getByRole("region", { name: "Upload progress" });
   await expect(dock).toContainText("Waiting for server", { timeout: 10_000 });
   await expect
-    .poll(async () => {
-      const events = await fetch(`http://127.0.0.1:${port}/__events`).then(r => r.json()) as {
-        events: Array<{ type: string; path: string; status?: number }>;
-      };
-      return events.events.some(
-        event =>
-          event.type === "response" &&
-          event.path.includes("/chunk?") &&
-          event.status === 200,
-      );
-    }, { timeout: 10_000 })
+    .poll(
+      async () => {
+        const events = (await fetch(`http://127.0.0.1:${port}/__events`).then((r) => r.json())) as {
+          events: Array<{ type: string; path: string; status?: number }>;
+        };
+        return events.events.some(
+          (event) =>
+            event.type === "response" && event.path.includes("/chunk?") && event.status === 200,
+        );
+      },
+      { timeout: 10_000 },
+    )
     .toBe(true);
 
   // The server has committed the first window while the proxy holds its
   // response. Reload before the client can record that acknowledgement.
-  const events = await fetch(`http://127.0.0.1:${port}/__events`).then(r => r.json()) as {
+  const events = (await fetch(`http://127.0.0.1:${port}/__events`).then((r) => r.json())) as {
     events: Array<{ type: string; path: string }>;
   };
   const beforeReload = events.events.length;
   await configure(port, { holdResponseMs: 0 });
   await page.reload();
-  await expect(page.getByLabel("Files and folders")).toBeVisible();
-  await page.locator('input[type="file"]').first().setInputFiles(source);
-  await expect(dock).toContainText("1 complete", { timeout: 60_000 });
+  await expect(page.locator("#file-list")).toBeVisible();
+  await fileInput(page).setInputFiles(source);
+  await expect(dock).toContainText("Upload complete", { timeout: 60_000 });
   await expectFixture(name, bytes);
 
-  const after = await fetch(`http://127.0.0.1:${port}/__events`).then(r => r.json()) as {
+  const after = (await fetch(`http://127.0.0.1:${port}/__events`).then((r) => r.json())) as {
     events: Array<{ type: string; path: string }>;
   };
   const chunksAfterReload = after.events
     .slice(beforeReload)
-    .filter(event => event.type === "request" && event.path.includes("/chunk?"));
+    .filter((event) => event.type === "request" && event.path.includes("/chunk?"));
   expect(chunksAfterReload.length).toBeGreaterThan(0);
   expect(
-    chunksAfterReload.some(event => new URL(event.path, "http://proxy").searchParams.get("offset") === "0"),
+    chunksAfterReload.some(
+      (event) => new URL(event.path, "http://proxy").searchParams.get("offset") === "0",
+    ),
   ).toBe(false);
   await context.close();
 });
@@ -226,13 +234,12 @@ test("a proxy login page fails clearly instead of hanging", async ({ browser }) 
   const { context, page } = await pageThroughProxy(browser, port);
   const bytes = probeBytes(1024 * 1024, 17);
 
-  await page.locator('input[type="file"]').first().setInputFiles({
+  await fileInput(page).setInputFiles({
     name: `fault-login-${Date.now()}.bin`,
     mimeType: "application/octet-stream",
     buffer: bytes,
   });
-  const dock = page.getByRole("complementary", { name: "Uploads" });
-  await expect(dock).toContainText("failed", { timeout: 10_000 });
-  await expect(dock).toContainText(/sign in|proxy/i);
+  const dock = page.getByRole("region", { name: "Upload progress" });
+  await expect(dock).toContainText(/sign in again or check the proxy/i, { timeout: 10_000 });
   await context.close();
 });

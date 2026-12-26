@@ -43,7 +43,10 @@ test("Firefox that draws its own reveal button shows only that one", async () =>
 });
 
 const withoutBrowserRevealButton = [
-  ["Firefox without its own reveal button", () => firefox.launch({ firefoxUserPrefs: { [NATIVE_REVEAL_BUTTON]: false } })],
+  [
+    "Firefox without its own reveal button",
+    () => firefox.launch({ firefoxUserPrefs: { [NATIVE_REVEAL_BUTTON]: false } }),
+  ],
   ["Chromium", () => chromium.launch()],
 ] as const;
 

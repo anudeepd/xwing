@@ -123,12 +123,22 @@ export const AUTH_OVERLAY_COPY = {
  *  torrus do; the DOM surfaces (admin) write the overlay directly. */
 export const AUTH_REDIRECT_EVENT = "xwing:auth-redirect";
 let reactRedirecting = false;
+let reactRedirectTimer = 0;
 
 export function beginAuthRedirect(redirectDelayMs = DEFAULT_AUTH_REDIRECT_DELAY_MS) {
   if (reactRedirecting) return;
   reactRedirecting = true;
   window.dispatchEvent(new Event(AUTH_REDIRECT_EVENT));
-  window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
+  reactRedirectTimer = window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
+  window.__xwingAuthRedirectTimer = reactRedirectTimer;
+}
+
+export function resetAuthRedirectForTests() {
+  reactRedirecting = false;
+  window.clearTimeout(reactRedirectTimer);
+  window.clearTimeout(window.__xwingAuthRedirectTimer);
+  reactRedirectTimer = 0;
+  window.__xwingAuthRedirectTimer = 0;
 }
 
 /** Cross-fade the boot card out under the shell instead of tearing it out.
@@ -156,7 +166,11 @@ const HANDOVER_WINDOW_MS = 5000;
 
 /** Remember that the next document is another panel, not a cold load. */
 export function markHandover(windowRef = window) {
-  try { windowRef.sessionStorage.setItem(HANDOVER_KEY, String(Date.now())); } catch { /* storage can be denied */ }
+  try {
+    windowRef.sessionStorage.setItem(HANDOVER_KEY, String(Date.now()));
+  } catch {
+    /* storage can be denied */
+  }
 }
 
 /** True exactly once, in the document that follows a handover. */
@@ -166,7 +180,9 @@ export function consumeHandover(windowRef = window) {
     if (at === null) return false;
     windowRef.sessionStorage.removeItem(HANDOVER_KEY);
     return Date.now() - Number(at) < HANDOVER_WINDOW_MS;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 export function currentAuthRedirectTarget(location = window.location) {
@@ -232,7 +248,7 @@ export function createAuthSession({
   function wireLogoutForm() {
     const form = documentRef.getElementById("logout-form");
     if (!form) return;
-    form.addEventListener("submit", event => {
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (authRedirecting) return;
       authRedirecting = true;

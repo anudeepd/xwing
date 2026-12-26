@@ -1,47 +1,108 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <meta name="theme-color" content="#080b12"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="theme-color" content="#f8f9fb"/>
   <title>{{ title }} — X-wing</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg"/>
+  <link rel="preload" href="{{ asset("fonts/inter-latin-400-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/inter-latin-500-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/inter-latin-600-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/inter-latin-700-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/jetbrains-mono-latin-400-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/jetbrains-mono-latin-500-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/jetbrains-mono-latin-600-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="{{ asset("fonts/jetbrains-mono-latin-700-normal.woff2") }}" as="font" type="font/woff2" crossorigin/>
+  <script nonce="{{ csp_nonce }}">
+    try {
+      var stored = window.localStorage.getItem("xwing-color-scheme");
+      var preference = stored === "light" || stored === "dark" || stored === "auto" ? stored : "auto";
+      var computed = preference !== "auto" ? preference : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      var root = document.documentElement;
+      root.setAttribute("data-mantine-color-scheme", computed);
+      root.setAttribute("data-theme-mode", preference);
+      root.style.colorScheme = computed;
+      root.style.backgroundColor = computed === "dark" ? "#0b0d13" : "#f8f9fb";
+      root.style.color = computed === "dark" ? "#f3f4f8" : "#11141d";
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", computed === "dark" ? "#0b0d13" : "#f8f9fb");
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="{{ asset("style.css") }}"/>
 </head>
 <body>
-  <main class="boot-error" role="alert">
-    <strong>{{ title }}</strong>
-    <p>{{ message }}</p>
-    {% if technical %}
-    <details class="error-details">
-      <summary>Technical details</summary>
-      <div class="error-details-body">
-        <dl>
-          <dt>Operation</dt><dd>{{ technical.operation }}</dd>
-          <dt>Requirement</dt><dd>{{ technical.requirement }}</dd>
-          <dt>Why</dt><dd>{{ technical.reason }}</dd>
-          <dt>xwing process</dt><dd>{{ technical.process.user }} · {{ technical.process.group }}</dd>
-        </dl>
-        {% for node in technical.nodes %}
-        <div class="error-detail-node">
-          <strong>{{ node.role }} · <code>{{ node.path }}</code></strong>
-          {% if node.exists %}
-          <dl>
-            <dt>Owner</dt><dd>{{ node.owner }}</dd>
-            <dt>Group</dt><dd>{{ node.group }}</dd>
-            <dt>Mode</dt><dd><code>{{ node.mode }}</code> {{ node.symbolic }}</dd>
-            <dt>Requires</dt><dd>{{ node.requires | join(" + ") or "none" }}</dd>
-            <dt>xwing access</dt><dd>read {{ "yes" if node.access.read else "no" }} · write {{ "yes" if node.access.write else "no" }} · execute {{ "yes" if node.access.execute else "no" }}</dd>
-          </dl>
-          {% else %}
-          <p>Missing</p>
-          {% endif %}
-        </div>
-        {% endfor %}
+  <button type="button" class="xw-error-theme" id="theme-toggle" aria-label="Theme: Auto · Click to cycle. Next: Light" data-tooltip="Theme: Auto · Click to cycle">
+    <svg class="theme-icon-auto" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+    <svg class="theme-icon-light" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    <svg class="theme-icon-dark" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+  </button>
+
+  <main class="xw-error-page" role="alert">
+    <div class="xw-error-card">
+      {% if status_code %}
+      <span class="xw-error-badge">{{ status_code }} {{ status_label }}</span>
+      {% endif %}
+      <h1 class="xw-error-title">{{ title }}</h1>
+      <p class="xw-error-message">{{ message }}</p>
+      {% if technical %}
+      <div class="xw-error-technical">
+        <span class="xw-eyebrow">Technical details</span>
+        <pre class="xw-error-code">process: {{ technical.process.user }} · group: {{ technical.process.group }}
+operation: {{ technical.operation }}
+requirement: {{ technical.requirement }}
+{% for node in technical.nodes or [] %}target:  {{ node.path }}{% if node.exists %} ({{ node.mode }}){% endif %}
+{% endfor %}reason: {{ technical.reason }}</pre>
       </div>
-    </details>
-    {% endif %}
-    <a class="button" href="/">Back to files</a>
+      {% endif %}
+      <div class="xw-error-actions">
+        <a class="xw-btn-default" href="/">← Back to files</a>
+      </div>
+    </div>
   </main>
+
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var order = ['auto', 'light', 'dark'];
+      var labels = { auto: 'Auto', light: 'Light', dark: 'Dark' };
+      var button = document.getElementById('theme-toggle');
+      function applyThemePreference(preference) {
+        var computed = preference !== 'auto' ? preference : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-mantine-color-scheme', computed);
+        document.documentElement.setAttribute('data-theme-mode', preference);
+        document.documentElement.style.colorScheme = computed;
+        document.documentElement.style.backgroundColor = computed === 'dark' ? '#0b0d13' : '#f8f9fb';
+        document.documentElement.style.color = computed === 'dark' ? '#f3f4f8' : '#11141d';
+        var next = order[(order.indexOf(preference) + 1) % order.length];
+        var label = 'Theme: ' + labels[preference] + ' · Click to cycle';
+        if (button) {
+          button.setAttribute('data-tooltip', label);
+          button.setAttribute('aria-label', label + '. Next: ' + labels[next]);
+        }
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', computed === 'dark' ? '#0b0d13' : '#f8f9fb');
+      }
+      var themePreference = 'auto';
+      try {
+        var stored = window.localStorage.getItem('xwing-color-scheme');
+        if (stored === 'auto' || stored === 'light' || stored === 'dark') themePreference = stored;
+      } catch (error) {}
+      applyThemePreference(themePreference);
+      var colorPreference = window.matchMedia('(prefers-color-scheme: dark)');
+      if (colorPreference.addEventListener) {
+        colorPreference.addEventListener('change', function () {
+          if (themePreference === 'auto') applyThemePreference('auto');
+        });
+      }
+      if (button) {
+        button.addEventListener('click', function () {
+          themePreference = order[(order.indexOf(themePreference) + 1) % order.length];
+          try { window.localStorage.setItem('xwing-color-scheme', themePreference); } catch (error) {}
+          applyThemePreference(themePreference);
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

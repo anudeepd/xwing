@@ -7,7 +7,7 @@ const repoRoot = path.resolve(scriptsRoot, "..");
 const reportPath = path.join(scriptsRoot, "coverage", "lcov.info");
 
 if (!existsSync(reportPath)) {
-  throw new Error(`Vitest coverage report not found: ${reportPath}`);
+  throw new Error(`Frontend coverage report not found: ${reportPath}`);
 }
 
 const report = readFileSync(reportPath, "utf8").replace(/^SF:(.*)$/gm, (_line, sourcePath) => {

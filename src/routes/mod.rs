@@ -189,16 +189,36 @@ async fn dispatch(state: AppState, raw_path: String, request: Request) -> Respon
     let follow_final = !matches!(method.as_str(), "DELETE" | "MOVE" | "COPY");
     let resolved = match resolve(&state.settings, &raw_path, follow_final) {
         Ok(resolved) => resolved,
-        Err(err) => return browser_error(&state, &headers, &method, err),
+        Err(err) => {
+            return browser_error(
+                &state,
+                &headers,
+                &method,
+                err,
+                meta.csp_nonce.as_deref().unwrap_or(""),
+            );
+        }
     };
     if state.settings.is_internal_path(&resolved.path) {
-        return browser_error(&state, &headers, &method, AppError::not_found("Not found"));
+        return browser_error(
+            &state,
+            &headers,
+            &method,
+            AppError::not_found("Not found"),
+            meta.csp_nonce.as_deref().unwrap_or(""),
+        );
     }
     if method == Method::OPTIONS {
         return ops::options_response();
     }
     if let Err(err) = auth::require(&meta.identity, &state.settings, Operation::Read) {
-        return browser_error(&state, &headers, &method, err);
+        return browser_error(
+            &state,
+            &headers,
+            &method,
+            err,
+            meta.csp_nonce.as_deref().unwrap_or(""),
+        );
     }
 
     let sendfile_slot = request
@@ -260,7 +280,13 @@ async fn dispatch(state: AppState, raw_path: String, request: Request) -> Respon
     };
     match result {
         Ok(response) => response,
-        Err(err) => browser_error(&state, &headers, &method, err),
+        Err(err) => browser_error(
+            &state,
+            &headers,
+            &method,
+            err,
+            meta.csp_nonce.as_deref().unwrap_or(""),
+        ),
     }
 }
 
@@ -269,12 +295,13 @@ fn browser_error(
     headers: &HeaderMap,
     method: &Method,
     error: AppError,
+    csp_nonce: &str,
 ) -> Response {
     if error.status.is_server_error() {
         tracing::error!(status = error.status.as_u16(), detail = %error.detail, "request failed");
     }
     if matches!(method, &Method::GET | &Method::HEAD) && wants_html(headers) {
-        match state.render_error_page(error.status, &error) {
+        match state.render_error_page(error.status, &error, csp_nonce) {
             Ok(html) => (error.status, Html(html)).into_response(),
             Err(render_error) => render_error.into_response(),
         }
@@ -305,11 +332,15 @@ async fn health(State(state): State<AppState>) -> Response {
     response
 }
 
-async fn ready(State(state): State<AppState>) -> Response {
-    let root_ok = tokio::fs::metadata(&state.settings.root_dir)
+pub(crate) async fn root_ready(root: &std::path::Path) -> bool {
+    tokio::fs::metadata(root)
         .await
         .map(|metadata| metadata.is_dir())
-        .unwrap_or(false);
+        .unwrap_or(false)
+}
+
+async fn ready(State(state): State<AppState>) -> Response {
+    let root_ok = root_ready(&state.settings.root_dir).await;
     let status = if root_ok {
         StatusCode::OK
     } else {
@@ -967,6 +998,7 @@ proxy:
             &headers,
             &Method::GET,
             AppError::not_found("missing"),
+            "",
         );
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert!(
@@ -979,17 +1011,23 @@ proxy:
                 .contains("text/html")
         );
 
-        let response = browser_error(state, &headers, &Method::POST, AppError::bad_request("bad"));
+        let response = browser_error(
+            state,
+            &headers,
+            &Method::POST,
+            AppError::bad_request("bad"),
+            "",
+        );
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
         let mut upper = HeaderMap::new();
         upper.insert(header::ACCEPT, HeaderValue::from_static("TEXT/HTML"));
-        let response = browser_error(state, &upper, &Method::HEAD, AppError::not_found("x"));
+        let response = browser_error(state, &upper, &Method::HEAD, AppError::not_found("x"), "");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         let mut invalid = HeaderMap::new();
         invalid.insert(header::ACCEPT, HeaderValue::from_bytes(b"\xff").unwrap());
-        let response = browser_error(state, &invalid, &Method::GET, AppError::not_found("x"));
+        let response = browser_error(state, &invalid, &Method::GET, AppError::not_found("x"), "");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         let response = browser_error(
@@ -997,6 +1035,7 @@ proxy:
             &HeaderMap::new(),
             &Method::GET,
             AppError::message(StatusCode::INTERNAL_SERVER_ERROR, "boom"),
+            "",
         );
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
@@ -1006,6 +1045,7 @@ proxy:
             &headers,
             &Method::GET,
             AppError::not_found("missing"),
+            "",
         );
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
@@ -1026,11 +1066,13 @@ proxy:
                 audit: crate::audit::AuditStore::disabled(),
                 #[cfg(feature = "ldap")]
                 auth: None,
-                metrics: Metrics::default(),
+                metrics: Arc::new(Metrics::default()),
                 templates: minijinja::Environment::new(),
                 zip_slots: Arc::new(tokio::sync::Semaphore::new(1)),
                 diagnostics: parking_lot::Mutex::new(std::collections::VecDeque::new()),
                 storage_cache: parking_lot::Mutex::new(None),
+                storage_refresh: tokio::sync::Mutex::new(()),
+                storage_refreshing: std::sync::atomic::AtomicBool::new(false),
                 started_unix: 0,
             }),
         }

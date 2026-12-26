@@ -1,7 +1,7 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Install a built X-wing wheel in a throwaway virtual environment and smoke it.
 //
-// Usage: node scripts/smoke-wheel.mjs WHEEL_DIRECTORY [--ldap]
+// Usage: bun scripts/smoke-wheel.mjs WHEEL_DIRECTORY [--ldap]
 //
 // The wheel has no Python runtime dependencies. A Python interpreter is used
 // only to run pip and create the environment that the wheel installs into.
@@ -57,7 +57,8 @@ const freePort = () =>
 
 const waitForHealth = async (url, child, output, deadline) => {
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`xwing exited before becoming healthy:\n${output()}`);
+    if (child.exitCode !== null)
+      throw new Error(`xwing exited before becoming healthy:\n${output()}`);
     try {
       const response = await fetch(url);
       if (response.ok) return;
@@ -130,7 +131,10 @@ try {
     const base = `http://127.0.0.1:${port}`;
     await waitForHealth(`${base}/_xwing/healthz`, child, () => output, Date.now() + 15_000);
     if (ldapMode) {
-      const response = await fetch(`${base}/`, { redirect: "manual", headers: { Accept: "text/html" } });
+      const response = await fetch(`${base}/`, {
+        redirect: "manual",
+        headers: { Accept: "text/html" },
+      });
       const location = response.headers.get("location") ?? "";
       if (![302, 303].includes(response.status) || !location.includes("/_auth/login")) {
         throw new Error(`LDAP mode did not redirect to login: ${response.status} ${location}`);

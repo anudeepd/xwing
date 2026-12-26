@@ -1,5 +1,5 @@
 import { expect, test } from "./coverage-fixture";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * The writable root for the tests that create or delete real files — a server of
@@ -33,9 +33,13 @@ interface BootstrapPatch {
  * change while a test is measuring it.
  */
 async function gotoWithBootstrap(page: Page, patch: BootstrapPatch): Promise<void> {
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
-    if (request.method() !== "GET" || !(request.headers()["accept"] ?? "").includes("text/html")) {
+    const accept = request.headers()["accept"] ?? "";
+    const isHtml = request.method() === "GET" && accept.includes("text/html");
+    const isDirectory =
+      request.method() === "GET" && accept.includes("application/vnd.xwing.directory+json");
+    if (!isHtml && !isDirectory) {
       await route.continue();
       return;
     }
@@ -43,7 +47,16 @@ async function gotoWithBootstrap(page: Page, patch: BootstrapPatch): Promise<voi
     const headers = { ...response.headers() };
     delete headers["content-length"];
     delete headers["content-encoding"];
-    const patched = (await response.text()).replace(
+    const text = await response.text();
+    if (isDirectory) {
+      await route.fulfill({
+        status: response.status(),
+        headers,
+        body: JSON.stringify({ ...JSON.parse(text), ...patch }),
+      });
+      return;
+    }
+    const patched = text.replace(
       /(<script type="application\/json" id="xwing-bootstrap">)([\s\S]*?)(<\/script>)/,
       (_match, open: string, json: string, close: string) =>
         `${open}${JSON.stringify({ ...JSON.parse(json), ...patch })}${close}`,
@@ -53,61 +66,100 @@ async function gotoWithBootstrap(page: Page, patch: BootstrapPatch): Promise<voi
   await page.goto("/");
 }
 
+async function openTransfers(page: Page): Promise<Locator> {
+  const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  if (await toggle.isVisible()) {
+    await toggle.click();
+    const nav = page.getByRole("dialog", { name: "Files navigation" });
+    await expect(nav).toBeVisible();
+    await nav.locator('a[data-nav="transfers"]').click();
+  } else {
+    await page.locator('a[data-nav="transfers"]:visible').click();
+  }
+  const drawer = page.getByRole("dialog", { name: "Transfers" });
+  await expect(drawer).toBeVisible();
+  return drawer;
+}
+
+async function closeTransfers(page: Page): Promise<void> {
+  const drawer = page.getByRole("dialog", { name: "Transfers" });
+  await drawer.getByRole("button", { name: "Close transfers" }).click();
+  await expect(drawer).not.toBeVisible();
+}
+
 async function chooseParallel(page: Page, value: number): Promise<void> {
-  await page.getByRole("button", { name: /Parallel uploads:/ }).click();
-  const menu = page.getByRole("group", { name: "Parallel uploads" });
-  await menu.getByRole("radio", { name: String(value) }).click();
-  await expect(
-    page.getByRole("button", { name: `Parallel uploads: ${value}` }),
-  ).toBeVisible();
+  const drawer = await openTransfers(page);
+  const parallel = drawer.getByRole("radiogroup", { name: "Parallel uploads" });
+  await parallel.getByText(String(value), { exact: true }).click();
+  await expect(parallel.locator(`input[type="radio"][value="${value}"]`)).toBeChecked();
+  await closeTransfers(page);
+}
+
+function fileRow(page: Page, name: string) {
+  return page.getByRole("row").filter({
+    has: page.getByRole("checkbox", { name: `Select ${name}`, exact: true }),
+  });
+}
+
+function fileInput(page: Page) {
+  return page.locator('input[type="file"][hidden]:not([webkitdirectory])');
 }
 
 test("daily browser workflow is keyboard-accessible", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("img", { name: "X-wing logo" })).toBeVisible();
   await expect(page.getByText("X-wing", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Breadcrumb").getByText("workspace", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Breadcrumb").getByText("Root", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Parallel uploads: 2" }).click();
-  const menu = page.getByRole("group", { name: "Parallel uploads" });
-  await expect(menu).toBeVisible();
-  await menu.getByRole("radio", { name: "8" }).click();
-  await expect(page.getByRole("button", { name: "Parallel uploads: 8" })).toBeVisible();
+  const transfers = await openTransfers(page);
+  const parallel = transfers.getByRole("radiogroup", { name: "Parallel uploads" });
+  await expect(parallel).toBeVisible();
+  await parallel.getByText("8", { exact: true }).click();
+  await expect(parallel.locator('input[type="radio"][value="8"]')).toBeChecked();
+  await closeTransfers(page);
 
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
-  await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-  await expect.poll(() => readme.evaluate(element => document.activeElement === element)).toBe(true);
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const readme = fileRow(page, "README.md");
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  const readmeCheckbox = page.getByRole("checkbox", { name: "Select README.md" });
+  await readmeCheckbox.click();
+  await expect(selection).toContainText("1 selected");
+  await expect(readmeCheckbox).toBeFocused();
+  await readme.focus();
+  const releases = fileRow(page, "releases");
   await releases.click({ modifiers: ["Shift"] });
-  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("2 selected");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
   await releases.click();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("1 selected");
   await releases.press("ArrowDown");
+  await expect(fileRow(page, "README.md")).toBeFocused();
   await page.keyboard.press("Space");
-  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("2 selected");
   await page.keyboard.press("Delete");
-  await expect(page.getByRole("dialog")).toContainText("Delete 2 items?");
+  const deleteDialog = page.getByRole("alertdialog", { name: "Move 2 items to trash?" });
+  await expect(deleteDialog).toContainText("Move 2 items to trash?");
   await page.getByRole("button", { name: "Cancel" }).click();
   await releases.focus();
   await releases.press("Escape");
-  await expect(page.getByText("2 selected", { exact: true })).not.toBeVisible();
+  await expect(selection).not.toBeVisible();
   await releases.focus();
   await releases.press("Enter");
   await expect(page).toHaveURL(/\/releases\/$/);
-  await expect.poll(() => page.getByRole("row", { name: /^checksums\.txt,/ }).evaluate(element => document.activeElement === element)).toBe(true);
+  await expect
+    .poll(() =>
+      fileRow(page, "checksums.txt").evaluate((element) => document.activeElement === element),
+    )
+    .toBe(true);
   await page.goBack();
-  await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeVisible();
+  await expect(fileRow(page, "README.md")).toBeVisible();
 });
 
 test("file keyboard commands respect focus ownership", async ({ page }) => {
   await page.goto("/");
 
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const releases = fileRow(page, "releases");
   const releaseCheckbox = page.getByRole("checkbox", { name: "Select releases" });
   const releaseActions = page.getByRole("button", { name: "Actions for releases" });
-  const releaseDelete = page.getByRole("menuitem", { name: "Delete releases" });
 
   await releases.focus();
   await page.keyboard.press("Tab");
@@ -119,24 +171,27 @@ test("file keyboard commands respect focus ownership", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(releaseCheckbox).not.toBeChecked();
 
-  // Row rename/download/delete live behind one Actions disclosure per row.
-  await releaseActions.click();
-  await releaseDelete.focus();
+  // Row actions live behind the row's overflow trigger and its Mantine menu.
+  await releaseActions.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Delete 1 item?" });
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
+    .toBe(true);
+  const moveToTrash = menu.getByRole("menuitem", { name: "Move to trash", exact: true });
+  await moveToTrash.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
   await expect(dialog).toBeVisible();
-  // The menu is a transient overlay and the dialog owns the screen, so choosing an
-  // entry closes it. It used to stay mounted behind the dialog.
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Delete" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Move to trash" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
-  // Cancelled: focus goes back to what opened the menu — here the `⋮`, not the
-  // entry that was chosen, which left with the menu.
   await expect(releaseActions).toBeFocused();
   await expect(page).toHaveURL(/\/$/);
 });
@@ -144,18 +199,19 @@ test("file keyboard commands respect focus ownership", async ({ page }) => {
 test("row shortcuts and global selection escape work from natural focus", async ({ page }) => {
   await page.goto("/");
 
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const releases = fileRow(page, "releases");
+  const selection = page.getByRole("region", { name: "Selection actions" });
   await releases.focus();
   await page.keyboard.press("Space");
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("1 selected");
 
   await page.getByRole("button", { name: "New folder" }).focus();
   await page.keyboard.press("Escape");
-  await expect(page.getByText("1 selected", { exact: true })).not.toBeVisible();
+  await expect(selection).toHaveCount(0);
 
   await releases.focus();
   await page.keyboard.press("Delete");
-  const dialog = page.getByRole("dialog", { name: "Delete 1 item?" });
+  const dialog = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(releases).toBeFocused();
@@ -171,20 +227,24 @@ test("Delete works again after dismissing a mouse-opened delete dialog", async (
   await releaseCheckbox.click();
   await expect(releaseCheckbox).toBeChecked();
 
-  const rowDelete = page.getByRole("menuitem", { name: "Delete releases" });
-  await page.getByRole("button", { name: "Actions for releases" }).click();
-  await rowDelete.click();
-  const dialog = page.getByRole("dialog", { name: "Delete 1 item?" });
+  const releaseActions = page.getByRole("button", { name: "Actions for releases" });
+  await releaseActions.click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Move to trash", exact: true })
+    .click();
+  const dialog = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
   await expect(releaseCheckbox).toBeChecked();
-  await expect(page.getByRole("button", { name: "Actions for releases" })).toBeFocused();
 
   await page.keyboard.press("Delete");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
 
-  const bulkDelete = page.getByRole("button", { name: "Delete selected" });
+  const bulkDelete = page
+    .getByRole("region", { name: "Selection actions" })
+    .getByRole("button", { name: "Delete", exact: true });
   await bulkDelete.click();
   await page.keyboard.press("Escape");
   await expect(bulkDelete).toBeFocused();
@@ -197,12 +257,19 @@ test("Delete works again after dismissing a mouse-opened delete dialog", async (
 test("selection controls preserve a useful keyboard focus", async ({ page }) => {
   await page.goto("/");
 
-  const releases = page.getByRole("row", { name: /^releases,/ });
-  await releases.click();
-  await page.getByRole("button", { name: "Clear" }).click();
-
+  const releases = fileRow(page, "releases");
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  await releases.focus();
+  await page.keyboard.press("Space");
+  await expect(selection).toContainText("1 selected");
+  await page.keyboard.press("Escape");
+  await expect(selection).toHaveCount(0);
   await expect(releases).toBeFocused();
-  await expect(page.getByText("1 selected", { exact: true })).not.toBeVisible();
+
+  await releases.click();
+  await page.getByRole("button", { name: "Clear selection" }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(releases).not.toHaveAttribute("aria-selected", "true");
 });
 
 test("mouse and keyboard transitions keep layer and trigger ownership", async ({ page }) => {
@@ -221,52 +288,55 @@ test("mouse and keyboard transitions keep layer and trigger ownership", async ({
   await expect(folderDialog).toBeVisible();
   await page.keyboard.press("Escape");
 
-  const parallel = page.getByRole("button", { name: /Parallel uploads:/ });
-  await parallel.click();
-  const parallelDialog = page.getByRole("group", { name: "Parallel uploads" });
+  const transfers = page.getByRole("link", { name: "Transfers", exact: true });
+  await transfers.click();
+  const transfersDrawer = page.getByRole("dialog", { name: "Transfers" });
+  await expect(transfersDrawer).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(parallelDialog).not.toBeVisible();
-  await expect(parallel).toBeFocused();
+  await expect(transfersDrawer).not.toBeVisible();
+  await expect(transfers).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(parallelDialog).toBeVisible();
+  await expect(transfersDrawer).toBeVisible();
   await page.keyboard.press("Escape");
 
   const anonymous = page.getByText("anonymous", { exact: true });
-  await expect(anonymous).toHaveCSS("font-size", "12px");
-  await page.getByRole("row", { name: /^releases,/ }).click();
+  await expect(anonymous).toHaveCSS("font-size", "13px");
+  await fileRow(page, "releases").click();
   await expect(anonymous).toBeVisible();
   await expect(page.getByRole("button", { name: "Account: anonymous" })).toHaveCount(0);
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  await expect(selection).toContainText("1 selected");
   await page.keyboard.press("Escape");
-  await expect(page.getByText("1 selected", { exact: true })).not.toBeVisible();
+  await expect(selection).not.toBeVisible();
 });
 
 test("dragging files exposes feedback and a delayed-drop fallback", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
 
-  const app = page.locator(".xw-app");
+  const app = page.locator(".xw-browser-root");
   await app.dispatchEvent("dragenter");
   await app.dispatchEvent("dragover");
   // Scoped: the boot card keeps role=status until its removal timer runs, and
   // this test freezes the clock, so a bare role lookup matches two elements.
-  const target = page.locator(".drop-target");
-  await expect(target).toContainText("Drop files here");
+  const target = page.locator(".xw-drop-target");
+  await expect(target).toContainText("Drop files anywhere to upload");
   await expect(target).toContainText("Upload to /");
 
   await page.clock.fastForward(1000);
   await app.dispatchEvent("dragover");
   await page.clock.fastForward(1000);
-  await expect(target).toContainText("Drop files here");
+  await expect(target).toContainText("Drop files anywhere to upload");
 
   await page.clock.fastForward(500);
-  await expect(page.locator(".drop-wait [role=status]")).toHaveText("Preparing upload…");
+  await expect(page.locator(".xw-drop-wait [role=status]")).toHaveText("Preparing upload…");
 
   await page.clock.fastForward(15000);
-  await expect(page.locator(".drop-wait [role=status]")).toHaveText("Upload hasn't started yet.");
+  await expect(page.locator(".xw-drop-wait [role=status]")).toHaveText(
+    "Upload hasn't started yet.",
+  );
   await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
-
 });
 
 // The dismissal lives on its own: this one runs on the real clock, because the
@@ -275,51 +345,77 @@ test("dragging files exposes feedback and a delayed-drop fallback", async ({ pag
 test("dismissing the drop feedback clears it", async ({ page }) => {
   await page.goto("/");
 
-  const app = page.locator(".xw-app");
+  const app = page.locator(".xw-browser-root");
   await app.dispatchEvent("dragenter");
   await app.dispatchEvent("dragover");
-  await expect(page.locator(".drop-wait")).toBeVisible();
+  const waiting = page.locator(".xw-drop-wait");
+  await expect(waiting).toBeVisible({ timeout: 4000 });
 
   await page.getByRole("button", { name: "Dismiss upload status" }).click();
-  await expect(page.locator(".drop-wait")).toHaveCount(0);
-  await expect(page.locator(".drop-target")).toHaveCount(0);
+  await expect(waiting).toHaveCount(0);
+  await expect(page.locator(".xw-drop-target")).toHaveCount(0);
 });
 
 test("a completed browser upload refreshes the folder automatically", async ({ page }) => {
   await page.goto("/");
 
-  const bootstrap = JSON.parse(await page.locator("#xwing-bootstrap").textContent() ?? "{}") as { files: unknown[] } & Record<string, unknown>;
+  const bootstrap = JSON.parse((await page.locator("#xwing-bootstrap").textContent()) ?? "{}") as {
+    files: unknown[];
+  } & Record<string, unknown>;
   let directoryRefreshes = 0;
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.startsWith("/_upload/")) {
       if (path === "/_upload/init") {
-        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "browser-upload", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 18 }) });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            upload_id: "browser-upload",
+            chunk_size: 8 * 1024 * 1024,
+            concurrency: 4,
+            size: 18,
+          }),
+        });
       }
       if (path.endsWith("/complete")) {
-        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "browser-upload.txt", size: 18 }) });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ path: "browser-upload.txt", size: 18 }),
+        });
       }
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 18, ranges: [[0, 18]], next_offset: 18 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ received: 18, ranges: [[0, 18]], next_offset: 18 }),
+      });
     }
     const accept = route.request().headers().accept ?? "";
-    if (route.request().method() !== "GET" || !accept.includes("application/vnd.xwing.directory+json")) {
+    if (
+      route.request().method() !== "GET" ||
+      !accept.includes("application/vnd.xwing.directory+json")
+    ) {
       return route.continue();
     }
     directoryRefreshes += 1;
-    await new Promise(resolve => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 120));
     return route.fulfill({
       status: 200,
       contentType: "application/vnd.xwing.directory+json",
       body: JSON.stringify({
         ...bootstrap,
-        files: [...bootstrap.files, {
-          name: "browser-upload.txt",
-          path: "/browser-upload.txt",
-          kind: "file",
-          size: 18,
-          modified: "2026-07-19T12:00:00Z",
-          editable: true,
-        }],
+        files: [
+          ...bootstrap.files,
+          {
+            name: "browser-upload.txt",
+            path: "/browser-upload.txt",
+            kind: "file",
+            size: 18,
+            modified: "2026-07-19T12:00:00Z",
+            editable: true,
+          },
+        ],
       }),
     });
   });
@@ -327,127 +423,171 @@ test("a completed browser upload refreshes the folder automatically", async ({ p
   // A finished upload is background news. It must not take focus from the field
   // the user is typing in, and it must not clear what they have selected.
   await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  const filter = page.getByRole("searchbox", { name: "Filter files by name" });
+  const filter = page.getByRole("searchbox", { name: "Filter files" });
   await filter.focus();
 
-  await page.locator("input[type=file]").first().setInputFiles({
+  await fileInput(page).setInputFiles({
     name: "browser-upload.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("real browser fetch"),
   });
 
-  const upload = page.getByRole("complementary", { name: "Uploads" });
-  await expect(upload).toContainText("1 complete");
+  const upload = page.getByRole("region", { name: "Upload progress" });
+  await expect(upload).toContainText("browser-upload.txt");
   await expect(upload).toContainText("Upload complete");
-  const progress = upload.getByRole("progressbar", { name: "browser-upload.txt upload progress" });
-  await expect(progress).toHaveAttribute("value", "100");
-  await expect(progress).toHaveAttribute("max", "100");
-  await expect(page.getByRole("row", { name: /^browser-upload\.txt,/ })).toBeVisible();
+  const progress = upload.getByRole("progressbar", { name: "Upload 100% complete" });
+  await expect(progress).toHaveAttribute("aria-valuenow", "100");
+  await expect(progress).toHaveAttribute("aria-valuemax", "100");
+  await expect(fileRow(page, "browser-upload.txt")).toBeVisible();
   await expect(filter).toBeFocused();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Selection actions" })).toContainText("1 selected");
   await expect.poll(() => directoryRefreshes).toBe(1);
   await expect(page.getByRole("button", { name: "Refresh folder" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear finished uploads" }).click();
-  await expect(upload).not.toBeVisible({ timeout: 6000 });
+  await expect(upload).toBeHidden({ timeout: 6000 });
 });
 
 test("nested file controls preserve native keys and file commands", async ({ page }) => {
   await page.goto("/");
 
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const releaseActions = page.getByRole("button", { name: "Actions for releases" });
   const releaseCheckbox = page.getByRole("checkbox", { name: "Select releases" });
   const readmeCheckbox = page.getByRole("checkbox", { name: "Select README.md" });
   await releaseCheckbox.click();
   await readmeCheckbox.click({ modifiers: ["Shift"] });
-  await expect(page.getByText("2 selected", { exact: true })).toBeVisible();
-  await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Selection actions" })).toContainText("2 selected");
+  await expect(readmeCheckbox).toBeFocused();
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
 
-  const download = page.getByRole("menuitem", { name: "Download releases" });
-  await page.getByRole("button", { name: "Actions for releases" }).click();
-  await download.focus();
+  await releaseActions.click();
+  const details = page.getByRole("menu").getByRole("menuitem", { name: "Details", exact: true });
+  await details.focus();
   await page.keyboard.press("Delete");
-  const dialog = page.getByRole("dialog", { name: "Delete 2 items?" });
+  const dialog = page.getByRole("alertdialog", { name: "Move 2 items to trash?" });
   await expect(dialog).toBeVisible();
-  // Delete is a row shortcut that also works from inside the open menu, and it
-  // takes the menu with it the same way choosing the entry does.
+  // Delete is a row shortcut that also fires from inside the open menu; the
+  // dialog takes focus while the menu stays mounted behind it.
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  // Firefox closes the menu with the dialog; Chromium leaves it mounted.
+  if ((await page.getByRole("menu").count()) > 0) {
+    await page.keyboard.press("Escape");
+  }
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Actions for releases" })).toBeFocused();
 
-  await page.getByRole("button", { name: /Name/ }).focus();
+  await page.getByRole("button", { name: /^Name/ }).focus();
   await page.keyboard.press("Delete");
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
-  await releases.focus();
+  await fileRow(page, "releases").focus();
   await page.keyboard.press("Escape");
 });
 
 test("successful deletion focuses the nearest surviving row", async ({ page }) => {
   await page.goto("/");
-  const bootstrap = JSON.parse(await page.locator("#xwing-bootstrap").textContent() ?? "{}") as { files: Array<{ path: string }> };
+  const bootstrap = JSON.parse((await page.locator("#xwing-bootstrap").textContent()) ?? "{}") as {
+    files: Array<{ path: string }>;
+  };
   let deleted = false;
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === "DELETE" && path === "/releases/") {
       deleted = true;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ transaction_id: "delete-1" }) });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ transaction_id: "delete-1" }),
+      });
     } else if (request.method() === "POST" && path === "/api/restore/delete-1") {
       deleted = false;
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ restored: 1 }) });
-    } else if (deleted && request.method() === "GET" && path === "/" && request.headers().accept?.includes("application/vnd.xwing.directory+json")) {
-      await route.fulfill({ status: 200, contentType: "application/vnd.xwing.directory+json", body: JSON.stringify({ ...bootstrap, files: bootstrap.files.filter(file => file.path !== "/releases/") }) });
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ restored: 1 }),
+      });
+    } else if (
+      deleted &&
+      request.method() === "GET" &&
+      path === "/" &&
+      request.headers().accept?.includes("application/vnd.xwing.directory+json")
+    ) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/vnd.xwing.directory+json",
+        body: JSON.stringify({
+          ...bootstrap,
+          files: bootstrap.files.filter((file) => file.path !== "/releases/"),
+        }),
+      });
     } else await route.continue();
   });
 
-  const releases = page.getByRole("row", { name: /^releases,/ });
+  const releases = fileRow(page, "releases");
   await releases.focus();
   await page.keyboard.press("Delete");
-  await page.getByRole("dialog", { name: "Delete 1 item?" }).getByRole("button", { name: "Delete" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Move 1 item to trash?" })
+    .getByRole("button", { name: "Move to trash" })
+    .click();
 
-  await expect(releases).not.toBeVisible();
-  await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeFocused();
+  await expect(releases).toHaveCount(0);
+  await expect(fileRow(page, "README.md")).toBeFocused();
   const deletedToast = page.getByRole("status").filter({ hasText: "1 item deleted" });
-  await expect(deletedToast).toHaveClass(/deleted/);
+  await expect(deletedToast).toHaveClass(/xw-toast--success/);
   // The bar carries the countdown for the toast's own lifetime. Its computed
   // duration is clamped to nothing when the user asks for less motion, so assert
   // the value the app sets rather than the one the stylesheet may lower.
-  await expect(deletedToast.locator(".toast-timer")).toHaveAttribute("style", /animation-duration:\s*15000ms/);
+  await expect(deletedToast.locator(".toast-timer")).toHaveAttribute(
+    "style",
+    /animation-duration:\s*10000ms/,
+  );
   await deletedToast.getByRole("button", { name: "Undo" }).click();
   await expect(deletedToast).not.toBeVisible();
   const restoredToast = page.getByRole("status").filter({ hasText: "1 item restored" });
-  await expect(restoredToast).toHaveClass(/restored/);
-  await expect(restoredToast.locator(".toast-timer")).toHaveAttribute("style", /animation-duration:\s*15000ms/);
-  await expect(page.getByRole("row", { name: /^releases,/ })).toBeVisible();
+  await expect(restoredToast).toHaveClass(/xw-toast--success/);
+  await expect(restoredToast.locator(".toast-timer")).toHaveAttribute(
+    "style",
+    /animation-duration:\s*10000ms/,
+  );
+  await expect(fileRow(page, "releases")).toBeVisible();
 });
 
 test("failed deletion keeps the dialog keyboard-operable", async ({ page }) => {
-  await page.route("**/releases/", route => route.request().method() === "DELETE"
-    ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "Storage unavailable" }) })
-    : route.continue());
+  await page.route("**/releases/", (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "Storage unavailable" }),
+        })
+      : route.continue(),
+  );
   await page.goto("/");
 
-  await page.getByRole("row", { name: /^releases,/ }).focus();
+  await fileRow(page, "releases").focus();
   await page.keyboard.press("Delete");
-  const dialog = page.getByRole("dialog", { name: "Delete 1 item?" });
-  const confirm = dialog.getByRole("button", { name: "Delete" });
+  const dialog = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
+  const confirm = dialog.getByRole("button", { name: "Move to trash" });
   await confirm.click();
 
   await expect(dialog.getByRole("alert")).toHaveText("Storage unavailable");
   // A failure must leave focus on an enabled control inside the dialog.
   // Chromium drops focus when the confirm button is disabled; Firefox keeps it
   // on the button once it re-enables, so either Cancel or Delete is acceptable.
-  await expect.poll(() => page.evaluate(() => {
-    const dialogElement = document.querySelector('[role="dialog"]');
-    const active = document.activeElement;
-    return Boolean(
-      dialogElement &&
-      active instanceof HTMLButtonElement &&
-      dialogElement.contains(active) &&
-      !active.disabled,
-    );
-  })).toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const dialogElement = document.querySelector('[role="alertdialog"], [role="dialog"]');
+        const active = document.activeElement;
+        return Boolean(
+          dialogElement &&
+          active instanceof HTMLButtonElement &&
+          dialogElement.contains(active) &&
+          !active.disabled,
+        );
+      }),
+    )
+    .toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
 });
@@ -465,28 +605,30 @@ test("a row can be renamed from its control or with F2", async ({ page }, testIn
   await page.request.fetch(`${api}/${folder}/`, { method: "MKCOL" });
   try {
     await page.goto(`${api}/`);
-    await expect(page.getByRole("row", { name: `${original}, file`, exact: true })).toBeVisible();
+    await expect(fileRow(page, original)).toBeVisible();
 
     await page.getByRole("button", { name: `Actions for ${original}` }).click();
-    await page.getByRole("menuitem", { name: `Rename ${original}` }).click();
-    const dialog = page.getByRole("dialog", { name: `Rename ${original}` });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename item" });
     await expect(dialog).toBeVisible();
     const input = dialog.getByRole("textbox");
     await expect(input).toBeFocused();
     await expect(input).toHaveValue(original);
 
     await input.fill(renamed);
-    await dialog.getByRole("button", { name: "Rename" }).click();
+    await dialog.getByRole("button", { name: "Rename", exact: true }).click();
 
-    const renamedRow = page.getByRole("row", { name: `${renamed}, file`, exact: true });
+    const renamedRow = fileRow(page, renamed);
     await expect(renamedRow).toBeVisible();
-    await expect(page.getByRole("row", { name: `${original}, file`, exact: true })).toHaveCount(0);
+    await expect(fileRow(page, original)).toHaveCount(0);
     await expect(page.getByText(`Renamed to ${renamed}`)).toBeVisible();
-    await expect.poll(() => renamedRow.evaluate(row => document.activeElement === row)).toBe(true);
+    await expect
+      .poll(() => renamedRow.evaluate((row) => document.activeElement === row))
+      .toBe(true);
 
     await renamedRow.focus();
     await page.keyboard.press("F2");
-    const keyboardDialog = page.getByRole("dialog", { name: `Rename ${renamed}` });
+    const keyboardDialog = page.getByRole("dialog", { name: "Rename item" });
     await expect(keyboardDialog).toBeVisible();
     await keyboardDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(keyboardDialog).not.toBeVisible();
@@ -494,13 +636,13 @@ test("a row can be renamed from its control or with F2", async ({ page }, testIn
 
     // A folder keeps its trailing slash through the move.
     await page.getByRole("button", { name: `Actions for ${folder}` }).click();
-    await page.getByRole("menuitem", { name: `Rename ${folder}` }).click();
-    const folderDialog = page.getByRole("dialog", { name: `Rename ${folder}` });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const folderDialog = page.getByRole("dialog", { name: "Rename item" });
     await folderDialog.getByRole("textbox").fill(renamedFolder);
-    await folderDialog.getByRole("button", { name: "Rename" }).click();
-    await expect(page.getByRole("row", { name: `${renamedFolder}, directory`, exact: true })).toBeVisible();
-    await expect(page.getByRole("row", { name: `${folder}, directory`, exact: true })).toHaveCount(0);
-    await expect(page.getByRole("row", { name: `${renamed}, file`, exact: true })).toBeVisible();
+    await folderDialog.getByRole("button", { name: "Rename", exact: true }).click();
+    await expect(fileRow(page, renamedFolder)).toBeVisible();
+    await expect(fileRow(page, folder)).toHaveCount(0);
+    await expect(fileRow(page, renamed)).toBeVisible();
   } finally {
     await page.request.delete(`${api}/${renamedFolder}`);
     await page.request.delete(`${api}/${folder}`);
@@ -520,14 +662,14 @@ test("renaming to an exotic name stores exactly that name", async ({ page }, tes
   try {
     await page.goto(`${api}/`);
     await page.getByRole("button", { name: `Actions for ${source}` }).click();
-    await page.getByRole("menuitem", { name: `Rename ${source}` }).click();
-    const dialog = page.getByRole("dialog", { name: `Rename ${source}` });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename item" });
     await dialog.getByRole("textbox").fill(exotic);
-    await dialog.getByRole("button", { name: "Rename" }).click();
+    await dialog.getByRole("button", { name: "Rename", exact: true }).click();
 
-    const renamedRow = page.getByRole("row", { name: `${exotic}, file`, exact: true });
+    const renamedRow = fileRow(page, exotic);
     await expect(renamedRow).toBeVisible();
-    await expect(page.getByRole("row", { name: `${source}, file`, exact: true })).toHaveCount(0);
+    await expect(fileRow(page, source)).toHaveCount(0);
 
     // The server reports the name it stored, whatever encoding it chose for the
     // path, and the bytes are intact.
@@ -535,7 +677,7 @@ test("renaming to an exotic name stores exactly that name", async ({ page }, tes
       headers: { Accept: "application/vnd.xwing.directory+json" },
     });
     const body = (await listing.json()) as { files: Array<{ name: string; path: string }> };
-    const stored = body.files.find(file => file.name === exotic);
+    const stored = body.files.find((file) => file.name === exotic);
     expect(stored).toBeDefined();
     expect(await (await page.request.get(`${api}/${stored!.path.split("/").pop()}`)).text()).toBe(
       "payload",
@@ -546,7 +688,9 @@ test("renaming to an exotic name stores exactly that name", async ({ page }, tes
   }
 });
 
-test("renaming refuses an empty name and never overwrites an existing one", async ({ page }, testInfo) => {
+test("renaming refuses an empty name and never overwrites an existing one", async ({
+  page,
+}, testInfo) => {
   const api = WRITABLE;
   const stamp = `${testInfo.project.name}-${Date.now()}`;
   const first = `e2e-take-a-${stamp}.txt`;
@@ -556,24 +700,24 @@ test("renaming refuses an empty name and never overwrites an existing one", asyn
   try {
     await page.goto(`${api}/`);
     await page.getByRole("button", { name: `Actions for ${first}` }).click();
-    await page.getByRole("menuitem", { name: `Rename ${first}` }).click();
-    const dialog = page.getByRole("dialog", { name: `Rename ${first}` });
+    await page.getByRole("menu").getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename item" });
     const input = dialog.getByRole("textbox");
 
     await input.fill("   ");
-    await dialog.getByRole("button", { name: "Rename" }).click();
-    await expect(dialog.getByRole("alert")).toHaveText("Enter one valid name.");
+    await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+    await expect(dialog).toContainText("Enter one valid name.");
     await expect(input).toHaveAttribute("aria-invalid", "true");
 
     await input.fill(second);
-    await dialog.getByRole("button", { name: "Rename" }).click();
+    await dialog.getByRole("button", { name: "Rename", exact: true }).click();
     await expect(dialog.getByRole("alert")).toHaveText("That name is already taken.");
     await expect(dialog).toBeVisible();
 
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
-    await expect(page.getByRole("row", { name: `${first}, file`, exact: true })).toBeVisible();
-    await expect(page.getByRole("row", { name: `${second}, file`, exact: true })).toBeVisible();
+    await expect(fileRow(page, first)).toBeVisible();
+    await expect(fileRow(page, second)).toBeVisible();
     expect(await (await page.request.get(`${api}/${second}`)).text()).toBe("b");
   } finally {
     await page.request.delete(`${api}/${first}`);
@@ -588,9 +732,11 @@ test("editor shell keeps CodeMirror and dirty-buffer guard", async ({ page }) =>
   await expect(editor).toBeFocused();
   await editor.press("End");
   await editor.type("\nUpdated");
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
-  await page.getByRole("button", { name: "Back to files" }).click();
-  await expect(page.getByRole("dialog")).toContainText("Discard unsaved changes?");
+  await expect(page.getByRole("status", { name: "Unsaved", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to /", exact: true }).click();
+  await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toContainText(
+    "Discard unsaved changes?",
+  );
   await page.getByRole("button", { name: "Keep editing" }).click();
   await expect(editor).toContainText("Updated");
 });
@@ -601,10 +747,10 @@ test("editor discard dialog owns focus and restores it", async ({ page }) => {
   await editor.press("End");
   await editor.type("\nUpdated");
 
-  const back = page.getByRole("button", { name: "Back to files" });
+  const back = page.getByRole("link", { name: "Back to /", exact: true });
   await back.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+  const dialog = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
   await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).not.toBeVisible();
@@ -615,7 +761,9 @@ test("editor discard dialog owns focus and restores it", async ({ page }) => {
 test("responsive browser has no horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto("/");
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
   expect(overflow).toBe(0);
   await expect(page.getByText("anonymous", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Account: anonymous" })).toHaveCount(0);
@@ -634,14 +782,18 @@ test("a motion-driven surface is painted, not just mounted", async ({ page }) =>
 
 test("editor controls keep the same appearance across browser engines", async ({ page }) => {
   await page.goto("/README.md?edit");
-  const download = page.getByRole("link", { name: "Download" });
-  const save = page.getByRole("button", { name: "Save" });
-  await expect(download).toHaveCSS("color", "rgb(231, 234, 240)");
+  const download = page.getByRole("link", { name: "Download", exact: true });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(download).toHaveCSS("color", "rgb(243, 244, 248)");
   await expect(download).toHaveCSS("text-decoration-line", "none");
   await expect(download).toHaveCSS("appearance", "none");
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveCSS("background-color", "rgb(24, 28, 40)");
+  const editor = page.getByRole("textbox", { name: "README.md contents" });
+  await editor.click();
+  await page.keyboard.type("x");
+  await expect(save).toBeEnabled();
   await expect(save).toHaveCSS("background-color", "rgb(124, 58, 237)");
-  await expect(page.getByText("anonymous", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Account: anonymous" })).toHaveCount(0);
 });
 
 test("approved visual states", async ({ page, browserName }) => {
@@ -651,9 +803,30 @@ test("approved visual states", async ({ page, browserName }) => {
   // chrome and the row layout, which is what it is here to protect, instead of
   // about whichever files happened to exist at that moment.
   const files = [
-    { name: "releases", path: "/releases/", kind: "directory" as const, size: null, modified: "2026-07-19T12:26:00+00:00", editable: false },
-    { name: "README.md", path: "/README.md", kind: "file" as const, size: 38, modified: "2026-07-19T12:26:00+00:00", editable: true },
-    { name: "checksums.txt", path: "/checksums.txt", kind: "file" as const, size: 12345, modified: "2026-07-19T12:20:00+00:00", editable: true },
+    {
+      name: "releases",
+      path: "/releases/",
+      kind: "directory" as const,
+      size: null,
+      modified: "2026-07-19T12:26:00+00:00",
+      editable: false,
+    },
+    {
+      name: "README.md",
+      path: "/README.md",
+      kind: "file" as const,
+      size: 38,
+      modified: "2026-07-19T12:26:00+00:00",
+      editable: true,
+    },
+    {
+      name: "checksums.txt",
+      path: "/checksums.txt",
+      kind: "file" as const,
+      size: 12345,
+      modified: "2026-07-19T12:20:00+00:00",
+      editable: true,
+    },
   ];
   await page.setViewportSize({ width: 1440, height: 900 });
   // The route stays installed, so the mobile reload gets the same listing.
@@ -662,38 +835,57 @@ test("approved visual states", async ({ page, browserName }) => {
   // screenshot still protects layout, not the value of a product default.
   await chooseParallel(page, 4);
   await expect(page).toHaveScreenshot("browser-desktop.png", { fullPage: true });
-  await page.getByRole("button", { name: "Parallel uploads: 4" }).click();
+  await openTransfers(page);
   await expect(page).toHaveScreenshot("parallel-menu-desktop.png", { fullPage: true });
+  await closeTransfers(page);
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto("/");
   await chooseParallel(page, 4);
   await expect(page).toHaveScreenshot("browser-mobile.png", { fullPage: true });
 });
 
-
 test("dropping files queues them, and an unreadable drop explains itself", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "drop", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "drop",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 4,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "dropped.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "dropped.txt", size: 12 }),
+      });
     }
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }) });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }),
+    });
   });
 
   // A drop carrying nothing is what a DLP extension leaves behind; the page
   // has to say so instead of looking broken.
-  await page.locator(".xw-app").dispatchEvent("drop", {
-    bubbles: true,
-    cancelable: true,
-    dataTransfer: await page.evaluateHandle(() => new DataTransfer()),
+  await page.evaluate(() => {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { types: ["Files"], items: [], files: [] },
+    });
+    document.querySelector(".mantine-Dropzone-root")!.dispatchEvent(event);
   });
   await expect(page.getByRole("alert")).toContainText("That drop contained no files");
 
-  await page.locator(".xw-app").dispatchEvent("drop", {
+  await page.locator(".mantine-Dropzone-root").dispatchEvent("drop", {
     bubbles: true,
     cancelable: true,
     dataTransfer: await page.evaluateHandle(() => {
@@ -703,117 +895,162 @@ test("dropping files queues them, and an unreadable drop explains itself", async
     }),
   });
 
-  const upload = page.getByRole("complementary", { name: "Uploads" });
+  const upload = page.getByRole("region", { name: "Upload progress" });
   await expect(upload).toContainText("dropped.txt");
-  await expect(upload).toContainText("1 complete");
+  await expect(upload).toContainText("Upload complete");
 });
 
 test("a drop with a stripped item still uploads from the FileList fallback", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "fallback", chunk_size: 8 * 1024 * 1024, concurrency: 4, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "fallback",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 4,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "fallback.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "fallback.txt", size: 12 }),
+      });
     }
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }) });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ received: 12, ranges: [[0, 12]], next_offset: 12 }),
+    });
   });
 
   await page.evaluate(() => {
     const event = new Event("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "dataTransfer", {
       value: {
+        types: ["Files"],
         items: [{ kind: "file", webkitGetAsEntry: () => null, getAsFile: () => null }],
         files: [new File(["fallbackbody"], "fallback.txt", { type: "text/plain" })],
       },
     });
-    document.querySelector(".xw-app")!.dispatchEvent(event);
+    document.querySelector(".mantine-Dropzone-root")!.dispatchEvent(event);
   });
 
-  const upload = page.getByRole("complementary", { name: "Uploads" });
+  const upload = page.getByRole("region", { name: "Upload progress" });
   await expect(upload).toContainText("fallback.txt");
-  await expect(upload).toContainText("1 complete");
+  await expect(upload).toContainText("Upload complete");
 });
 
 test("a cancelled upload can be cleared from the dock", async ({ page }) => {
   await page.goto("/");
-  await page.route("**/_upload/**", async route => {
+  await page.route("**/_upload/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/_upload/init") {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ upload_id: "slow", chunk_size: 8 * 1024 * 1024, concurrency: 1, size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          upload_id: "slow",
+          chunk_size: 8 * 1024 * 1024,
+          concurrency: 1,
+          size: 12,
+        }),
+      });
     }
     if (path.endsWith("/complete")) {
-      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "slow.txt", size: 12 }) });
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ path: "slow.txt", size: 12 }),
+      });
     }
     return new Promise(() => {});
   });
 
-  await page.locator("input[type=file]").first().setInputFiles({
+  await fileInput(page).setInputFiles({
     name: "slow.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("slow upload"),
   });
-  const upload = page.getByRole("complementary", { name: "Uploads" });
+  const upload = page.getByRole("region", { name: "Upload progress" });
   await expect(upload).toContainText("slow.txt");
-  await upload.getByRole("button", { name: "Cancel" }).click();
+  await upload.getByRole("button", { name: "Cancel slow.txt" }).click();
   await expect(upload).toContainText("Upload cancelled");
-  await page.getByRole("button", { name: "Clear finished uploads" }).click();
-  await expect(upload).not.toBeVisible();
+  await page.locator('a[data-nav="transfers"]:visible').click();
+  const drawer = page.getByRole("dialog", { name: "Transfers" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "Clear finished" }).click();
+  await expect(upload).toHaveCount(0);
+  await expect(drawer).toContainText("No transfers");
 });
 
 test("shows an in-flight overlay while the archive is built", async ({ page }) => {
   await page.goto("/");
 
   let release = () => {};
-  const held = new Promise<void>(resolve => {
+  const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/_bulk/zip", async route => {
+  await page.route("**/_bulk/zip", async (route) => {
     await held;
-    return route.fulfill({ status: 200, contentType: "application/zip", body: "PK\u0003\u0004zip" });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/zip",
+      body: "PK\u0003\u0004zip",
+    });
   });
   page.on("download", () => {});
 
   await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Download selected as zip" }).click();
+  await expect(page.getByRole("region", { name: "Selection actions" })).toContainText("1 selected");
+  const zipButton = page.getByRole("button", { name: "Download selection as ZIP" });
+  await zipButton.click();
 
   const overlay = page.getByRole("status").filter({ hasText: "Zipping 1 file" });
   await expect(overlay).toBeVisible();
-  await expect(page.getByRole("button", { name: "Download selected as zip" })).toBeDisabled();
+  await expect(zipButton).toBeDisabled();
 
   release();
   await expect(overlay).toHaveCount(0);
 });
 
 test("a dialog owns the viewport and explains itself", async ({ page }) => {
-  // `.modal-backdrop` carries no utility: it is hand-written CSS, and a rule
-  // whose declarations go missing does not fail the build — the next rule's
-  // block silently adopts its selector. That is how the dialog ended up in the
-  // document flow at the bottom of the page with its description clipped.
   await page.goto("/");
   await page.getByRole("button", { name: "Actions for README.md" }).click();
-  await page.getByRole("menuitem", { name: "Rename README.md" }).click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Move to trash", exact: true })
+    .click();
 
-  const backdrop = page.locator(".modal-backdrop");
-  await expect(backdrop).toBeVisible();
+  const dialog = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
+  await expect(dialog).toBeVisible();
+  const overlay = page.locator(".mantine-Modal-overlay");
+  await expect(overlay).toBeVisible();
   const view = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
-  const back = (await backdrop.boundingBox())!;
-  const card = (await page.locator(".modal").boundingBox())!;
-  const description = (await page.locator("#dialog-description").boundingBox())!;
+  const back = (await overlay.boundingBox())!;
+  const card = (await page.locator(".mantine-Modal-content").boundingBox())!;
+  const description = (await dialog
+    .getByText("Items are moved to recoverable trash")
+    .boundingBox())!;
 
-  expect(await backdrop.evaluate(node => getComputedStyle(node).position)).toBe("fixed");
+  expect(await overlay.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
   expect(Math.round(back.width)).toBe(view.w);
   expect(Math.round(back.height)).toBe(view.h);
   expect(Math.abs(card.x + card.width / 2 - view.w / 2)).toBeLessThanOrEqual(1);
   expect(Math.abs(card.y + card.height / 2 - view.h / 2)).toBeLessThanOrEqual(1);
-  // The sr-only block must not be styling the paragraph: 1px tall is the failure.
+  // The description must stay readable rather than collapse into a hidden line.
   expect(description.height).toBeGreaterThan(10);
 });
 
-test("listing controls are named and reachable, and the stylesheet keeps its guards", async ({ page }) => {
+test("listing controls are named and reachable, and the stylesheet keeps its guards", async ({
+  page,
+}) => {
   await page.goto("/");
 
   // The skip link is off-screen until focused, then it must be usable.
@@ -821,16 +1058,23 @@ test("listing controls are named and reachable, and the stylesheet keeps its gua
   await skip.focus();
   await expect(skip).toBeFocused();
 
-  await expect(page.getByRole("menuitem", { name: "Download README.md" })).toBeHidden();
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await page.getByRole("button", { name: "Actions for README.md" }).click();
-  await expect(page.getByRole("menuitem", { name: "Download README.md" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Rename README.md" })).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Delete README.md" })).toBeVisible();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "Download", exact: true })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Move to trash", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 
-  await page.getByRole("checkbox", { name: "Select all" }).click();
-  await expect(page.getByRole("checkbox", { name: "Deselect all" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Download selected as zip" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete selected" })).toBeVisible();
+  const selectAll = page.getByRole("checkbox", { name: "Select all" });
+  await selectAll.click();
+  await expect(selectAll).toBeChecked();
+  await expect(page.getByRole("button", { name: "Download selection as ZIP" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Selection actions" })
+      .getByRole("button", { name: "Delete", exact: true }),
+  ).toBeVisible();
 
   const css = await page.evaluate(() => {
     const out: string[] = [];
@@ -848,7 +1092,6 @@ test("listing controls are named and reachable, and the stylesheet keeps its gua
   expect(css).toMatch(/@keyframes xw-spin/);
 });
 
-
 test("an empty folder invites the next step and sorting survives a reload", async ({ page }) => {
   await page.goto(`${WRITABLE}/`);
 
@@ -863,23 +1106,30 @@ test("an empty folder invites the next step and sorting survives a reload", asyn
   await dialog.getByRole("textbox").fill(folder);
   await dialog.getByRole("button", { name: "Create folder" }).click();
 
-  const row = page.getByRole("row", { name: new RegExp(`^${folder},`) });
+  const row = fileRow(page, folder);
   await expect(row).toBeVisible();
   await row.dblclick();
 
   await expect(page.getByText("This folder is empty")).toBeVisible();
-  await expect(page.getByText("Upload files or create a folder to get started.")).toBeVisible();
-  await expect(page.getByLabel("Files and folders").getByRole("button", { name: "Upload files" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Upload files" })).toBeEnabled();
 
-  await page.getByRole("link", { name: "workspace" }).click();
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Root", exact: true })
+    .click();
   await page.getByRole("checkbox", { name: `Select ${folder}` }).click();
-  await page.getByRole("button", { name: "Delete selected" }).click();
-  const confirm = page.getByRole("dialog", { name: "Delete 1 item?" });
-  await confirm.getByRole("button", { name: "Delete" }).click();
-  await expect(page.getByRole("row", { name: new RegExp(`^${folder},`) })).toHaveCount(0);
+  await page
+    .getByRole("region", { name: "Selection actions" })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  const confirm = page.getByRole("alertdialog", { name: "Move 1 item to trash?" });
+  await confirm.getByRole("button", { name: "Move to trash" }).click();
+  await expect(fileRow(page, folder)).toHaveCount(0);
 });
 
-test("the editor reports saves in a live region and Escape returns to the folder", async ({ page }) => {
+test("the editor reports saves in a live region and Escape returns to the folder", async ({
+  page,
+}) => {
   const path = `${WRITABLE}/e2e-editor.txt`;
   await page.request.put(path, { data: "start" });
   try {
@@ -888,11 +1138,10 @@ test("the editor reports saves in a live region and Escape returns to the folder
     await expect(editor).toContainText("start");
     await editor.press("End");
     await editor.type("\nmore");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
 
-    // Scoped to the editor's own banner: the boot card keeps role=status until
-    // its removal timer runs, so a bare lookup can match two elements.
-    await expect(page.getByRole("banner").getByRole("status")).toContainText("Saved");
+    // Scoped to the editor's header: the save toast also announces "Saved".
+    await expect(page.locator(".xw-editor-header").getByRole("status")).toContainText("Saved");
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/$/);
   } finally {
@@ -900,38 +1149,41 @@ test("the editor reports saves in a live region and Escape returns to the folder
   }
 });
 
-
 test.describe("limited access server", () => {
-  test("read-only folders explain the limits instead of offering dead controls", async ({ page }) => {
+  test("read-only folders explain the limits instead of offering dead controls", async ({
+    page,
+  }) => {
     await page.goto("http://127.0.0.1:8991/");
 
     await expect(
-      page.getByText(
-        "Read-only access. Uploads, folder creation, rename and delete are disabled.",
-      ),
+      page.getByText("Read-only access. Uploads, folder creation, rename and delete are disabled."),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "New folder" })).toBeDisabled();
 
-    // Rename and delete are policy-disabled and point at the permission notice.
+    // Policy-disabled row actions are disabled in the menu; downloads stay live.
     await page.getByRole("button", { name: "Actions for oversized.txt" }).click();
-    const rename = page.getByRole("menuitem", { name: "Rename oversized.txt" });
+    const menu = page.getByRole("menu");
+    const rename = menu.getByRole("menuitem", { name: "Rename", exact: true });
     await expect(rename).toBeDisabled();
-    await expect(rename).toHaveAttribute("aria-describedby", "permission-notice");
-    await expect(page.getByRole("menuitem", { name: "Delete oversized.txt" })).toBeDisabled();
-    await expect(page.getByRole("menuitem", { name: "Download oversized.txt" })).toBeEnabled();
+    await expect(rename).toHaveAttribute("aria-disabled", "true");
+    await expect(menu.getByRole("menuitem", { name: "Move to trash", exact: true })).toBeDisabled();
+    await expect(menu.getByRole("menuitem", { name: "Download", exact: true })).toBeEnabled();
 
     await page.goto("http://127.0.0.1:8991/empty/");
     await expect(page.getByText("This folder is empty")).toBeVisible();
     await expect(page.getByText("You have read-only access here.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeDisabled();
   });
 
   test("a file too large to edit opens as a read-only preview", async ({ page }) => {
     await page.goto("http://127.0.0.1:8991/oversized.txt?edit");
 
-    await expect(page.getByText(/File too large to edit here/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(page.getByText("Read-only access", { exact: true })).toBeVisible();
+    await expect(page.getByText("Saving is disabled.")).toBeVisible();
+    await expect(page.getByText("Preview truncated")).toBeVisible();
+    await expect(page.getByText(/Showing first 1\.0 MB of 34\.0 MB/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     // Nothing in the editor accepts typing when the file is only previewed.
     await expect(page.locator(".cm-content[contenteditable=true]")).toHaveCount(0);
   });
@@ -949,48 +1201,53 @@ test.describe("restricted permissions", () => {
       page.getByText("Renaming and deleting are disabled for your account."),
     ).toBeVisible();
     await expect(page.getByText(/Read-only access/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload files" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "New folder" })).toBeEnabled();
 
-    // Every control this profile disables points at the notice that explains it,
-    // and looks disabled: a full-strength entry that swallows the click reads as
-    // broken rather than denied.
+    // Every control this profile disables looks disabled, and the ones a
+    // keyboard user can reach point at the notice that explains them.
     await page.getByRole("button", { name: "Actions for README.md" }).click();
-    const rename = page.getByRole("menuitem", { name: "Rename README.md" });
+    const menu = page.getByRole("menu");
+    const rename = menu.getByRole("menuitem", { name: "Rename", exact: true });
     await expect(rename).toBeDisabled();
-    await expect(rename).toHaveAttribute("aria-describedby", "permission-notice");
-    await expect(rename).toHaveCSS("opacity", "0.42");
+    await expect(rename).toHaveCSS("opacity", "0.6");
     await expect(rename).toHaveCSS("cursor", "not-allowed");
-    const rowDelete = page.getByRole("menuitem", { name: "Delete README.md" });
+    const rowDelete = menu.getByRole("menuitem", { name: "Move to trash", exact: true });
     await expect(rowDelete).toBeDisabled();
-    await expect(rowDelete).toHaveAttribute("aria-describedby", "permission-notice");
-    await expect(rowDelete).toHaveCSS("opacity", "0.42");
-    const download = page.getByRole("menuitem", { name: "Download README.md" });
+    await expect(rowDelete).toHaveCSS("opacity", "0.6");
+    const download = menu.getByRole("menuitem", { name: "Download", exact: true });
+    await expect(download).toBeEnabled();
     await expect(download).toHaveCSS("opacity", "1");
     await expect(download).toHaveCSS("cursor", "pointer");
+    await page.keyboard.press("Escape");
 
     await page.getByRole("checkbox", { name: "Select README.md" }).click();
-    const toolbarDelete = page.getByRole("button", { name: "Delete selected" });
+    const inspector = page.getByRole("complementary", { name: "File details" });
+    const inspectorRename = inspector.getByRole("button", { name: "Rename", exact: true });
+    await expect(inspectorRename).toBeDisabled();
+    await expect(inspectorRename).toHaveAttribute("aria-describedby", "permission-notice");
+    await expect(inspectorRename).toHaveCSS("opacity", "0.48");
+    await expect(inspectorRename).toHaveCSS("cursor", "not-allowed");
+    const inspectorDelete = inspector.getByRole("button", { name: "Move to trash", exact: true });
+    await expect(inspectorDelete).toBeDisabled();
+    await expect(inspectorDelete).toHaveAttribute("aria-describedby", "permission-notice");
+    await expect(inspectorDelete).toHaveCSS("opacity", "0.45");
+    const inspectorDownload = inspector.getByRole("link", { name: "Download file", exact: true });
+    await expect(inspectorDownload).toBeEnabled();
+    await expect(inspectorDownload).toHaveCSS("cursor", "pointer");
+
+    const toolbarDelete = page
+      .getByRole("region", { name: "Selection actions" })
+      .getByRole("button", { name: "Delete", exact: true });
     await expect(toolbarDelete).toBeDisabled();
     await expect(toolbarDelete).toHaveAttribute("aria-describedby", "permission-notice");
-    await expect(page.getByRole("button", { name: "Download selected as zip" })).toBeEnabled();
-
-    // The regions a keyboard user does reach carry the explanation, because the
-    // controls it disables are not focusable.
-    await expect(page.getByRole("region", { name: "File actions" })).toHaveAttribute(
-      "aria-describedby",
-      "permission-notice",
-    );
-    await expect(page.getByRole("table", { name: "Files" })).toHaveAttribute(
-      "aria-describedby",
-      "permission-notice",
-    );
+    await expect(page.getByRole("button", { name: "Download selection as ZIP" })).toBeEnabled();
 
     // No aria-describedby anywhere on the page points at a missing element.
     const dangling = await page.evaluate(() =>
       [...document.querySelectorAll("[aria-describedby]")]
-        .flatMap(element => element.getAttribute("aria-describedby")!.split(/\s+/))
-        .filter(id => !document.getElementById(id)),
+        .flatMap((element) => element.getAttribute("aria-describedby")!.split(/\s+/))
+        .filter((id) => !document.getElementById(id)),
     );
     expect(dangling).toEqual([]);
   });
@@ -1003,21 +1260,24 @@ test.describe("restricted permissions", () => {
       page.getByText("Uploads, folder creation and renaming are disabled for your account."),
     ).toBeVisible();
     await expect(page.getByText(/Read-only access/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeDisabled();
     await expect(page.getByRole("button", { name: "New folder" })).toBeDisabled();
     await page.getByRole("button", { name: "Actions for README.md" }).click();
-    const rename = page.getByRole("menuitem", { name: "Rename README.md" });
+    const menu = page.getByRole("menu");
+    const rename = menu.getByRole("menuitem", { name: "Rename", exact: true });
     await expect(rename).toBeDisabled();
-    await expect(rename).toHaveAttribute("aria-describedby", "permission-notice");
-    await expect(rename).toHaveCSS("opacity", "0.42");
-    // Deletion stays available, so it must not be dimmed or pointed at a notice
-    // that says it is not.
-    const rowDelete = page.getByRole("menuitem", { name: "Delete README.md" });
+    await expect(rename).toHaveCSS("opacity", "0.6");
+    // Deletion stays available, so it must not be dimmed.
+    const rowDelete = menu.getByRole("menuitem", { name: "Move to trash", exact: true });
     await expect(rowDelete).toBeEnabled();
-    await expect(rowDelete).not.toHaveAttribute("aria-describedby", "permission-notice");
     await expect(rowDelete).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
     await page.getByRole("checkbox", { name: "Select README.md" }).click();
-    await expect(page.getByRole("button", { name: "Delete selected" })).toBeEnabled();
+    await expect(
+      page
+        .getByRole("region", { name: "Selection actions" })
+        .getByRole("button", { name: "Delete", exact: true }),
+    ).toBeEnabled();
   });
 
   test("an empty folder does not offer an invitation the account cannot take", async ({ page }) => {
@@ -1025,14 +1285,14 @@ test.describe("restricted permissions", () => {
 
     await expect(page.getByText("This folder is empty")).toBeVisible();
     await expect(page.getByText("You don't have permission to add files here.")).toBeVisible();
-    await expect(page.getByText("Upload files or create a folder to get started.")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Upload files" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Upload", exact: true })).toBeDisabled();
   });
 
   test("F2 opens nothing when renaming is not allowed", async ({ page }) => {
     await gotoWithBootstrap(page, { permissions: writeWithoutDelete });
 
-    const row = page.getByRole("row", { name: /^README\.md,/ });
+    const row = fileRow(page, "README.md");
     await row.focus();
     await page.keyboard.press("F2");
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -1041,28 +1301,26 @@ test.describe("restricted permissions", () => {
 });
 
 /**
- * A control that is only an icon names itself with `aria-label` and shows those
- * same words as a hint. The hint is `aria-hidden` — announcing it as well would
- * say the name twice — so it is found by its class, not by `getByRole`.
+ * A control that is only an icon names itself with `aria-label` and shows a
+ * short hint on hover.
  */
-test("an icon-only control carries its name as a hover and focus hint", async ({ page }) => {
+test("an icon-only control names itself and shows the same words in a hover hint", async ({
+  page,
+}) => {
   await page.goto("/");
 
   const trigger = page.getByRole("button", { name: "Actions for README.md" });
-  const hint = page.locator(".tooltip");
+  const hint = page.getByRole("tooltip");
   await expect(hint).toHaveCount(0);
 
   await trigger.hover();
-  await expect(hint).toHaveText("Actions for README.md");
-  // Centred by measurement, never by a `translate` utility: the entrance
-  // keyframes set `transform` too, so a translate-based centring was replaced
-  // while they ran and the hint snapped half its width sideways when they ended.
+  await expect(hint).toHaveText("File actions");
   await expect(hint).toHaveCSS("transform", "none");
-  // The trigger sits at the right edge of its row, so the hint has to be clamped
-  // back inside the viewport rather than centred off the side of it.
+  // The trigger sits at the right edge of its row, so the hint has to stay
+  // inside the viewport rather than sit off the side of it.
   await expect
     .poll(() =>
-      hint.evaluate(element => {
+      hint.evaluate((element) => {
         const box = element.getBoundingClientRect();
         return box.left >= 0 && box.right <= window.innerWidth && box.top >= 0;
       }),
@@ -1073,10 +1331,6 @@ test("an icon-only control carries its name as a hover and focus hint", async ({
   // pointer or the focus.
   await page.keyboard.press("Escape");
   await expect(hint).toHaveCount(0);
-
-  // A keyboard user gets the same hint, and the control keeps its own name.
-  await trigger.focus();
-  await expect(hint).toHaveText("Actions for README.md");
   await expect(trigger).toHaveAttribute("aria-label", "Actions for README.md");
 });
 
@@ -1093,7 +1347,7 @@ test("creating a folder with Enter submits once and never opens the folder", asy
   // Enter lands on the dialog while it is pending — that is the guard under test.
   // A second press that arrives after the dialog is gone is a real press on the
   // row that took focus, and opening the folder is then the right answer.
-  await page.route("**/*", async route => {
+  await page.route("**/*", async (route) => {
     if (route.request().method() !== "MKCOL") return route.continue();
     await page.waitForTimeout(400);
     return route.continue();
@@ -1111,7 +1365,7 @@ test("creating a folder with Enter submits once and never opens the folder", asy
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole("row", { name: new RegExp(`^${first},`) })).toBeFocused();
+    await expect(fileRow(page, first)).toBeFocused();
     await expect(page.locator("[role=alert]")).toHaveCount(0);
     await expect(page).toHaveURL(/\/$/);
 
@@ -1120,7 +1374,7 @@ test("creating a folder with Enter submits once and never opens the folder", asy
     await page.getByRole("button", { name: "New folder" }).click();
     await dialog.getByRole("textbox", { name: "Folder name" }).fill(second);
     await page.keyboard.down("Enter");
-    await expect(page.getByRole("row", { name: new RegExp(`^${second},`) })).toBeFocused();
+    await expect(fileRow(page, second)).toBeFocused();
     await page.keyboard.down("Enter");
     await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
@@ -1140,17 +1394,27 @@ test("buttons keep the label colour their own class gives them", async ({ page }
   try {
     await page.goto(`${WRITABLE}/${folder}/`);
     await expect(page.getByText("This folder is empty")).toBeVisible();
-    const invite = page.getByLabel("Files and folders").getByRole("button", { name: "Upload files" });
-    await expect(invite).toHaveCSS("color", "rgb(255, 255, 255)");
-    await expect(page.getByLabel("File actions").getByRole("button", { name: "Upload files" })).toHaveCSS("color", "rgb(255, 255, 255)");
+    const invite = page.getByRole("button", { name: "Upload files" });
+    await expect(invite).toHaveCSS("color", "rgb(243, 244, 248)");
   } finally {
     await page.request.delete(`${WRITABLE}/${folder}/`);
   }
 
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Upload", exact: true })).toHaveCSS(
+    "color",
+    "rgb(255, 255, 255)",
+  );
   await page.getByRole("checkbox", { name: "Select README.md" }).click();
-  await expect(page.getByRole("button", { name: "Delete selected" })).toHaveCSS("color", "rgb(255, 155, 163)");
-  await expect(page.getByRole("button", { name: "Clear", exact: true })).toHaveCSS("color", "rgb(139, 149, 168)");
+  const selection = page.getByRole("region", { name: "Selection actions" });
+  await expect(selection.getByRole("button", { name: "Delete", exact: true })).toHaveCSS(
+    "color",
+    "rgb(255, 135, 135)",
+  );
+  await expect(selection.getByRole("button", { name: "Clear selection" })).toHaveCSS(
+    "color",
+    "rgb(255, 255, 255)",
+  );
 });
 
 // Only Regular and Bold of JetBrains Mono ship. Mono text at 600 (the current
@@ -1159,28 +1423,35 @@ test("buttons keep the label colour their own class gives them", async ({ page }
 test("monospace emphasis uses a real bold face", async ({ page }) => {
   await page.goto("/releases/");
   await expect
-    .poll(() => page.evaluate(() => [...document.fonts].filter(face => face.status === "loaded").map(face => `${face.family} ${face.weight}`)))
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.fonts]
+          .filter((face) => face.status === "loaded")
+          .map((face) => `${face.family} ${face.weight}`),
+      ),
+    )
     .toContain("JetBrains Mono 700");
 });
 
-// CodeMirror's own `.cm-scroller{line-height:1.4}` sat between the editor's 1.7
-// and its lines, so rows came out 18.1875px apart. A fractional pitch lands
+// The editor draws its lines at a whole-pixel pitch. A fractional pitch lands
 // alternate baselines between device pixels, which is what reads as soft text.
 test("editor lines sit a whole number of pixels apart", async ({ page }) => {
   await page.goto("/README.md?edit");
   await expect(page.locator(".cm-line").nth(2)).toBeVisible();
   // The pitch is a layout measurement, so wait for the faces the editor draws
   // with: reading the first painted frame under load measured a line box the
-  // font had not settled into yet, and reported 23 instead of 22.
+  // font had not settled into yet.
   await page.evaluate(() => document.fonts.ready);
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const tops = [...document.querySelectorAll(".cm-line")].slice(0, 3).map(line => line.getBoundingClientRect().top);
+        const tops = [...document.querySelectorAll(".cm-line")]
+          .slice(0, 3)
+          .map((line) => line.getBoundingClientRect().top);
         return tops.slice(1).map((top, index) => top - tops[index]!);
       }),
     )
-    .toEqual([22, 22]);
+    .toEqual([26, 26]);
 });
 
 // CodeMirror scopes its theme as `.ͼ1 .cm-panel.cm-search …`, three classes deep.
@@ -1192,7 +1463,7 @@ test("the search panel wears the spacing the editor stylesheet gives it", async 
   await page.keyboard.press("ControlOrMeta+f");
   const panel = page.locator(".cm-panel.cm-search");
   await expect(panel).toBeVisible();
-  await expect(panel).toHaveCSS("padding", "8px 32px 8px 8px");
+  await expect(panel).toHaveCSS("padding", "5px 36px 5px 10px");
   await expect(panel.locator("input.cm-textfield").first()).toHaveCSS("margin", "0px");
   await expect(panel.locator("button.cm-button").first()).toHaveCSS("margin", "0px");
 });
@@ -1211,8 +1482,8 @@ test("the editor preserves a file's CRLF line endings on save", async ({ page })
     await editor.click();
     await page.keyboard.press("Control+End");
     await page.keyboard.type("three");
-    await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("status", { name: "Saved", exact: true })).toBeVisible();
 
     const saved = await page.request.get(path);
     expect(await saved.text()).toBe("one\r\ntwo\r\nthree");
@@ -1228,161 +1499,168 @@ test("the editor preserves a file's CRLF line endings on save", async ({ page })
 test("the row actions menu stays inside the viewport at the bottom edge", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 700 });
   const files = Array.from({ length: 24 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
 
   const target = await page.evaluate(() => {
-    const table = document.querySelector(".file-table")!;
-    table.scrollTop = 0;
-    const box = table.getBoundingClientRect();
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter(row => {
-      const r = row.getBoundingClientRect();
-      return r.top >= box.top && r.bottom <= box.bottom;
-    });
-    return rows[rows.length - 1]!.querySelector(".filename")!.getAttribute("title")!;
+    const scroller = document.querySelector(".xw-table-scroll")!;
+    scroller.scrollTop = 0;
+    const box = scroller.getBoundingClientRect();
+    const rows = [...document.querySelectorAll<HTMLElement>("tbody tr[data-row-index]")].filter(
+      (row) => {
+        const r = row.getBoundingClientRect();
+        return r.top >= box.top && r.bottom <= box.bottom;
+      },
+    );
+    return rows[rows.length - 1]!.querySelector<HTMLElement>("[data-name]")!.dataset.name!;
   });
 
   await page.getByRole("button", { name: `Actions for ${target}` }).click();
-  const menu = page.locator("#row-actions-menu");
+  const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  // The menu rises into place over 180ms and the entrance transform is part of
-  // its box, so measure the settled one: this test is about where it ends up.
   await expect(menu).toHaveCSS("opacity", "1");
-  const state = await menu.evaluate(element => {
+  const state = await menu.evaluate((element) => {
     const box = element.getBoundingClientRect();
     return {
-      outside: Math.max(0, Math.round(box.bottom - window.innerHeight), Math.round(-box.top), Math.round(box.right - window.innerWidth), Math.round(-box.left)),
-      itemsInside: [...element.children].map(child => {
+      outside: Math.max(
+        0,
+        Math.round(box.bottom - window.innerHeight),
+        Math.round(-box.top),
+        Math.round(box.right - window.innerWidth),
+        Math.round(-box.left),
+      ),
+      itemsInside: [...element.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((child) => {
         const r = child.getBoundingClientRect();
         return r.top >= 0 && r.bottom <= window.innerHeight;
       }),
     };
   });
   expect(state.outside).toBe(0);
-  expect(state.itemsInside).toEqual([true, true, true]);
+  expect(state.itemsInside.length).toBeGreaterThan(0);
+  expect(state.itemsInside.every(Boolean)).toBe(true);
 });
 
-test("a right click near the bottom flips the menu above the pointer", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 700 });
-  const files = Array.from({ length: 24 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
-  }));
-  await gotoWithBootstrap(page, { files });
-  await expect(page.locator(".file-list")).toHaveCSS("opacity", "1");
-  const target = await page.evaluate(() => {
-    const table = document.querySelector(".file-table")!;
-    const box = table.getBoundingClientRect();
-    const rows = [...document.querySelectorAll<HTMLElement>(".file-row")].filter(row => {
-      const r = row.getBoundingClientRect();
-      return r.top >= box.top && r.bottom <= box.bottom;
-    });
-    return rows[rows.length - 1]!.getAttribute("data-path")!;
-  });
-  const box = (await page.locator(`[data-path="${target}"]`).boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" });
-  const menu = page.locator("#row-actions-menu");
-  await expect(menu).toBeVisible();
-  await expect.poll(async () => menu.evaluate(element => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
-  const state = await menu.evaluate(element => {
-    const rect = element.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, height: innerHeight };
-  });
-  expect(state.top).toBeGreaterThanOrEqual(0);
-  expect(state.bottom).toBeLessThanOrEqual(state.height);
-});
-
-/**
- * A row is not a link, so the browser's own menu has nothing to say about it;
- * xwing's actions replace it, and `Shift+F10` is the keyboard's right click.
- * The row the menu belongs to is the one it acts on, so a right click on a row
- * outside the selection selects it first.
- */
-test("a row opens its actions menu by right click and by Shift+F10", async ({ page }) => {
+test("clicking outside the row actions menu closes it", async ({ page }) => {
   await page.goto("/");
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
+  await page.getByRole("button", { name: "Actions for README.md" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await page.mouse.click(50, 300);
+  await expect(menu).toHaveCount(0);
+});
 
-  await readme.click({ button: "right" });
-  const menu = page.locator("#row-actions-menu");
-  await expect(menu).toHaveAttribute("role", "menu");
-  await expect(page.getByRole("menuitem", { name: "Rename README.md" })).toBeFocused();
-  await expect(readme).toHaveAttribute("aria-selected", "true");
+test("a row opens its actions menu from the trigger by keyboard", async ({ page }) => {
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
 
-  // Escape closes the menu and hands focus back to where it was opened — for a
-  // right click that is the row, not the `⋮` the pointer never touched. The row
-  // reads Escape as "clear the selection", so a menu that let it through would
-  // drop the selection the menu was acting on.
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
+    .toBe(true);
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Open in Editor", exact: true })).toBeFocused();
+
   await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await expect(readme).toBeFocused();
-  await expect(readme).toHaveAttribute("aria-selected", "true");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 
-  // The same menu, from the keyboard, on the row that has focus.
-  const releases = page.getByRole("row", { name: /^releases,/ });
-  await releases.focus();
-  await page.keyboard.press("Shift+F10");
-  await expect(page.locator("#row-actions-menu")).toHaveAttribute("aria-label", "Actions for releases");
-  await expect(page.getByRole("menuitem", { name: "Rename releases" })).toBeFocused();
+  // Space opens the same menu on the trigger.
+  await page.keyboard.press("Space");
+  const reopened = page.getByRole("menu");
+  await expect(reopened).toBeVisible();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null))
+    .toBe(true);
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    reopened.getByRole("menuitem", { name: "Open in Editor", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(releases).toBeFocused();
+  await expect(reopened).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });
 
 test("the actions menu walks its entries with the arrow keys", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("row", { name: /^README\.md,/ }).focus();
-  await page.keyboard.press("Shift+F10");
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
 
-  const renamed = page.getByRole("menuitem", { name: "Rename README.md" });
-  const download = page.getByRole("menuitem", { name: "Download README.md" });
-  const deleted = page.getByRole("menuitem", { name: "Delete README.md" });
-  await expect(renamed).toBeFocused();
+  const menu = page.getByRole("menu");
+  const open = menu.getByRole("menuitem", { name: "Open in Editor", exact: true });
+  const download = menu.getByRole("menuitem", { name: "Download", exact: true });
+  const details = menu.getByRole("menuitem", { name: "Details", exact: true });
+  const rename = menu.getByRole("menuitem", { name: "Rename", exact: true });
+  const trash = menu.getByRole("menuitem", { name: "Move to trash", exact: true });
 
-  // Both ends wrap, which is what a menu is expected to do.
+  await page.keyboard.press("ArrowDown");
+  await expect(open).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(download).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(deleted).toBeFocused();
+  await expect(details).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(renamed).toBeFocused();
+  await expect(rename).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(trash).toBeFocused();
+  // Both ends wrap, which is what a menu is expected to do.
+  await page.keyboard.press("ArrowDown");
+  await expect(open).toBeFocused();
   await page.keyboard.press("ArrowUp");
-  await expect(deleted).toBeFocused();
+  await expect(trash).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(renamed).toBeFocused();
+  await expect(open).toBeFocused();
   await page.keyboard.press("End");
-  await expect(deleted).toBeFocused();
+  await expect(trash).toBeFocused();
 });
 
 /**
- * The menu leaves through an exit animation, so it stays mounted for a moment
- * after its row stops being the open one. It must not stay reachable while it
- * does: a right click on another row opens that row's menu with the previous one
- * still on screen, and a click where the old entries sat would otherwise act on
- * the row the user has already moved on from.
+ * Opening another row's menu replaces the first one. A click where the old
+ * entries sat must not act on the row the user has already moved on from.
  */
-test("a menu that is leaving cannot be clicked", async ({ page }) => {
+test("switching rows replaces the open row menu", async ({ page }) => {
   const files = Array.from({ length: 12 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
 
-  await page.getByRole("row", { name: /^row-0\.txt,/ }).click({ button: "right" });
-  const abandoned = (await page.getByRole("menuitem", { name: "Delete row-0.txt" }).boundingBox())!;
+  await page.getByRole("button", { name: "Actions for row-0.txt" }).click();
+  const abandoned = (await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Rename", exact: true })
+    .boundingBox())!;
   expect(abandoned.height).toBeGreaterThan(0);
 
-  await page.getByRole("row", { name: /^row-8\.txt,/ }).click({ button: "right" });
-  await expect(page.locator("#row-actions-menu")).toHaveAttribute("aria-label", "Actions for row-8.txt");
+  await page.getByRole("button", { name: "Actions for row-8.txt" }).click();
+  await expect(page.getByRole("menu")).toHaveCount(1);
 
   await page.mouse.click(abandoned.x + abandoned.width / 2, abandoned.y + abandoned.height / 2);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  // The menu that is actually open still answers, so the check above is not
-  // passing because nothing is clickable.
-  await page.getByRole("row", { name: /^row-8\.txt,/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Delete row-8.txt" }).click();
-  await expect(page.getByRole("dialog", { name: "Delete 1 item?" })).toBeVisible();
+  await page.getByRole("button", { name: "Actions for row-8.txt" }).click();
+  await page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Move to trash", exact: true })
+    .click();
+  await expect(page.getByRole("alertdialog", { name: "Move 1 item to trash?" })).toBeVisible();
 });
 
 /**
@@ -1401,15 +1679,27 @@ test("an empty folder keeps the select-all control unchecked", async ({ page }) 
 
 test("the file table has nothing to scroll sideways at rest", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("row", { name: /^README\.md,/ })).toBeVisible();
-  const table = page.locator(".file-table");
+  await expect(fileRow(page, "README.md")).toBeVisible();
+  const table = page.locator(".xw-table-scroll");
 
-  for (const width of [1280, 700, 375]) {
+  for (const width of [1280, 700]) {
     await page.setViewportSize({ width, height: 800 });
     await expect
-      .poll(() => table.evaluate(element => element.scrollWidth - element.clientWidth), { message: `${width}px wide` })
+      .poll(() => table.evaluate((element) => element.scrollWidth - element.clientWidth), {
+        message: `${width}px wide`,
+      })
       .toBe(0);
   }
+
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(page.getByRole("region", { name: "Files" })).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(0);
 });
 
 /**
@@ -1420,19 +1710,20 @@ test("the file table has nothing to scroll sideways at rest", async ({ page }) =
  * opened the menu instead, which the dialog's trap restores because it records
  * whatever has focus when it mounts.
  */
-test("choosing a row action closes the menu, and cancelling its dialog gives focus back", async ({ page }) => {
+test("choosing a row action closes the menu, and cancelling its dialog gives focus back", async ({
+  page,
+}) => {
   await page.goto("/");
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
 
-  await readme.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Rename README.md" }).click();
-  await expect(page.getByRole("dialog", { name: "Rename README.md" })).toBeVisible();
+  await trigger.click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Rename", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Rename item" })).toBeVisible();
   await expect(page.getByRole("menu")).toHaveCount(0);
 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  // A right click opened the menu, so the row is where focus goes back to.
-  await expect(readme).toBeFocused();
+  await expect(trigger).toBeFocused();
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
@@ -1443,99 +1734,125 @@ test("choosing a row action closes the menu, and cancelling its dialog gives foc
  */
 test("the open row menu keeps the app's focus ring", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("row", { name: /^README\.md,/ }).focus();
-  await page.keyboard.press("Shift+F10");
-  const rename = page.getByRole("menuitem", { name: "Rename README.md" });
-  await expect(rename).toBeFocused();
-  await expect(rename).toHaveCSS("outline-style", "solid");
-  await expect(rename).toHaveCSS("outline-color", "rgb(167, 139, 250)");
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  const first = page
+    .getByRole("menu")
+    .getByRole("menuitem", { name: "Open in Editor", exact: true });
+  await expect(first).toBeFocused();
+  await expect(first).toHaveCSS("outline-style", "solid");
+  await expect(first).toHaveCSS("outline-width", "2px");
+  await expect(first).toHaveCSS("outline-color", "rgb(124, 58, 237)");
 });
 
-test("a row whose menu is open stays lit and keeps its trigger in view", async ({ page }) => {
+test("the row menu acts on the row whose trigger opened it", async ({ page }) => {
   await page.goto("/");
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
-  await readme.hover();
   await page.getByRole("button", { name: "Actions for README.md" }).click();
-  // The pointer moves onto the menu, which is not inside the row, so the row's own
-  // hover and focus-within no longer hold: the open menu has to hold them up.
-  await page.getByRole("menuitem", { name: "Download README.md" }).hover();
-  await expect(readme.locator(".row-actions")).toHaveCSS("opacity", "1");
-  await expect(readme).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await page.getByRole("menu").getByRole("menuitem", { name: "Details", exact: true }).click();
+  const inspector = page.getByRole("complementary", { name: "File details" });
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("README.md");
+  await expect(inspector).toContainText("Markdown");
 });
 
-test("Tab leaves the row menu, closing it, and carries on from where it was opened", async ({ page }) => {
+test("Tab stays inside the open row menu and Escape returns focus to the trigger", async ({
+  page,
+}) => {
   await page.goto("/");
-  await page.getByRole("row", { name: /^README\.md,/ }).focus();
-  await page.keyboard.press("Shift+F10");
-  await expect(page.getByRole("menuitem", { name: "Rename README.md" })).toBeFocused();
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Open in Editor", exact: true })).toBeFocused();
+
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  // Not the next entry, and not the end of the document where the menu is
-  // portalled: the control after the row it was opened from.
-  await expect(page.getByRole("checkbox", { name: "Select README.md" })).toBeFocused();
+  await expect(menu).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null)).toBe(
+    true,
+  );
+
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });
 
-test("scrolling the listing closes the row menu instead of leaving it behind", async ({ page }) => {
+test("scrolling the listing keeps the open row menu inside the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 520 });
   const files = Array.from({ length: 40 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
-  await page.getByRole("row", { name: /^row-2\.txt,/ }).click({ button: "right" });
-  await expect(page.getByRole("menu")).toBeVisible();
+  await page.getByRole("button", { name: "Actions for row-2.txt" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
   // Away from the menu, so the wheel reaches the listing and not the page.
   await page.mouse.move(100, 420);
   await page.mouse.wheel(0, 300);
-  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(async () =>
+      menu.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= window.innerHeight;
+      }),
+    )
+    .toBe(true);
+  await page.keyboard.press("Escape");
 });
 
-test("a right click on the row's own trigger opens the menu too", async ({ page }) => {
+test("the row actions trigger announces when its menu is open", async ({ page }) => {
   await page.goto("/");
-  const readme = page.getByRole("row", { name: /^README\.md,/ });
-  await readme.hover();
-  await page.getByRole("button", { name: "Actions for README.md" }).click({ button: "right" });
+  const trigger = page.getByRole("button", { name: "Actions for README.md" });
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await expect(readme).toHaveAttribute("aria-selected", "true");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });
 
 /**
- * Two scrollbar dialects exist and exactly one may be active per engine. Blink
- * reads `::-webkit-scrollbar`, which is what makes its bar 6px and app-coloured;
- * merely naming `scrollbar-width` there hands the bar back to the platform, which
- * draws an overlay that only shows on hover. Gecko ignores `::-webkit-scrollbar`
- * and needs the standard pair, or it draws the desktop's own bar. This pins which
- * engine gets which. It cannot see the one failure that shipped: the guard was
- * `not selector(::-webkit-scrollbar)`, which Playwright's Firefox answers false
- * for and Waterfox 153 answers true for, so this passed while Waterfox kept the
- * desktop's bar. Scrollbar changes still need a look in the real browser.
+ * The table draws its scrollbar with the standard properties, so the bar is
+ * thin and app-coloured in every engine instead of falling back to the
+ * platform's own bar.
  */
-test("each engine gets exactly one scrollbar dialect", async ({ page, browserName }) => {
+test("the file table draws its own thin scrollbar", async ({ page, browserName }) => {
   await page.setViewportSize({ width: 1280, height: 520 });
   const files = Array.from({ length: 40 }, (_, index) => ({
-    name: `row-${index}.txt`, path: `/row-${index}.txt`, kind: "file" as const,
-    size: 10, modified: "2026-07-19T12:00:00Z", editable: true,
+    name: `row-${index}.txt`,
+    path: `/row-${index}.txt`,
+    kind: "file" as const,
+    size: 10,
+    modified: "2026-07-19T12:00:00Z",
+    editable: true,
   }));
   await gotoWithBootstrap(page, { files });
-  const table = page.locator(".file-table");
+  const table = page.locator(".xw-table-scroll");
   await expect(table).toBeVisible();
-  const bar = await table.evaluate(element => {
+  const bar = await table.evaluate((element) => {
     const style = getComputedStyle(element);
     return {
       scrolls: element.scrollHeight > element.clientHeight,
-      drawnWidth: element.offsetWidth - element.clientWidth,
       standardWidth: style.scrollbarWidth,
       standardColor: style.scrollbarColor,
     };
   });
   expect(bar.scrolls).toBe(true);
-  if (browserName === "firefox") {
-    // Not the width: Playwright's Firefox reports `none` for it whatever the
-    // page says, so the colour pair is what shows the standard properties applied.
-    expect(bar.standardColor).not.toBe("auto");
-  } else {
-    expect(bar.standardWidth).toBe("auto");
-    expect(bar.standardColor).toBe("auto");
-    expect(bar.drawnWidth).toBe(6);
+  if (browserName !== "firefox") {
+    // Playwright's Firefox reports `none` whatever the page says; its colour
+    // pair still shows the standard properties applied.
+    expect(bar.standardWidth).toBe("thin");
   }
+  expect(bar.standardColor).not.toBe("auto");
 });

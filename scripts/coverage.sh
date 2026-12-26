@@ -37,7 +37,7 @@ run_coverage() {
 run_coverage target/coverage-default.json
 run_coverage target/coverage-ldap.json --features ldap
 
-node scripts/coverage-union.mjs \
+bun scripts/coverage-union.mjs \
   target/coverage-default.json target/coverage-ldap.json \
   --root "$ROOT" \
   --min-lines "$MIN_LINES" --min-branches "$MIN_BRANCHES" \

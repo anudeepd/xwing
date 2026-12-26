@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// Vite is used only as the JavaScript AST parser for V8-to-Istanbul conversion.
 import { parseAstAsync } from "vite";
 import { convert } from "ast-v8-to-istanbul";
 import coverage from "istanbul-lib-coverage";
@@ -66,5 +67,5 @@ if (kept.length === 0) {
       "The server used by Playwright must embed the coverage build in assets/static/assets.",
   );
 }
-writeFileSync(output, kept.map(block => `${block.trimEnd()}\nend_of_record\n`).join(""));
+writeFileSync(output, kept.map((block) => `${block.trimEnd()}\nend_of_record\n`).join(""));
 writeFileSync(`${output}.json`, JSON.stringify(coverageMap.toJSON()));

@@ -548,6 +548,10 @@ async fn test_request(addr: std::net::SocketAddr, payload: &[u8]) -> String {
     String::from_utf8_lossy(&response).into_owned()
 }
 
+fn server_metrics() -> std::sync::Arc<xwing::metrics::Metrics> {
+    std::sync::Arc::new(xwing::metrics::Metrics::default())
+}
+
 #[tokio::test]
 async fn server_serves_and_drains_in_process() {
     let listener = test_listener().await;
@@ -559,6 +563,7 @@ async fn server_serves_and_drains_in_process() {
         rx,
         Duration::from_secs(1),
         0,
+        server_metrics(),
     ));
     let response = test_request(
         addr,
@@ -580,7 +585,14 @@ async fn server_skips_accepting_when_shutdown_is_ready() {
     let (_tx, rx) = tokio::sync::watch::channel(true);
     tokio::time::timeout(
         Duration::from_secs(3),
-        xwing::server::serve_with(listener, test_router(), rx, Duration::from_millis(1), 0),
+        xwing::server::serve_with(
+            listener,
+            test_router(),
+            rx,
+            Duration::from_millis(1),
+            0,
+            server_metrics(),
+        ),
     )
     .await
     .unwrap();
@@ -597,6 +609,7 @@ async fn server_retries_after_an_accept_failure() {
         rx,
         Duration::from_secs(1),
         1,
+        server_metrics(),
     ));
     tokio::time::sleep(Duration::from_millis(50)).await;
     let response = test_request(
@@ -624,6 +637,7 @@ async fn server_drains_an_idle_connection() {
         rx,
         Duration::from_millis(1),
         0,
+        server_metrics(),
     ));
     let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
     client
@@ -651,6 +665,7 @@ async fn server_logs_malformed_requests() {
         rx,
         Duration::from_secs(1),
         0,
+        server_metrics(),
     ));
     let response = test_request(addr, b"not http at all\r\n\r\n").await;
     assert!(!response.contains("200"));
@@ -667,7 +682,7 @@ async fn server_wrapper_returns_when_shutdown_is_ready() {
     let (_tx, rx) = tokio::sync::watch::channel(true);
     tokio::time::timeout(
         Duration::from_secs(3),
-        xwing::server::serve(listener, test_router(), rx),
+        xwing::server::serve(listener, test_router(), rx, server_metrics()),
     )
     .await
     .unwrap();
@@ -684,7 +699,7 @@ async fn state_renders_error_pages_and_login_fallbacks() {
     let ok = xwing::error::AppError::message(axum::http::StatusCode::OK, "detail");
     assert!(
         state
-            .render_error_page(axum::http::StatusCode::OK, &ok)
+            .render_error_page(axum::http::StatusCode::OK, &ok, "")
             .unwrap()
             .contains("X-wing")
     );
@@ -695,7 +710,7 @@ async fn state_renders_error_pages_and_login_fallbacks() {
         let error = xwing::error::AppError::message(status, "specific detail");
         assert!(
             state
-                .render_error_page(status, &error)
+                .render_error_page(status, &error, "")
                 .unwrap()
                 .contains("specific detail")
         );

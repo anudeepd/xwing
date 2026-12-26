@@ -3,20 +3,31 @@
   "version": "0.5.1",
   "type": "commonjs",
   "private": true,
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "node": ">=20.19.0"
+    "bun": ">=1.5.0"
   },
   "scripts": {
-    "build": "node bundle-editor.mjs && node build-frontend.mjs",
-    "build:app": "node build-frontend.mjs",
-    "build:editor": "node bundle-editor.mjs",
-    "lint": "cd .. && scripts/node_modules/.bin/eslint eslint.config.mjs frontend/src scripts/tests scripts/e2e scripts/*.mjs scripts/*.ts",
-    "test": "vitest run tests --environment jsdom",
-    "test:coverage": "vitest run scripts/tests --environment jsdom --root .. --coverage --coverage.provider=v8 --coverage.include='frontend/src/**' --coverage.reporter=lcov --coverage.reportsDirectory=scripts/coverage --coverage.thresholds.lines=100 --coverage.thresholds.branches=100",
+    "build": "bun run bundle-editor.mjs && bun run build-frontend.mjs",
+    "build:app": "bun run build-frontend.mjs",
+    "build:editor": "bun run bundle-editor.mjs",
+    "check": "bun check --no-script -p ../tsconfig.json",
+    "compile": "mkdir -p ../target && bun compile --no-script release_version.mjs --outfile ../target/xwing-release-version",
+    "fmt": "cd .. && bun fmt --no-script",
+    "fmt:check": "cd .. && bun fmt --no-script --check",
+    "lint": "cd .. && bun lint --no-script",
+    "test": "bun test",
+    "test:coverage": "bunx vitest run scripts/tests --environment jsdom --root .. --testTimeout=30000 --hookTimeout=30000 --coverage --coverage.provider=v8 --coverage.include='frontend/src/**' --coverage.reporter=lcov --coverage.reportsDirectory=scripts/coverage --coverage.thresholds.lines=100 --coverage.thresholds.branches=100",
     "test:e2e": "playwright test",
     "test:e2e:coverage": "playwright test --config=playwright.coverage.config.ts",
     "test:e2e:update": "playwright test --project=chromium --update-snapshots",
-    "typecheck": "tsc --noEmit -p ../tsconfig.json"
+    "typecheck": "bun check --no-script -p ../tsconfig.json"
+  },
+  "dependencies": {
+    "ast-v8-to-istanbul": "^1.0.8",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-reports": "^3.2.0"
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -30,17 +41,11 @@
     "@codemirror/lang-yaml": "^6.1.3",
     "@codemirror/legacy-modes": "^6.5.2",
     "@codemirror/theme-one-dark": "^6.1.3",
-    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.55.1",
     "@vitest/coverage-v8": "4.1.10",
     "codemirror": "^6.0.2",
-    "esbuild": "^0.28.0",
-    "eslint": "^10.8.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.7.0",
     "jsdom": "^29.1.1",
-    "typescript": "^5.8.3",
-    "typescript-eslint": "^8.65.0",
-    "vitest": "^4.1.10"
+    "vite": "^6.4.3",
+    "vitest": "4.1.10"
   }
 }

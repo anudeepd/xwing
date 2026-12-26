@@ -1,11 +1,9 @@
-# Frontend bundle build tooling (node_modules kept local, bundles committed)
+# Frontend bundle build tooling (Bun; node_modules kept local, lockfiles committed)
 # Generated assets: edit source in frontend/src/, rebuild, commit output
 node_modules/
 package-lock.json
 scripts/node_modules/
 frontend/node_modules/
-!scripts/package-lock.json
-!frontend/package-lock.json
 # Test coverage reports.
 coverage/
 coverage-e2e/

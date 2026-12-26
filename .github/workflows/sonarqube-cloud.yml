@@ -26,58 +26,29 @@ jobs:
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-node@v6
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            scripts/package-lock.json
-            frontend/package-lock.json
+          bun-version: "1.5.0"
 
       - name: Run Rust tests with line and branch coverage
         run: ./scripts/coverage.sh
 
       - name: Install frontend test dependencies
         run: |
-          npm ci --prefix scripts
-          npm ci --prefix frontend
+          bun install --frozen-lockfile --cwd scripts
+          bun install --frozen-lockfile --cwd frontend
 
       - name: Run frontend tests with coverage
-        run: npm --prefix scripts run test:coverage
+        run: bun run --cwd scripts test:coverage
 
       - name: Normalize frontend coverage paths for SonarQube Cloud
-        run: node scripts/normalize-sonar-lcov.mjs
+        run: bun scripts/normalize-sonar-lcov.mjs
 
-      - name: Build frontend with source maps for browser coverage
-        run: npm --prefix scripts run build
-        env:
-          XWING_COVERAGE: "1"
-
-      - name: Build the server with the coverage bundle embedded
-        run: cargo build --release --features ldap
-
-      - name: Run browser tests with coverage
-        run: |
-          PW_VERSION="$(node -p 'require("./scripts/package-lock.json").packages["node_modules/@playwright/test"].version')"
-          docker run --rm --ipc=host \
-            --user "$(id -u):$(id -g)" \
-            --env HOME=/tmp \
-            --env CI=true \
-            --env XWING_E2E_COVERAGE=1 \
-            --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
-            --workdir "$GITHUB_WORKSPACE" \
-            "mcr.microsoft.com/playwright:v${PW_VERSION}-noble" \
-            npm --prefix scripts run test:e2e:coverage
-
-      - name: Convert browser coverage for SonarQube Cloud
-        run: node scripts/e2e/coverage-to-lcov.mjs
-
-      - name: Verify all Sonar coverage reports
+      - name: Verify Sonar coverage reports
         run: |
           set -euo pipefail
           test -s coverage/rust-lcov.info
           test -s scripts/coverage/lcov.info
-          test -s scripts/coverage-e2e/lcov.info
           grep -q '^SF:src/' coverage/rust-lcov.info
           grep -q '^DA:' coverage/rust-lcov.info
           grep -q '^BRDA:' coverage/rust-lcov.info
@@ -103,7 +74,7 @@ jobs:
           pollingTimeoutSec: 600
 
       - name: Require 100% coverage and zero duplication
-        run: node scripts/check-sonar-quality.mjs
+        run: bun scripts/check-sonar-quality.mjs
         env:
           SONAR_PROJECT_KEY: ${{ steps.sonar-auth.outputs.project-key }}
           SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}

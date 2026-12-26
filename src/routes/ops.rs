@@ -88,13 +88,11 @@ pub async fn handle_put(
     if is_sensitive_path(&state.settings.root_dir, &resolved.path) {
         return Err(AppError::forbidden("Forbidden: sensitive file"));
     }
-    if tokio::fs::metadata(&resolved.path)
-        .await
-        .map(|metadata| metadata.is_dir())
-        .unwrap_or(false)
-    {
+    let existing = tokio::fs::metadata(&resolved.path).await.ok();
+    if existing.as_ref().is_some_and(|metadata| metadata.is_dir()) {
         return Err(AppError::conflict("Is a directory"));
     }
+    let existed = existing.is_some();
     let expected_length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
@@ -187,10 +185,11 @@ pub async fn handle_put(
     .await;
     match result {
         Ok(written) => {
+            let action = if existed { "edit" } else { "upload" };
             semantic_audit(
                 state,
                 meta,
-                "upload",
+                action,
                 &resolved.rel,
                 Some(json!({"bytes": written})),
                 204,
@@ -1031,6 +1030,77 @@ mod tests {
             .unwrap();
             assert_eq!(mode(&fx.root.join("mode.txt")), 0o600);
         }
+    }
+
+    #[tokio::test]
+    async fn put_records_edit_action_separately_from_upload() {
+        let fx = audited_fixture();
+        std::fs::write(fx.root.join("edited.txt"), b"before").unwrap();
+        let edit_path = resolve_path(&fx.state, "/edited.txt");
+        let response = handle_put(
+            &fx.state,
+            &admin(),
+            &edit_path,
+            &headers(&[("content-length", "6")]),
+            Body::from("edited"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let upload_path = resolve_path(&fx.state, "/uploaded.txt");
+        let response = handle_put(
+            &fx.state,
+            &admin(),
+            &upload_path,
+            &headers(&[("content-length", "8")]),
+            Body::from("uploaded"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+        let db = fx.state.settings.audit_db.clone().expect("audit database");
+        let events = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let events = crate::audit::list_events(
+                    db.clone(),
+                    crate::audit::ActivityQuery {
+                        username: None,
+                        since: None,
+                        scope: "file",
+                        limit: 20,
+                    },
+                )
+                .await
+                .unwrap();
+                if events.as_array().is_some_and(|items| items.len() >= 2) {
+                    break events;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let mut records: Vec<(String, String)> = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| {
+                (
+                    event["method"].as_str().unwrap().to_string(),
+                    event["path"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        records.sort();
+        assert_eq!(
+            records,
+            vec![
+                ("edit".to_string(), "/edited.txt".to_string()),
+                ("upload".to_string(), "/uploaded.txt".to_string()),
+            ]
+        );
     }
 
     #[cfg(unix)]

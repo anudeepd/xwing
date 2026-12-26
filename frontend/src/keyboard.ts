@@ -10,7 +10,11 @@ import { trapFocus } from "./focus-trap";
  * `shouldRestoreFocus` is asked at teardown; answer false when the action that
  * closed the modal is about to put focus somewhere of its own.
  */
-export function useModalFocus<T extends HTMLElement>(onDismiss: () => void, dismissible = true, shouldRestoreFocus?: () => boolean): RefObject<T | null> {
+export function useModalFocus<T extends HTMLElement>(
+  onDismiss: () => void,
+  dismissible = true,
+  shouldRestoreFocus?: () => boolean,
+): RefObject<T | null> {
   const root = useRef<T>(null);
   const dismiss = useRef(onDismiss);
   const canDismiss = useRef(dismissible);
@@ -23,7 +27,9 @@ export function useModalFocus<T extends HTMLElement>(onDismiss: () => void, dism
     const modalRoot = root.current;
     if (!modalRoot) return;
     return trapFocus(modalRoot, {
-      onEscape: () => { if (canDismiss.current) dismiss.current(); },
+      onEscape: () => {
+        if (canDismiss.current) dismiss.current();
+      },
       shouldRestore: () => restore.current?.() ?? true,
     });
   }, []);

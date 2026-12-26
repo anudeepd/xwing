@@ -1,7 +1,4 @@
-const PANEL =
-  "boot-error h-full flex flex-col items-center justify-center gap-2 bg-xw-bg text-xw-muted font-sans " +
-  "[&_strong]:text-xw-text [&_button]:mt-2 [&_button]:px-3 [&_button]:py-2 [&_button]:border [&_button]:border-solid " +
-  "[&_button]:border-xw-line-hi [&_button]:rounded-md [&_button]:bg-xw-raised [&_button]:text-xw-text";
+const PANEL = "boot-error";
 
 /** Render the shell that replaces the app when startup data cannot be parsed.
  *  The reload action uses a listener because `script-src 'self'` blocks inline

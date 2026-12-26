@@ -1,7 +1,7 @@
 // Optional browser smoke for a running xwing-rs instance.
 //
 // PLAYWRIGHT_PATH=/path/to/playwright/index.mjs \
-//   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice node scripts/ui-smoke.mjs
+//   BASE_URL=http://127.0.0.1:8991 SMOKE_USER=alice bun scripts/ui-smoke.mjs
 //
 // The script expects an existing hello.txt for the editor check and an admin
 // user. Set SMOKE_UPLOAD=1 when SMOKE_USER has write permission to also upload

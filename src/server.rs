@@ -21,13 +21,19 @@ use tokio::task::JoinSet;
 use tower::ServiceExt;
 use tracing::{debug, warn};
 
+use crate::metrics::{ConnectionGuard, Metrics};
 use crate::sendfile::{SendfileSlot, SendfileStream};
 
-const MAX_CONNECTIONS: usize = 16_384;
+pub(crate) const MAX_CONNECTIONS: usize = 16_384;
 const GRACEFUL_DRAIN: Duration = Duration::from_secs(60);
 
-pub async fn serve(listener: TcpListener, router: Router, shutdown: watch::Receiver<bool>) {
-    serve_with(listener, router, shutdown, GRACEFUL_DRAIN, 0).await;
+pub async fn serve(
+    listener: TcpListener,
+    router: Router,
+    shutdown: watch::Receiver<bool>,
+    metrics: Arc<Metrics>,
+) {
+    serve_with(listener, router, shutdown, GRACEFUL_DRAIN, 0, metrics).await;
 }
 
 /// Accept loop with explicit tuning knobs for deterministic socket tests.
@@ -42,6 +48,7 @@ pub async fn serve_with(
     mut shutdown: watch::Receiver<bool>,
     graceful_drain: Duration,
     mut accept_failures: usize,
+    metrics: Arc<Metrics>,
 ) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -66,8 +73,10 @@ pub async fn serve_with(
                 let slot = Arc::new(SendfileSlot::new());
                 let router = router.clone();
                 let mut connection_shutdown = shutdown.clone();
+                let connection_guard = ConnectionGuard::new(metrics.clone());
                 tasks.spawn(async move {
                     let _permit = permit;
+                    let _connection_guard = connection_guard;
                     serve_connection(
                         stream,
                         peer,
@@ -156,6 +165,10 @@ mod tests {
         TcpListener::bind("127.0.0.1:0").await.unwrap()
     }
 
+    fn metrics() -> Arc<Metrics> {
+        Arc::new(Metrics::default())
+    }
+
     async fn request(addr: SocketAddr, payload: &[u8]) -> String {
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         stream.write_all(payload).await.unwrap();
@@ -175,6 +188,7 @@ mod tests {
             rx,
             Duration::from_secs(1),
             0,
+            metrics(),
         ));
         let response = request(
             addr,
@@ -196,7 +210,14 @@ mod tests {
         let (_tx, rx) = watch::channel(true);
         tokio::time::timeout(
             Duration::from_secs(3),
-            serve_with(listener, router(), rx, Duration::from_millis(1), 0),
+            serve_with(
+                listener,
+                router(),
+                rx,
+                Duration::from_millis(1),
+                0,
+                metrics(),
+            ),
         )
         .await
         .unwrap();
@@ -213,6 +234,7 @@ mod tests {
             rx,
             Duration::from_secs(1),
             1,
+            metrics(),
         ));
         tokio::time::sleep(Duration::from_millis(50)).await;
         let response = request(
@@ -239,6 +261,7 @@ mod tests {
             rx,
             Duration::from_millis(1),
             0,
+            metrics(),
         ));
         let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
         client
@@ -266,6 +289,7 @@ mod tests {
             rx,
             Duration::from_secs(1),
             0,
+            metrics(),
         ));
         let response = request(addr, b"not http at all\r\n\r\n").await;
         assert!(!response.contains("200"));
@@ -280,8 +304,11 @@ mod tests {
     async fn serve_wrapper_returns_when_shutdown_is_ready() {
         let listener = listener().await;
         let (_tx, rx) = watch::channel(true);
-        tokio::time::timeout(Duration::from_secs(3), serve(listener, router(), rx))
-            .await
-            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            serve(listener, router(), rx, metrics()),
+        )
+        .await
+        .unwrap();
     }
 }

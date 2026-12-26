@@ -14,7 +14,7 @@
  */
 
 /** Directory entries are reported through the non-standard File System API. */
-const ENTRY_ACCESSOR = 'webkitGetAsEntry';
+const ENTRY_ACCESSOR = "webkitGetAsEntry";
 
 /**
  * @typedef {object} DroppedEntry
@@ -40,7 +40,7 @@ export async function collectDroppedEntries(dataTransfer) {
 
   for (const root of roots) {
     if (root.entry) {
-      await walk(root.entry, '', entries, () => {
+      await walk(root.entry, "", entries, () => {
         skipped += 1;
       });
     } else if (root.file) {
@@ -52,7 +52,7 @@ export async function collectDroppedEntries(dataTransfer) {
   if (
     entries.length === 0 &&
     skipped > 0 &&
-    roots.every(root => !root.entry?.isDirectory) &&
+    roots.every((root) => !root.entry?.isDirectory) &&
     fallbackFiles.length > 0
   ) {
     for (const file of fallbackFiles) {
@@ -74,10 +74,10 @@ function takeRoots(dataTransfer) {
   const items = dataTransfer && dataTransfer.items ? Array.from(dataTransfer.items) : [];
   for (const item of items) {
     // Enterprise extensions (DLP, Menlo, ForcePoint) can leave null slots.
-    if (!item || item.kind !== 'file') continue;
+    if (!item || item.kind !== "file") continue;
     let entry = null;
     try {
-      entry = typeof item[ENTRY_ACCESSOR] === 'function' ? item[ENTRY_ACCESSOR]() : null;
+      entry = typeof item[ENTRY_ACCESSOR] === "function" ? item[ENTRY_ACCESSOR]() : null;
     } catch {
       // An extension can make the accessor throw; fall back to the file slot.
     }
@@ -85,19 +85,19 @@ function takeRoots(dataTransfer) {
       roots.push({ entry, file: null });
       continue;
     }
-    const file = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
-    roots.push({ entry: null, file: file && typeof file.name === 'string' ? file : null });
+    const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
+    roots.push({ entry: null, file: file && typeof file.name === "string" ? file : null });
   }
   // A content script can leave a placeholder item that has no entry and no
   // file while the FileList still has the real file. Only treat the item
   // snapshot as usable when at least one slot can actually produce a file.
-  if (roots.some(root => root.file || root.entry?.isFile || root.entry?.isDirectory)) {
+  if (roots.some((root) => root.file || root.entry?.isFile || root.entry?.isDirectory)) {
     return roots;
   }
 
   const files = dataTransfer && dataTransfer.files ? Array.from(dataTransfer.files) : [];
   for (const file of files) {
-    if (file && typeof file.name === 'string') roots.push({ entry: null, file });
+    if (file && typeof file.name === "string") roots.push({ entry: null, file });
   }
   return roots;
 }
@@ -110,7 +110,7 @@ function takeRoots(dataTransfer) {
  */
 function takeFiles(dataTransfer) {
   const files = dataTransfer && dataTransfer.files ? Array.from(dataTransfer.files) : [];
-  return files.filter(file => file && typeof file.name === 'string');
+  return files.filter((file) => file && typeof file.name === "string");
 }
 
 /**
@@ -142,10 +142,10 @@ async function walk(entry, prefix, out, onSkipped) {
 
 /** @param {any} entry @returns {Promise<File | null>} */
 function readFile(entry) {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     try {
       entry.file(
-        file => resolve(file),
+        (file) => resolve(file),
         () => resolve(null),
       );
     } catch {
@@ -162,7 +162,7 @@ function readFile(entry) {
  * @returns {Promise<any[] | null>} null when the directory could not be read
  */
 function readAll(entry) {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     let reader;
     try {
       reader = entry.createReader();
@@ -173,8 +173,8 @@ function readAll(entry) {
     const found = [];
     const readBatch = () => {
       reader.readEntries(
-        batch => {
-          const children = (batch || []).filter(child => child);
+        (batch) => {
+          const children = (batch || []).filter((child) => child);
           if (children.length === 0) {
             resolve(found);
             return;

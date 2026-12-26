@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
@@ -22,11 +23,13 @@ pub struct Inner {
     pub audit: AuditStore,
     #[cfg(feature = "ldap")]
     pub auth: Option<ldapgate::AuthState>,
-    pub metrics: Metrics,
+    pub metrics: Arc<Metrics>,
     pub templates: minijinja::Environment<'static>,
     pub zip_slots: Arc<Semaphore>,
     pub diagnostics: Mutex<VecDeque<serde_json::Value>>,
     pub storage_cache: Mutex<Option<(Instant, serde_json::Value)>>,
+    pub storage_refresh: tokio::sync::Mutex<()>,
+    pub storage_refreshing: AtomicBool,
     pub started_unix: u64,
 }
 
@@ -80,11 +83,13 @@ impl AppState {
                 audit,
                 #[cfg(feature = "ldap")]
                 auth,
-                metrics: Metrics::default(),
+                metrics: Arc::new(Metrics::default()),
                 templates: crate::templates::environment(),
                 zip_slots: Arc::new(Semaphore::new(1)),
                 diagnostics: Mutex::new(VecDeque::with_capacity(50)),
                 storage_cache: Mutex::new(None),
+                storage_refresh: tokio::sync::Mutex::new(()),
+                storage_refreshing: AtomicBool::new(false),
                 started_unix,
             }),
         })
@@ -94,6 +99,7 @@ impl AppState {
         &self,
         status: axum::http::StatusCode,
         error: &crate::error::AppError,
+        csp_nonce: &str,
     ) -> AppResult<String> {
         let (title, message) = crate::error::error_copy(status);
         let message = if error.status.is_client_error() || error.status.is_server_error() {
@@ -101,7 +107,14 @@ impl AppState {
         } else {
             message.to_string()
         };
-        crate::templates::render_error(&self.templates, title, &message, error.technical.as_ref())
+        crate::templates::render_error_with_status(
+            &self.templates,
+            Some(status.as_u16()),
+            title,
+            &message,
+            error.technical.as_ref(),
+            csp_nonce,
+        )
     }
 }
 
@@ -165,7 +178,7 @@ mod tests {
         settings.validate().unwrap();
         let state = AppState::new(settings).unwrap();
         let error = crate::error::AppError::message(StatusCode::OK, "detail");
-        let page = state.render_error_page(StatusCode::OK, &error).unwrap();
+        let page = state.render_error_page(StatusCode::OK, &error, "").unwrap();
         assert!(page.contains("X-wing"));
     }
 
@@ -179,7 +192,7 @@ mod tests {
         let state = AppState::new(settings).unwrap();
         for status in [StatusCode::NOT_FOUND, StatusCode::INTERNAL_SERVER_ERROR] {
             let error = crate::error::AppError::message(status, "specific detail");
-            let page = state.render_error_page(status, &error).unwrap();
+            let page = state.render_error_page(status, &error, "").unwrap();
             assert!(page.contains("specific detail"));
         }
     }

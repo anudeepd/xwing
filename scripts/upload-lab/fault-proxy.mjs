@@ -44,7 +44,7 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    req.on("data", chunk => {
+    req.on("data", (chunk) => {
       size += chunk.length;
       if (size > 2 * 1024 * 1024) {
         reject(new Error("control body too large"));
@@ -62,10 +62,7 @@ export function applyFaults(config, req, path) {
   const upload = path.includes(config.uploadPath);
   if (!upload) return null;
   const contentType = String(req.headers["content-type"] || "");
-  if (
-    config.dropContentTypePrefix &&
-    contentType.startsWith(config.dropContentTypePrefix)
-  ) {
+  if (config.dropContentTypePrefix && contentType.startsWith(config.dropContentTypePrefix)) {
     return { kind: "drop", reason: `content-type ${config.dropContentTypePrefix}` };
   }
   if (config.dropMethod && req.method === config.dropMethod) {
@@ -104,7 +101,7 @@ export function createFaultProxy({ upstream = DEFAULT_UPSTREAM } = {}) {
   config.upstream = { ...upstream };
   const events = [];
 
-  const record = event => {
+  const record = (event) => {
     events.push({ at: Date.now(), ...event });
     if (events.length > 500) events.shift();
   };
@@ -211,7 +208,7 @@ export function createFaultProxy({ upstream = DEFAULT_UPSTREAM } = {}) {
             "x-lab-proxy": "fault-proxy",
           },
         },
-        upstreamRes => {
+        (upstreamRes) => {
           record({
             type: "response",
             method: req.method,
@@ -226,7 +223,7 @@ export function createFaultProxy({ upstream = DEFAULT_UPSTREAM } = {}) {
           else finish();
         },
       );
-      upstreamReq.on("error", error => {
+      upstreamReq.on("error", (error) => {
         record({ type: "upstream-error", path, error: String(error) });
         if (!res.headersSent) {
           res.writeHead(502, { "content-type": "text/plain" });
@@ -265,7 +262,7 @@ export function createFaultProxy({ upstream = DEFAULT_UPSTREAM } = {}) {
       });
     },
     close() {
-      return new Promise(resolve => server.close(resolve));
+      return new Promise((resolve) => server.close(resolve));
     },
   };
 }

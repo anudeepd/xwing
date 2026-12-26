@@ -15,9 +15,7 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        ...(executablePath
-          ? { launchOptions: { executablePath } }
-          : { channel: "chromium" }),
+        ...(executablePath ? { launchOptions: { executablePath } } : { channel: "chromium" }),
       },
     },
   ],

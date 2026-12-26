@@ -41,10 +41,7 @@ function dirEntry(
     isDirectory: true,
     name,
     createReader: () => ({
-      readEntries: (
-        resolve: (entries: FakeEntry[]) => void,
-        reject?: (error: unknown) => void,
-      ) => {
+      readEntries: (resolve: (entries: FakeEntry[]) => void, reject?: (error: unknown) => void) => {
         if (fails) {
           reject?.(new Error("unreadable"));
           return;
@@ -61,7 +58,7 @@ function dataTransferFrom({
   entries = null,
   files = null,
 }: { entries?: (FakeEntry | null)[] | null; files?: File[] | null } = {}): DataTransfer {
-  const items: unknown[] = (entries ?? []).map(entry => ({
+  const items: unknown[] = (entries ?? []).map((entry) => ({
     kind: "file",
     webkitGetAsEntry: () => entry,
     getAsFile: () => null,
@@ -77,23 +74,18 @@ function dataTransferFrom({
 describe("collectDroppedEntries", () => {
   it("flattens a nested folder into uploadable paths", async () => {
     const tree = dirEntry("trip", [
-      [
-        fileEntry("notes.txt"),
-        dirEntry("photos", [[fileEntry("one.jpg"), fileEntry("two.jpg")]]),
-      ],
+      [fileEntry("notes.txt"), dirEntry("photos", [[fileEntry("one.jpg"), fileEntry("two.jpg")]])],
     ]);
 
-    const { entries, skipped } = await collectDroppedEntries(
-      dataTransferFrom({ entries: [tree] }),
-    );
+    const { entries, skipped } = await collectDroppedEntries(dataTransferFrom({ entries: [tree] }));
 
     expect(skipped).toBe(0);
-    expect(entries.map(entry => entry.relativePath)).toEqual([
+    expect(entries.map((entry) => entry.relativePath)).toEqual([
       "trip/notes.txt",
       "trip/photos/one.jpg",
       "trip/photos/two.jpg",
     ]);
-    expect(entries.every(entry => entry.file instanceof File)).toBe(true);
+    expect(entries.every((entry) => entry.file instanceof File)).toBe(true);
   });
 
   it("reads every batch of a large folder", async () => {
@@ -105,7 +97,7 @@ describe("collectDroppedEntries", () => {
     ]);
 
     const { entries } = await collectDroppedEntries(dataTransferFrom({ entries: [tree] }));
-    expect(entries.map(entry => entry.relativePath)).toEqual([
+    expect(entries.map((entry) => entry.relativePath)).toEqual([
       "many/a.txt",
       "many/b.txt",
       "many/c.txt",
@@ -116,7 +108,7 @@ describe("collectDroppedEntries", () => {
     const { entries } = await collectDroppedEntries(
       dataTransferFrom({ entries: [fileEntry("one.txt"), fileEntry("two.txt")] }),
     );
-    expect(entries.map(entry => entry.relativePath)).toEqual(["one.txt", "two.txt"]);
+    expect(entries.map((entry) => entry.relativePath)).toEqual(["one.txt", "two.txt"]);
   });
 
   it("reports an unreadable folder instead of uploading a stand-in", async () => {
@@ -132,14 +124,14 @@ describe("collectDroppedEntries", () => {
     (transfer as unknown as { items: unknown[] }).items.unshift(null, { kind: "string" });
 
     const { entries } = await collectDroppedEntries(transfer);
-    expect(entries.map(entry => entry.relativePath)).toEqual(["real.txt"]);
+    expect(entries.map((entry) => entry.relativePath)).toEqual(["real.txt"]);
   });
 
   it("falls back to dataTransfer.files when the File System API is absent", async () => {
     const { entries } = await collectDroppedEntries(
       dataTransferFrom({ files: [new File(["a"], "a.txt"), new File(["b"], "b.txt")] }),
     );
-    expect(entries.map(entry => entry.relativePath)).toEqual(["a.txt", "b.txt"]);
+    expect(entries.map((entry) => entry.relativePath)).toEqual(["a.txt", "b.txt"]);
   });
 
   it("returns nothing for an empty drop", async () => {
@@ -154,7 +146,7 @@ describe("collectDroppedEntries", () => {
     const { entries, skipped } = await collectDroppedEntries(
       dataTransferFrom({ entries: [null, fileEntry("real.txt")] }),
     );
-    expect(entries.map(entry => entry.relativePath)).toEqual(["real.txt"]);
+    expect(entries.map((entry) => entry.relativePath)).toEqual(["real.txt"]);
     expect(skipped).toBe(1);
   });
 
@@ -186,11 +178,15 @@ describe("collectDroppedEntries", () => {
 
   it("falls back to the file slot when an extension breaks the entry accessor", async () => {
     const transfer = {
-      items: [{
-        kind: "file",
-        webkitGetAsEntry: () => { throw new Error("blocked"); },
-        getAsFile: () => new File(["x"], "fallback.txt"),
-      }],
+      items: [
+        {
+          kind: "file",
+          webkitGetAsEntry: () => {
+            throw new Error("blocked");
+          },
+          getAsFile: () => new File(["x"], "fallback.txt"),
+        },
+      ],
       files: [],
     } as unknown as DataTransfer;
 
@@ -211,11 +207,13 @@ describe("collectDroppedEntries", () => {
 
   it("falls back to the FileList when every item slot is stripped", async () => {
     const transfer = {
-      items: [{
-        kind: "file",
-        webkitGetAsEntry: () => null,
-        getAsFile: () => null,
-      }],
+      items: [
+        {
+          kind: "file",
+          webkitGetAsEntry: () => null,
+          getAsFile: () => null,
+        },
+      ],
       files: [new File(["real"], "real.txt")],
     } as unknown as DataTransfer;
 
@@ -240,16 +238,21 @@ describe("collectDroppedEntries", () => {
       isFile: true,
       isDirectory: false,
       name: "throws.txt",
-      file: () => { throw new Error("unreadable"); },
+      file: () => {
+        throw new Error("unreadable");
+      },
     };
     const rejects = {
       isFile: true,
       isDirectory: false,
       name: "rejects.txt",
-      file: (_resolve: (file: File) => void, reject: (error: unknown) => void) => reject(new Error("unreadable")),
+      file: (_resolve: (file: File) => void, reject: (error: unknown) => void) =>
+        reject(new Error("unreadable")),
     };
 
-    await expect(collectDroppedEntries(dataTransferFrom({ entries: [throws, rejects] }))).resolves.toEqual({
+    await expect(
+      collectDroppedEntries(dataTransferFrom({ entries: [throws, rejects] })),
+    ).resolves.toEqual({
       entries: [],
       skipped: 2,
     });
@@ -265,11 +268,13 @@ describe("collectDroppedEntries", () => {
       },
     };
     const transfer = {
-      items: [{
-        kind: "file",
-        webkitGetAsEntry: () => blocked,
-        getAsFile: () => null,
-      }],
+      items: [
+        {
+          kind: "file",
+          webkitGetAsEntry: () => blocked,
+          getAsFile: () => null,
+        },
+      ],
       files: [new File(["real"], "blocked.txt")],
     } as unknown as DataTransfer;
 
@@ -324,7 +329,9 @@ describe("collectDroppedEntries", () => {
       isFile: false,
       isDirectory: true,
       name: "unreadable",
-      createReader: () => { throw new Error("blocked"); },
+      createReader: () => {
+        throw new Error("blocked");
+      },
     };
 
     await expect(collectDroppedEntries(dataTransferFrom({ entries: [entry] }))).resolves.toEqual({
@@ -351,7 +358,9 @@ describe("collectDroppedEntries", () => {
       }),
     };
 
-    await expect(collectDroppedEntries(dataTransferFrom({ entries: [entry] }))).resolves.toMatchObject({
+    await expect(
+      collectDroppedEntries(dataTransferFrom({ entries: [entry] })),
+    ).resolves.toMatchObject({
       entries: [{ relativePath: "partly-readable/one.txt" }],
       skipped: 0,
     });

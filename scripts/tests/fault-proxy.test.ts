@@ -35,7 +35,9 @@ describe("fault proxy matching", () => {
     expect(applyFaults(settings, request(), "/_upload/id/chunk")).toMatchObject({
       kind: "drop",
     });
-    expect(applyFaults(settings, request("POST", "application/json", 20), "/_upload/init")).toBeNull();
+    expect(
+      applyFaults(settings, request("POST", "application/json", 20), "/_upload/init"),
+    ).toBeNull();
   });
 
   it("drops only the configured path and method", () => {
@@ -49,17 +51,25 @@ describe("fault proxy matching", () => {
 
   it("rejects a body above the cap", () => {
     expect(
-      applyFaults(config({ maxBodyBytes: 1024 }), request("POST", "application/octet-stream", 2048), "/_upload/id/chunk"),
+      applyFaults(
+        config({ maxBodyBytes: 1024 }),
+        request("POST", "application/octet-stream", 2048),
+        "/_upload/id/chunk",
+      ),
     ).toMatchObject({ kind: "reject" });
     expect(
-      applyFaults(config({ maxBodyBytes: 1024 }), request("POST", "application/octet-stream", 1024), "/_upload/id/chunk"),
+      applyFaults(
+        config({ maxBodyBytes: 1024 }),
+        request("POST", "application/octet-stream", 1024),
+        "/_upload/id/chunk",
+      ),
     ).toBeNull();
   });
 
   it("can synthesize a login page or a custom status", () => {
-    expect(
-      applyFaults(config({ htmlStatus: 200 }), request(), "/_upload/id/chunk"),
-    ).toMatchObject({ kind: "html" });
+    expect(applyFaults(config({ htmlStatus: 200 }), request(), "/_upload/id/chunk")).toMatchObject({
+      kind: "html",
+    });
     expect(
       applyFaults(config({ rejectStatus: 503 }), request(), "/_upload/id/chunk"),
     ).toMatchObject({ kind: "reject" });

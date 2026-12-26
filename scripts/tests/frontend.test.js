@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 
-import { consumeHandover, createAuthSession, dismissBootCard, loginUrlForCurrentPage, markHandover } from "../../frontend/src/shared.js";
+import {
+  consumeHandover,
+  createAuthSession,
+  dismissBootCard,
+  loginUrlForCurrentPage,
+  markHandover,
+} from "../../frontend/src/shared.js";
 
 describe("shared auth helpers", () => {
   beforeEach(() => {
@@ -36,7 +42,7 @@ describe("shared auth helpers", () => {
           href: "http://xwing.local/private",
           assign,
         },
-        setTimeout: fn => fn(),
+        setTimeout: (fn) => fn(),
         clearTimeout: vi.fn(),
         addEventListener: vi.fn(),
       },
@@ -134,16 +140,17 @@ describe("cross-panel handover", () => {
 });
 
 describe("responsive file browser styles", () => {
-  it("keeps the live breakpoints for the file browser", () => {
+  it("keeps the live Mantine breakpoints and motion tokens for the file browser", () => {
     const stylesheet = readFileSync("../frontend/src/style.css", "utf8");
+    const theme = readFileSync("../frontend/src/theme.ts", "utf8");
     const app = readFileSync("../frontend/src/app.tsx", "utf8");
 
-    // The legacy 700px toolbar block was deleted with the rest of the dead CSS;
-    // the live layout collapses at 900px and 640px and the e2e suite asserts the
-    // rendered result (no horizontal overflow at 375px). The 900px collapse
-    // lives in Tailwind `max-[900px]:` utilities in the markup (there is no
-    // hand-written 900px block left in the stylesheet by design).
-    expect(app).toContain("max-[900px]");
-    expect(stylesheet).toContain("@media(max-width:640px)");
+    expect(theme).toContain('sm: "40em"');
+    expect(theme).toContain('md: "64em"');
+    expect(stylesheet).toContain("100dvh");
+    expect(stylesheet).toContain("safe-area-inset-bottom");
+    expect(stylesheet).toContain("@media (max-width: 63.99em)");
+    expect(stylesheet).toContain("@media (max-width: 39.99em)");
+    expect(app).toContain("AppProviders");
   });
 });
