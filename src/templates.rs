@@ -142,6 +142,16 @@ pub fn render_admin(
     )
 }
 
+#[cfg(feature = "ldap")]
+fn rendered_login_script(nonce: &str) -> String {
+    ldapgate::login_script(nonce)
+}
+
+#[cfg(not(feature = "ldap"))]
+fn rendered_login_script(_nonce: &str) -> String {
+    String::new()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_login(
     env: &Environment<'static>,
@@ -152,6 +162,7 @@ pub fn render_login(
     csrf_token: &str,
     csrf_nonce: &str,
 ) -> AppResult<String> {
+    let login_script = rendered_login_script(csrf_nonce);
     render(
         env,
         "login.html",
@@ -160,7 +171,7 @@ pub fn render_login(
             login_path,
             redirect,
             error => error.unwrap_or(""),
-            login_script => ldapgate::login_script(csrf_nonce),
+            login_script,
             csrf_token,
             csrf_nonce,
         },
@@ -283,6 +294,7 @@ mod tests {
         assert!(error.contains("No access"));
     }
 
+    #[cfg(feature = "ldap")]
     #[test]
     fn login_page_embeds_the_shared_submit_script() {
         let env = environment();
