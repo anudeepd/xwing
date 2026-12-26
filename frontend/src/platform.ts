@@ -4,9 +4,13 @@ interface UserAgentDataLike {
   platform?: string;
 }
 
+interface NavigatorWithUserAgentData extends Navigator {
+  userAgentData?: UserAgentDataLike;
+}
+
 export function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
-  const uaData = (navigator as Navigator & { userAgentData?: UserAgentDataLike }).userAgentData;
+  const uaData = (navigator as NavigatorWithUserAgentData).userAgentData;
   const source = uaData?.platform || navigator.platform || navigator.userAgent || "";
   return /mac|iphone|ipad|ipod/i.test(source);
 }

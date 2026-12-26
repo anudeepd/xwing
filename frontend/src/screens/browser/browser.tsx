@@ -796,13 +796,11 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     for (const item of newlyCompleted) completedUploads.current.add(item.id);
     if (!newlyCompleted.some((item) => item.destination === directory.path)) return;
     window.clearTimeout(autoRefreshTimer.current!);
-    autoRefreshTimer.current = window.setTimeout(
-      () => {
-        autoRefreshTimer.current = null;
-        void refetch();
-      },
-      prefersReducedMotion() ? 0 : 140,
-    );
+    const delay = prefersReducedMotion() ? 0 : 140;
+    autoRefreshTimer.current = window.setTimeout(() => {
+      autoRefreshTimer.current = null;
+      void refetch();
+    }, delay);
   }, [directory.path, upload.items, refetch]);
 
   useEffect(() => () => window.clearTimeout(autoRefreshTimer.current!), []);
@@ -1140,8 +1138,9 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       const added = keys.find((key) => !rowSelection[key]);
       if (added) selectionAnchor.current = added;
       else if (!keys.length) selectionAnchor.current = null;
-      else if (selectionAnchor.current && !next[selectionAnchor.current]) {
-        selectionAnchor.current = keys[keys.length - 1]!;
+      else {
+        const anchor = selectionAnchor.current;
+        if (anchor && !next[anchor]) selectionAnchor.current = keys[keys.length - 1]!;
       }
       const focus = added ?? (keys.length ? keys[keys.length - 1]! : null);
       if (focus) {

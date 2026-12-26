@@ -299,10 +299,13 @@ export function TrashView({
 
   const runConfirm = (): void => {
     if (!confirm) return;
-    if (confirm.kind === "delete") deleteMutation.mutate(confirm.transaction.transaction_id);
-    else if (confirm.kind === "restore") {
+    if (confirm.kind === "delete") {
+      deleteMutation.mutate(confirm.transaction.transaction_id);
+    }
+    if (confirm.kind === "restore") {
       restoreManyMutation.mutate(confirm.rows.map((transaction) => transaction.transaction_id));
-    } else emptyMutation.mutate();
+    }
+    if (confirm.kind === "empty") emptyMutation.mutate();
     setConfirm(null);
   };
 
