@@ -20,6 +20,7 @@ import {
   noteAuthActivity,
   redirectToLoginNow,
   resetAuthActivityForTests,
+  resetAuthRedirectForTests,
   startAuthActivityHeartbeat,
   startAuthIdleTimer,
 } from "../../frontend/src/shared.js";
@@ -546,6 +547,7 @@ describe("shared session and handover helpers", () => {
 
   it("dispatches the React redirect event once", () => {
     vi.useFakeTimers();
+    resetAuthRedirectForTests();
     const dispatch = vi.spyOn(window, "dispatchEvent");
     beginAuthRedirect(1);
     beginAuthRedirect(1);

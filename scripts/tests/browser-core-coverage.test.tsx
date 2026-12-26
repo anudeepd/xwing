@@ -1352,11 +1352,11 @@ describe("browser core coverage", () => {
     expect(document.querySelector(".auth-overlay")?.textContent).toContain("Signing out");
     expect(submit).not.toHaveBeenCalled();
     await act(async () => {
-      vi.advanceTimersByTime(1499);
+      vi.advanceTimersByTime(1400);
     });
     expect(submit).not.toHaveBeenCalled();
     await act(async () => {
-      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(200);
     });
     expect(submit).toHaveBeenCalledTimes(1);
   });

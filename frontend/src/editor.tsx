@@ -270,6 +270,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
   const saved = useRef(meta.saved);
   const eol = useRef<LineEnding>(meta.eol);
   const allowLeave = useRef(false);
+  const pageLeavingRef = useRef(false);
   const keyboardArrival = useRef(false);
 
   const [dirty, setDirty] = useState(false);
@@ -501,7 +502,8 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
   };
 
   const navigateAway = (href: string): void => {
-    if (pageLeaving) return;
+    if (pageLeavingRef.current) return;
+    pageLeavingRef.current = true;
     allowLeave.current = true;
     markHandover();
     setPageLeaving(true);

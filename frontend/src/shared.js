@@ -131,6 +131,10 @@ export function beginAuthRedirect(redirectDelayMs = DEFAULT_AUTH_REDIRECT_DELAY_
   window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
 }
 
+export function resetAuthRedirectForTests() {
+  reactRedirecting = false;
+}
+
 /** Cross-fade the boot card out under the shell instead of tearing it out.
  *  `immediate` is for an in-app handover: the panel before it already left the
  *  screen dark, so a spinner fading over the arriving shell is the flash. */
