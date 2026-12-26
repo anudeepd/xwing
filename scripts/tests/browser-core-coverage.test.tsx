@@ -564,6 +564,10 @@ describe("browser core coverage", () => {
     const alphaTrigger = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Actions for alpha.txt"]',
     )!;
+    const triggerIcon = alphaTrigger.querySelector("svg")!;
+    const iconDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+    await act(async () => triggerIcon.dispatchEvent(iconDown));
+    expect(iconDown.defaultPrevented).toBe(false);
     await act(async () => alphaTrigger.click());
     const openEditor = await vi.waitFor(() => {
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) =>

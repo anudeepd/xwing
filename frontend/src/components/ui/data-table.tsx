@@ -295,8 +295,8 @@ export function DataTable<T extends RowData>({
         }}
         onMouseDown={(event) => {
           if (!enableRowSelection || event.button !== 0) return;
-          const target = event.target instanceof HTMLElement ? event.target : null;
-          if (target?.closest("input, label, button, a, [role='menuitem']")) return;
+          if ((event.target as Element).closest("input, label, button, a, [role='menuitem']"))
+            return;
           event.preventDefault();
           event.currentTarget.focus({ preventScroll: true });
         }}
