@@ -212,43 +212,34 @@ export function UsersView({
       header: "Actions",
       width: 168,
       align: "end" as const,
-      cell: (user: UserRecord) =>
-        mobile ? (
-          <Group justify="flex-end" w="100%">
-            <UserRowMenu
-              username={user.username}
-              onEdit={() => openEdit(user)}
-              onRemove={() => setRemoveTarget(user.username)}
-            />
-          </Group>
-        ) : (
-          <Group gap={6} wrap="nowrap" justify="flex-end" w="100%">
-            <Button
-              variant="default"
-              size="compact-sm"
-              h={30}
-              w={56}
-              px={8}
-              className="xw-default-control"
-              aria-label={`Edit ${user.username}`}
-              onClick={() => openEdit(user)}
-            >
-              Edit
-            </Button>
-            <Button
-              variant="light"
-              size="compact-sm"
-              h={30}
-              w={82}
-              px={8}
-              className="xw-danger-soft"
-              aria-label={`Remove ${user.username}`}
-              onClick={() => setRemoveTarget(user.username)}
-            >
-              Remove
-            </Button>
-          </Group>
-        ),
+      cell: (user: UserRecord) => (
+        <Group gap={6} wrap="nowrap" justify="flex-end" w="100%">
+          <Button
+            variant="default"
+            size="compact-sm"
+            h={30}
+            w={56}
+            px={8}
+            className="xw-default-control"
+            aria-label={`Edit ${user.username}`}
+            onClick={() => openEdit(user)}
+          >
+            Edit
+          </Button>
+          <Button
+            variant="light"
+            size="compact-sm"
+            h={30}
+            w={82}
+            px={8}
+            className="xw-danger-soft"
+            aria-label={`Remove ${user.username}`}
+            onClick={() => setRemoveTarget(user.username)}
+          >
+            Remove
+          </Button>
+        </Group>
+      ),
     },
   ];
 

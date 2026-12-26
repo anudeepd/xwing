@@ -459,12 +459,7 @@ export function UploadsDrawer({
                   fullWidth
                   size="xs"
                   value={String(snapshot.parallel)}
-                  onChange={(value) => {
-                    const parsed = Number(value);
-                    if (PARALLEL_VALUES.includes(parsed as Parallelism)) {
-                      onParallelChange(parsed as Parallelism);
-                    }
-                  }}
+                  onChange={(value) => onParallelChange(Number(value) as Parallelism)}
                   data={PARALLEL_VALUES.map((value) => ({
                     label: String(value),
                     value: String(value),

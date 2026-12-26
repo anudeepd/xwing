@@ -1,4 +1,4 @@
-import { Box, Drawer, Group, Text } from "@mantine/core";
+import { Box, Drawer, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import type { ReactNode } from "react";
 import { drawerRightTransition, sheetBottomTransition } from "../../theme";
@@ -10,67 +10,6 @@ export interface InspectorDrawerProps {
   subtitle?: string;
   children: ReactNode;
   width?: number;
-}
-
-/** One labelled property row used by the file inspector and drawers. */
-export function PropertyRow({
-  label,
-  value,
-}: {
-  label: ReactNode;
-  value: ReactNode;
-}): React.JSX.Element {
-  return (
-    <Group
-      justify="space-between"
-      align="center"
-      wrap="nowrap"
-      gap="md"
-      h={30}
-      style={{ borderBottom: "1px solid var(--xw-divider)" }}
-    >
-      <Text fz={12} c="var(--xw-text-muted)">
-        {label}
-      </Text>
-      <Text
-        fz={12}
-        ff="monospace"
-        ta="end"
-        miw={0}
-        truncate
-        c="var(--xw-text-sec)"
-        style={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}
-      >
-        {value}
-      </Text>
-    </Group>
-  );
-}
-
-/** Neutral inline chip. */
-export function PillBadge({ children }: { children: ReactNode }): React.JSX.Element {
-  return (
-    <Text
-      span
-      fz={11}
-      fw={600}
-      px={6}
-      py={2}
-      ff="monospace"
-      c="var(--xw-text-sec)"
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        borderRadius: 6,
-        border: "1px solid var(--xw-divider)",
-        fontVariantNumeric: "tabular-nums",
-        lineHeight: 1.4,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {children}
-    </Text>
-  );
 }
 
 /**

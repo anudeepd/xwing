@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const DIRECTORY_TYPE = "application/vnd.xwing.directory+json";
 

@@ -63,9 +63,8 @@ export function fileFormatLabel(file: GlyphFile): string {
   if (VIDEO_EXTENSION.test(file.name)) return "Video";
   if (AUDIO_EXTENSION.test(file.name)) return "Audio";
   if (ARCHIVE_EXTENSION.test(file.name)) return "Archive";
-  const extension = file.name.includes(".")
-    ? (file.name.split(".").pop()?.toLowerCase() ?? "")
-    : "";
+  const dot = file.name.lastIndexOf(".");
+  const extension = dot >= 0 ? file.name.slice(dot + 1).toLowerCase() : "";
   const label = extension ? FORMAT_LABELS[extension] : undefined;
   if (label && Object.prototype.hasOwnProperty.call(FORMAT_LABELS, extension)) return label;
   if (file.editable) return "Text";

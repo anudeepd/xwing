@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import type { UploadItem, UploadSnapshot, UploadStatus } from "../../frontend/src/upload-manager";
 import {

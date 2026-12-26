@@ -172,8 +172,7 @@ export function DataTable<T extends RowData>({
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(updateScrollCues);
     observer.observe(element);
-    const content = element.firstElementChild;
-    if (content instanceof Element) observer.observe(content);
+    observer.observe(element.firstElementChild!);
     return () => observer.disconnect();
   }, [data.length, maxHeight, updateScrollCues]);
   const paddingTop = virtualItems[0]?.start ?? 0;
@@ -224,8 +223,7 @@ export function DataTable<T extends RowData>({
       }
       event.preventDefault();
       const clamped = Math.max(0, Math.min(rows.length - 1, next));
-      const row = rows[clamped];
-      if (!row) return;
+      const row = rows[clamped]!;
       if (event.shiftKey && enableRowSelection) {
         const anchorIndex = selectionAnchorId
           ? rows.findIndex((entry) => entry.id === selectionAnchorId)
@@ -235,10 +233,9 @@ export function DataTable<T extends RowData>({
         const last = Math.max(start, clamped);
         const nextSelection: RowSelectionState = {};
         for (let index = first; index <= last; index += 1) {
-          const entry = rows[index];
-          if (entry) nextSelection[entry.id] = true;
+          nextSelection[rows[index]!.id] = true;
         }
-        const anchorId = rows[start]?.id ?? row.id;
+        const anchorId = rows[start]!.id;
         if (onRowRangeSelect) onRowRangeSelect(nextSelection, anchorId);
         else setSelection(nextSelection);
       }
@@ -334,8 +331,6 @@ export function DataTable<T extends RowData>({
             }}
             onClick={(event) => {
               event.stopPropagation();
-              const target = event.target instanceof HTMLElement ? event.target : null;
-              if (target?.closest("input, label, button, a")) return;
               toggleRow(id, !selected);
             }}
             onDoubleClick={(event) => event.stopPropagation()}
@@ -362,7 +357,7 @@ export function DataTable<T extends RowData>({
               data-hide-mobile={column.hideMobile || undefined}
               style={selected ? { background: "var(--xw-accent-tint)" } : undefined}
             >
-              {cell ? <table.FlexRender cell={cell} /> : null}
+              <table.FlexRender cell={cell!} />
             </Table.Td>
           );
         })}
@@ -416,8 +411,7 @@ export function DataTable<T extends RowData>({
                     </Table.Th>
                   ) : null}
                   {headerGroup.headers.map((header) => {
-                    const column = columnMeta.get(header.column.id);
-                    if (!column) return null;
+                    const column = columnMeta.get(header.column.id)!;
                     return (
                       <Table.Th
                         key={header.id}
@@ -427,7 +421,7 @@ export function DataTable<T extends RowData>({
                         aria-sort={column.ariaSort}
                         data-hide-mobile={column.hideMobile || undefined}
                       >
-                        {header.isPlaceholder ? null : <table.FlexRender header={header} />}
+                        <table.FlexRender header={header} />
                       </Table.Th>
                     );
                   })}
@@ -456,10 +450,7 @@ export function DataTable<T extends RowData>({
                       />
                     </tr>
                   ) : null}
-                  {virtualItems.map((item) => {
-                    const entry = rows[item.index];
-                    return entry ? renderRow(entry, item.index) : null;
-                  })}
+                  {virtualItems.map((item) => renderRow(rows[item.index]!, item.index))}
                   {paddingBottom > 0 ? (
                     <tr aria-hidden="true">
                       <td

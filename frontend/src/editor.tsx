@@ -526,8 +526,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
 
   const openFind = (): void => {
     const cm = window.CM;
-    const editor = view.current;
-    if (!editor) return;
+    const editor = view.current!;
     if (cm.openSearchPanel) {
       cm.openSearchPanel(editor);
       requestAnimationFrame(() => {
@@ -570,8 +569,7 @@ function EditorApp({ boot }: { boot: EditorBootstrap }): React.JSX.Element {
     };
     const onKeydownCapture = (event: KeyboardEvent): void => {
       const cm = window.CM;
-      const editor = view.current;
-      if (!editor) return;
+      const editor = view.current!;
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === "f" &&

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { evaluateSonarMetrics, fetchSonarMetrics } from "../check-sonar-quality.mjs";
 

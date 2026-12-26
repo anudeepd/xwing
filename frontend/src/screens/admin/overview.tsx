@@ -18,18 +18,16 @@ function KpiCard({
   label,
   value,
   caption,
-  numeric = true,
 }: {
   label: string;
   value: number | string;
   caption: string;
-  numeric?: boolean;
 }): React.JSX.Element {
   return (
     <Paper className="xw-kpi-card metric-card" radius={12} p={{ base: 14, sm: 18 }}>
       <Stack gap={4}>
         <Text className="xw-kpi-label">{label}</Text>
-        <Text className="xw-kpi-value" style={numeric ? TABULAR_FIGURES : undefined}>
+        <Text className="xw-kpi-value" style={TABULAR_FIGURES}>
           {typeof value === "number" ? (
             <NumberFormatter value={value} thousandSeparator="," />
           ) : (

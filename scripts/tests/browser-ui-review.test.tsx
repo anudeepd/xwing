@@ -1,6 +1,6 @@
 import { act, createElement, type ReactElement } from "../../frontend/node_modules/react";
 import { createRoot, type Root } from "../../frontend/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProviders } from "../../frontend/src/providers";
 import { fileFormatLabel } from "../../frontend/src/screens/browser/file-visual";

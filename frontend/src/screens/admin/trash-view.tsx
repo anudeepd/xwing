@@ -97,13 +97,6 @@ const TRASH_COLUMNS: DataTableColumn<TrashTransaction>[] = [
       </Text>
     ),
   },
-  {
-    id: "actions",
-    header: "Actions",
-    width: 140,
-    align: "end",
-    cell: () => null,
-  },
 ];
 
 type TrashConfirmation =
@@ -197,21 +190,20 @@ export function TrashView({
       const id = transaction.transaction_id;
       if (event?.shiftKey) {
         const anchor = selectionAnchor.current ?? id;
-        const anchorIndex = transactions.findIndex((entry) => entry.transaction_id === anchor);
+        const anchorIndex = Math.max(
+          transactions.findIndex((entry) => entry.transaction_id === anchor),
+          0,
+        );
         const clickedIndex = transactions.findIndex((entry) => entry.transaction_id === id);
-        if (clickedIndex >= 0) {
-          const startIndex = anchorIndex >= 0 ? anchorIndex : clickedIndex;
-          const start = Math.min(startIndex, clickedIndex);
-          const end = Math.max(startIndex, clickedIndex);
-          const next: RowSelectionState = {};
-          for (let index = start; index <= end; index += 1) {
-            const entry = transactions[index];
-            if (entry) next[entry.transaction_id] = true;
-          }
-          selectionAnchor.current = transactions[startIndex]?.transaction_id ?? id;
-          setSelection(next);
-          return;
+        const start = Math.min(anchorIndex, clickedIndex);
+        const end = Math.max(anchorIndex, clickedIndex);
+        const next: RowSelectionState = {};
+        for (let index = start; index <= end; index += 1) {
+          next[transactions[index]!.transaction_id] = true;
         }
+        selectionAnchor.current = transactions[anchorIndex]!.transaction_id;
+        setSelection(next);
+        return;
       }
       selectionAnchor.current = id;
       setSelection((current) => {
@@ -314,36 +306,38 @@ export function TrashView({
     setConfirm(null);
   };
 
-  const columns: DataTableColumn<TrashTransaction>[] = TRASH_COLUMNS.map((column) =>
-    column.id === "actions"
-      ? {
-          ...column,
-          cell: (transaction: TrashTransaction) => (
-            <Group justify="flex-end" w="100%" wrap="nowrap" gap={4}>
-              <MotionPress>
-                <Button
-                  variant="default"
-                  size="compact-sm"
-                  h={30}
-                  w={74}
-                  px={8}
-                  className="xw-default-control"
-                  aria-label={`Restore ${transaction.items[0]?.path ?? "trash item"}`}
-                  onClick={() => restoreMutation.mutate(transaction.transaction_id)}
-                >
-                  Restore
-                </Button>
-              </MotionPress>
-              <TrashRowMenu
-                transaction={transaction}
-                onRestore={() => restoreMutation.mutate(transaction.transaction_id)}
-                onDelete={() => setConfirm({ kind: "delete", transaction })}
-              />
-            </Group>
-          ),
-        }
-      : column,
-  );
+  const columns: DataTableColumn<TrashTransaction>[] = [
+    ...TRASH_COLUMNS,
+    {
+      id: "actions",
+      header: "Actions",
+      width: 140,
+      align: "end",
+      cell: (transaction: TrashTransaction) => (
+        <Group justify="flex-end" w="100%" wrap="nowrap" gap={4}>
+          <MotionPress>
+            <Button
+              variant="default"
+              size="compact-sm"
+              h={30}
+              w={74}
+              px={8}
+              className="xw-default-control"
+              aria-label={`Restore ${transaction.items[0]?.path ?? "trash item"}`}
+              onClick={() => restoreMutation.mutate(transaction.transaction_id)}
+            >
+              Restore
+            </Button>
+          </MotionPress>
+          <TrashRowMenu
+            transaction={transaction}
+            onRestore={() => restoreMutation.mutate(transaction.transaction_id)}
+            onDelete={() => setConfirm({ kind: "delete", transaction })}
+          />
+        </Group>
+      ),
+    },
+  ];
 
   return (
     <Stack gap="sm">

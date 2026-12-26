@@ -226,8 +226,7 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
   }, []);
 
   const signOut = (): void => {
-    const form = logoutRef.current;
-    if (!form) return;
+    const form = logoutRef.current!;
     if (typeof form.requestSubmit === "function") form.requestSubmit();
     else form.submit();
   };
@@ -378,9 +377,7 @@ function AdminApp({ bootstrap }: { bootstrap: AdminBootstrap }): React.JSX.Eleme
             <Tabs
               classNames={{ list: "xw-tabs-list", tab: "xw-tab", panel: "xw-tabs-panel" }}
               value={tab}
-              onChange={(value) => {
-                if (value && (TAB_NAMES as string[]).includes(value)) selectTab(value as AdminTab);
-              }}
+              onChange={(value) => selectTab(value as AdminTab)}
               className="xw-admin-tabs"
             >
               <Tabs.List aria-label="Admin sections">

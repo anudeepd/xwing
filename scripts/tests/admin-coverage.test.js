@@ -1,5 +1,5 @@
 import { act } from "../../frontend/node_modules/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const alice = { username: "alice", permissions: { read: true, write: false, delete: false } };
 const bob = { username: "bob", permissions: { read: true, write: true, delete: true } };

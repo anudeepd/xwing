@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 
 import { nearestSurvivor, selectionRange } from "../../frontend/src/selection";
 

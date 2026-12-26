@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UploadManager } from "../../frontend/src/upload-manager";
 import { saveResumeSession } from "../../frontend/src/upload-resume";
 import { AUTH_ACTIVITY_EVENT, resetAuthActivityForTests } from "../../frontend/src/shared.js";

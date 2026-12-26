@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it } from "vitest";
 import { collectDroppedEntries } from "../../frontend/src/drop-entries";
 
 /** The shape the traversal actually reads; the browser types are richer. */

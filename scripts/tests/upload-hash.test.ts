@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bytesToHex, sha256Blob, sha256Bytes } from "../../frontend/src/sha256.js";
 

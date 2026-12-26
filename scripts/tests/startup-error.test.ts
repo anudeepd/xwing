@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "bun:test";
+import { describe, expect, it, vi } from "vitest";
 import { renderStartupError } from "../../frontend/src/startup-error";
 
 describe("startup error fallback", () => {

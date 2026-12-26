@@ -21,7 +21,7 @@ import {
   UnstyledButton,
   VisuallyHidden,
 } from "@mantine/core";
-import { useForm } from "@mantine/form";
+import { useForm, type UseFormReturnType } from "@mantine/form";
 import { useMediaQuery } from "@mantine/hooks";
 import { Dropzone } from "@mantine/dropzone";
 import * as m from "motion/react-m";
@@ -108,21 +108,19 @@ const DELETE_KEYS: Record<string, true> = { Delete: true, Backspace: true };
 // before that runs, so Escape only dismisses the overlay and does not also
 // run the browser's selection shortcuts.
 let escapeOverlayAtKeydown = false;
-if (typeof window !== "undefined") {
-  window.addEventListener(
-    "keydown",
-    (event) => {
-      escapeOverlayAtKeydown =
-        event.key === "Escape" &&
-        Boolean(
-          document.querySelector(
-            '[role="menu"], .mantine-Drawer-content, .mantine-Modal-content, .mantine-Popover-dropdown',
-          ),
-        );
-    },
-    true,
-  );
-}
+window.addEventListener(
+  "keydown",
+  (event) => {
+    escapeOverlayAtKeydown =
+      event.key === "Escape" &&
+      Boolean(
+        document.querySelector(
+          '[role="menu"], .mantine-Drawer-content, .mantine-Modal-content, .mantine-Popover-dropdown',
+        ),
+      );
+  },
+  true,
+);
 
 type Dialog =
   | { kind: "mkdir"; error: FailureNotice | null }
@@ -156,6 +154,81 @@ function FormModalHeader({ title }: { title: string }): React.JSX.Element {
       </Text>
       <Kbd size="xs">Esc</Kbd>
     </Group>
+  );
+}
+
+function NameModal({
+  opened,
+  title,
+  ariaLabel,
+  inputLabel,
+  error,
+  form,
+  pending,
+  submitLabel,
+  submitLoading,
+  onClose,
+  onSubmit,
+}: {
+  opened: boolean;
+  title: string;
+  ariaLabel: string;
+  inputLabel: string;
+  error: FailureNotice | null;
+  form: UseFormReturnType<{ name: string }>;
+  pending: boolean;
+  submitLabel: string;
+  submitLoading: boolean;
+  onClose: () => void;
+  onSubmit: (values: { name: string }) => void;
+}): React.JSX.Element {
+  return (
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={<FormModalHeader title={title} />}
+      withCloseButton={false}
+      classNames={{ content: "xw-modal-surface" }}
+    >
+      <form aria-label={ariaLabel} onSubmit={form.onSubmit(onSubmit)} noValidate>
+        <Stack gap="md">
+          <TextInput
+            name="name"
+            label={inputLabel}
+            required
+            autoComplete="off"
+            spellCheck={false}
+            data-autofocus
+            disabled={pending}
+            radius="md"
+            {...form.getInputProps("name")}
+          />
+          {error ? (
+            <Alert className="xw-danger-alert" color="red" variant="light" role="alert">
+              <Text size="sm">{error.message}</Text>
+              <ErrorDetails details={error.technical} />
+            </Alert>
+          ) : null}
+          <Group justify="flex-end" gap="xs">
+            <MotionPress>
+              <Button
+                variant="default"
+                className="xw-default-control"
+                disabled={pending}
+                onClick={onClose}
+              >
+                Cancel
+              </Button>
+            </MotionPress>
+            <MotionPress>
+              <Button type="submit" loading={submitLoading}>
+                {submitLabel}
+              </Button>
+            </MotionPress>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
   );
 }
 
@@ -476,7 +549,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   const updateQuery = (value: string): void => {
     if (query === "" && value === "/" && performance.now() <= suppressSlashUntil.current) {
       suppressSlashUntil.current = 0;
-      if (searchInput.current) searchInput.current.value = "";
+      searchInput.current!.value = "";
       return;
     }
     setQuery(value);
@@ -629,7 +702,8 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
             : undefined;
       const target = match ?? rows[0];
       if (target) {
-        setActiveRowId(target.querySelector<HTMLElement>("[data-path]")?.dataset.path ?? null);
+        const active = target.querySelector<HTMLElement>("[data-path]")!;
+        setActiveRowId(active.dataset.path!);
         target.focus();
       }
     });
@@ -839,16 +913,13 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       const drop = pendingDrop.current;
       pendingDrop.current = null;
       clearDropFeedback();
-      if (!directory.permissions.write) return;
       if (drop) uploadManager.add(drop.entries, directory.path, directory.upload.chunkSize);
-      else if (dropped.length)
-        uploadManager.add(dropped, directory.path, directory.upload.chunkSize);
+      else uploadManager.add(dropped, directory.path, directory.upload.chunkSize);
     },
-    [clearDropFeedback, directory.path, directory.permissions.write, directory.upload.chunkSize],
+    [clearDropFeedback, directory.path, directory.upload.chunkSize],
   );
 
   const downloadSelection = async (paths: string[]): Promise<void> => {
-    if (!paths.length) return;
     setZipPending(paths.length);
     const stopHeartbeat = startAuthActivityHeartbeat();
     try {
@@ -919,11 +990,6 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
   const submitMkdir = async (rawName: string): Promise<void> => {
     if (mkdirMutation.isPending || mkdirLock.current) return;
     const name = rawName.trim();
-    const invalid = nameError(name, "folder");
-    if (invalid) {
-      mkdirForm.setFieldError("name", invalid);
-      return;
-    }
     mkdirLock.current = true;
     pendingFocus.current = { kind: "name", name };
     try {
@@ -931,9 +997,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     } catch (error) {
       mkdirLock.current = false;
       pendingFocus.current = null;
-      setDialog((current) =>
-        current?.kind === "mkdir" ? { ...current, error: errorFailure(error) } : current,
-      );
+      setDialog({ kind: "mkdir", error: errorFailure(error) });
       return;
     }
     mkdirLock.current = false;
@@ -947,11 +1011,6 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     if (!current || current.kind !== "rename" || renameMutation.isPending || renameLock.current)
       return;
     const value = rawName.trim();
-    const invalid = nameError(value, "item");
-    if (invalid) {
-      renameForm.setFieldError("name", invalid);
-      return;
-    }
     if (value === current.name) {
       setDialog(null);
       return;
@@ -963,9 +1022,12 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     } catch (error) {
       renameLock.current = false;
       pendingFocus.current = null;
-      setDialog((state) =>
-        state?.kind === "rename" ? { ...state, error: errorFailure(error) } : state,
-      );
+      setDialog({
+        kind: "rename",
+        path: current.path,
+        name: current.name,
+        error: errorFailure(error),
+      });
       return;
     }
     renameLock.current = false;
@@ -987,9 +1049,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
     } catch (error) {
       deleteLock.current = false;
       pendingFocus.current = null;
-      setDialog((state) =>
-        state?.kind === "delete" ? { ...state, error: errorFailure(error) } : state,
-      );
+      setDialog({ kind: "delete", paths: current.paths, error: errorFailure(error) });
       return;
     }
     deleteLock.current = false;
@@ -1056,9 +1116,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
         const next: RowSelectionState = {};
         for (const path of rangePaths) next[path] = true;
         if (event.metaKey || event.ctrlKey) {
-          for (const [key, selected] of Object.entries(rowSelection)) {
-            if (selected) next[key] = true;
-          }
+          for (const key of Object.keys(rowSelection)) next[key] = true;
         }
         selectionAnchor.current = anchor;
         setRowSelection(next);
@@ -1083,7 +1141,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       if (added) selectionAnchor.current = added;
       else if (!keys.length) selectionAnchor.current = null;
       else if (selectionAnchor.current && !next[selectionAnchor.current]) {
-        selectionAnchor.current = keys[keys.length - 1] ?? null;
+        selectionAnchor.current = keys[keys.length - 1]!;
       }
       const focus = added ?? (keys.length ? keys[keys.length - 1]! : null);
       if (focus) {
@@ -1101,7 +1159,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
 
   const handleActiveRowChange = useCallback((id: string | null): void => {
     setActiveRowId(id);
-    if (id) setInspectedPath(id);
+    setInspectedPath(id);
   }, []);
 
   useEffect(() => {
@@ -1172,7 +1230,7 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
           event.preventDefault();
           const next: RowSelectionState = {};
           for (const file of files) next[file.path] = true;
-          selectionAnchor.current = files[0]?.path ?? null;
+          selectionAnchor.current = files[0]!.path;
           setRowSelection(next);
           if (!activeRowId && files[0]) {
             setActiveRowId(files[0].path);
@@ -1522,14 +1580,10 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
       });
       return;
     }
-    if (directory.admin) {
-      spaActivate(event, () => {
-        setNavOpen(false);
-        openDocument("/admin", true);
-      });
-    } else {
-      event.preventDefault();
-    }
+    spaActivate(event, () => {
+      setNavOpen(false);
+      openDocument("/admin", true);
+    });
   };
 
   const logoutAndClose = (): void => {
@@ -2081,107 +2135,33 @@ export function BrowserApp({ initial }: { initial: XwingBootstrapV1 }): React.JS
             </InspectorDrawer>
           ) : null}
 
-          <Modal
+          <NameModal
             opened={dialog?.kind === "mkdir"}
+            title="New folder"
+            ariaLabel="New folder"
+            inputLabel="Folder name"
+            error={dialog?.kind === "mkdir" ? dialog.error : null}
+            form={mkdirForm}
+            pending={pending}
+            submitLabel="Create folder"
+            submitLoading={mkdirMutation.isPending}
             onClose={closeDialog}
-            title={<FormModalHeader title="New folder" />}
-            withCloseButton={false}
-            classNames={{ content: "xw-modal-surface" }}
-          >
-            <form
-              aria-label="New folder"
-              onSubmit={mkdirForm.onSubmit((values) => void submitMkdir(values.name))}
-              noValidate
-            >
-              <Stack gap="md">
-                <TextInput
-                  name="name"
-                  label="Folder name"
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  data-autofocus
-                  disabled={pending}
-                  radius="md"
-                  {...mkdirForm.getInputProps("name")}
-                />
-                {dialog?.kind === "mkdir" && dialog.error ? (
-                  <Alert className="xw-danger-alert" color="red" variant="light" role="alert">
-                    <Text size="sm">{dialog.error.message}</Text>
-                    <ErrorDetails details={dialog.error.technical} />
-                  </Alert>
-                ) : null}
-                <Group justify="flex-end" gap="xs">
-                  <MotionPress>
-                    <Button
-                      variant="default"
-                      className="xw-default-control"
-                      disabled={pending}
-                      onClick={closeDialog}
-                    >
-                      Cancel
-                    </Button>
-                  </MotionPress>
-                  <MotionPress>
-                    <Button type="submit" loading={mkdirMutation.isPending}>
-                      Create folder
-                    </Button>
-                  </MotionPress>
-                </Group>
-              </Stack>
-            </form>
-          </Modal>
+            onSubmit={(values) => void submitMkdir(values.name)}
+          />
 
-          <Modal
+          <NameModal
             opened={dialog?.kind === "rename"}
+            title="Rename item"
+            ariaLabel="Rename item"
+            inputLabel="New filename"
+            error={dialog?.kind === "rename" ? dialog.error : null}
+            form={renameForm}
+            pending={pending}
+            submitLabel="Rename"
+            submitLoading={renameMutation.isPending}
             onClose={closeDialog}
-            title={<FormModalHeader title="Rename item" />}
-            withCloseButton={false}
-            classNames={{ content: "xw-modal-surface" }}
-          >
-            <form
-              aria-label="Rename item"
-              onSubmit={renameForm.onSubmit((values) => void submitRename(values.name))}
-              noValidate
-            >
-              <Stack gap="md">
-                <TextInput
-                  name="name"
-                  label="New filename"
-                  required
-                  autoComplete="off"
-                  spellCheck={false}
-                  data-autofocus
-                  disabled={pending}
-                  radius="md"
-                  {...renameForm.getInputProps("name")}
-                />
-                {dialog?.kind === "rename" && dialog.error ? (
-                  <Alert className="xw-danger-alert" color="red" variant="light" role="alert">
-                    <Text size="sm">{dialog.error.message}</Text>
-                    <ErrorDetails details={dialog.error.technical} />
-                  </Alert>
-                ) : null}
-                <Group justify="flex-end" gap="xs">
-                  <MotionPress>
-                    <Button
-                      variant="default"
-                      className="xw-default-control"
-                      disabled={pending}
-                      onClick={closeDialog}
-                    >
-                      Cancel
-                    </Button>
-                  </MotionPress>
-                  <MotionPress>
-                    <Button type="submit" loading={renameMutation.isPending}>
-                      Rename
-                    </Button>
-                  </MotionPress>
-                </Group>
-              </Stack>
-            </form>
-          </Modal>
+            onSubmit={(values) => void submitRename(values.name)}
+          />
 
           <ConfirmModal
             opened={deleteDialog !== null}

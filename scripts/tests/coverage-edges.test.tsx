@@ -1,6 +1,6 @@
 import { act, createElement } from "../../frontend/node_modules/react";
 import { createRoot } from "../../frontend/node_modules/react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthOverlay } from "../../frontend/src/auth-overlay";
 import { trapFocus } from "../../frontend/src/focus-trap";

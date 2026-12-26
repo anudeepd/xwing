@@ -127,7 +127,7 @@ const MODAL_TRANSITION = {
 const variantColorResolver: VariantColorsResolver = (input) => {
   const defaults = defaultVariantColorsResolver(input);
   const parsed = parseThemeColor({
-    color: input.color ?? input.theme.primaryColor,
+    color: input.color!,
     theme: input.theme,
   });
 
