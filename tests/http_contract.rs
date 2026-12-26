@@ -2419,6 +2419,20 @@ async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
     );
 
     let (response, _) = login_form(&client, &server.base, "alice", "wrong").await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(location.contains("error=invalid"));
+    let response = client
+        .get(format!("{}{}", server.base, location))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response.text().await.unwrap().contains("Invalid username"));
 
@@ -2576,10 +2590,28 @@ async fn embedded_ldap_login_basic_webdav_admin_and_idle_timeout() {
     assert_eq!(allowed, vec!["alice", "bob"]);
 
     let (response, _) = login_form(&client, &server.base, "dave", "dave-secret").await;
-    let status = response.status();
-    let html = response.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Invalid username or password"));
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(location.contains("error=invalid"));
+    let response = client
+        .get(format!("{}{}", server.base, location))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("Invalid username or password")
+    );
 
     let response = client
         .post(format!("{}/api/admin/users", server.base))

@@ -489,7 +489,6 @@
     const passwordToggle = document.getElementById('password-toggle');
     const storageKey = 'xwing:login:username';
     const hasError = {{ 'true' if error else 'false' }};
-    let loginSubmitting = false;
 
     // Theme cycle: Auto → Light → Dark, persisted under the shared key.
     const themeOrder = ['auto', 'light', 'dark'];
@@ -590,30 +589,14 @@
       });
     }
 
-    loginForm.addEventListener('submit', function (event) {
-      if (loginSubmitting) return;
-
-      event.preventDefault();
-      const btn = document.getElementById('submit-btn');
-      const label = btn.querySelector('.submit-label');
-
+    loginForm.addEventListener('submit', function() {
       try {
         sessionStorage.setItem(storageKey, username.value);
       } catch (error) {
         // Storage is a convenience only and must never block authentication.
       }
-      label.textContent = 'Signing in…';
-      btn.disabled = true;
-      loginForm.setAttribute('aria-busy', 'true');
-      btn.classList.add('loading');
-
-      loginSubmitting = true;
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
-          HTMLFormElement.prototype.submit.call(loginForm);
-        });
-      });
     });
   </script>
+  {{ login_script|safe }}
 </body>
 </html>
