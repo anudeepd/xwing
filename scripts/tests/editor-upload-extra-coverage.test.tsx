@@ -8,6 +8,7 @@ import {
 } from "../../frontend/src/upload-engine";
 import { UploadManager } from "../../frontend/src/upload-manager";
 import { theme } from "../../frontend/src/theme";
+import { resetAuthRedirectForTests } from "../../frontend/src/shared.js";
 
 const baseBoot = {
   path: "/README.md",
@@ -384,6 +385,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAuthRedirectForTests();
   window.__xwingEditorRoot?.unmount();
   window.__xwingEditorRoot = undefined;
   vi.useRealTimers();

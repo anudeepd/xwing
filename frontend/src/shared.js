@@ -123,16 +123,19 @@ export const AUTH_OVERLAY_COPY = {
  *  torrus do; the DOM surfaces (admin) write the overlay directly. */
 export const AUTH_REDIRECT_EVENT = "xwing:auth-redirect";
 let reactRedirecting = false;
+let reactRedirectTimer = 0;
 
 export function beginAuthRedirect(redirectDelayMs = DEFAULT_AUTH_REDIRECT_DELAY_MS) {
   if (reactRedirecting) return;
   reactRedirecting = true;
   window.dispatchEvent(new Event(AUTH_REDIRECT_EVENT));
-  window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
+  reactRedirectTimer = window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
 }
 
 export function resetAuthRedirectForTests() {
   reactRedirecting = false;
+  window.clearTimeout(reactRedirectTimer);
+  reactRedirectTimer = 0;
 }
 
 /** Cross-fade the boot card out under the shell instead of tearing it out.

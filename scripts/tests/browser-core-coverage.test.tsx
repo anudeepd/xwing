@@ -1,5 +1,6 @@
 import { act } from "../../frontend/node_modules/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAuthRedirectForTests } from "../../frontend/src/shared.js";
 
 const uploadMock = vi.hoisted(() => {
   const instances: any[] = [];
@@ -438,6 +439,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetAuthRedirectForTests();
   const win =
     typeof window === "undefined"
       ? undefined
