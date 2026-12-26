@@ -4,7 +4,6 @@ import {
   type ReactElement,
   type ReactNode,
 } from "../../frontend/node_modules/react";
-import { resetAuthRedirectForTests } from "../../frontend/src/shared.js";
 import { createRoot, type Root } from "../../frontend/node_modules/react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -209,6 +208,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  const { resetAuthRedirectForTests } = await import("../../frontend/src/shared.js");
   resetAuthRedirectForTests();
   await act(async () => {
     root.unmount();
