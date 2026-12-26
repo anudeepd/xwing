@@ -130,12 +130,15 @@ export function beginAuthRedirect(redirectDelayMs = DEFAULT_AUTH_REDIRECT_DELAY_
   reactRedirecting = true;
   window.dispatchEvent(new Event(AUTH_REDIRECT_EVENT));
   reactRedirectTimer = window.setTimeout(() => redirectToLoginNow(), redirectDelayMs);
+  window.__xwingAuthRedirectTimer = reactRedirectTimer;
 }
 
 export function resetAuthRedirectForTests() {
   reactRedirecting = false;
   window.clearTimeout(reactRedirectTimer);
+  window.clearTimeout(window.__xwingAuthRedirectTimer);
   reactRedirectTimer = 0;
+  window.__xwingAuthRedirectTimer = 0;
 }
 
 /** Cross-fade the boot card out under the shell instead of tearing it out.

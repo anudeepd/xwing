@@ -1,5 +1,6 @@
 import { act } from "../../frontend/node_modules/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAuthRedirectForTests } from "../../frontend/src/shared.js";
 
 const baseBoot = {
   path: "/README.md",
@@ -221,6 +222,7 @@ beforeEach(() => {
 afterEach(() => {
   window.__xwingEditorRoot?.unmount();
   window.__xwingEditorRoot = undefined;
+  resetAuthRedirectForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
