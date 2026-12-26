@@ -274,6 +274,29 @@ describe("ui primitives", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
+  it("returns focus to cancel when confirm modal loading finishes outside the dialog", async () => {
+    const outside = document.createElement("button");
+    outside.textContent = "outside";
+    document.body.append(outside);
+    const props = {
+      opened: true,
+      onClose: vi.fn(),
+      onConfirm: vi.fn(),
+      title: "Remove file?",
+    };
+    await render(h(ConfirmModal, { ...props, loading: true }));
+    await vi.waitFor(() => expect(document.querySelector(".mantine-Modal-content")).not.toBeNull());
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+    await render(h(ConfirmModal, { ...props, loading: false }));
+    await vi.waitFor(() => {
+      const dialog = document.querySelector(".mantine-Modal-content");
+      const active = document.activeElement as HTMLElement | null;
+      expect(dialog?.contains(active)).toBe(true);
+      expect(active?.textContent?.trim()).toBe("Cancel");
+    });
+  });
+
   it("renders inspector drawer content with a subtitle on desktop and mobile", async () => {
     const onClose = vi.fn();
     await render(
